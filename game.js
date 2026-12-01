@@ -65,6 +65,7 @@ import { collidesInWorld, movePlayerAxis, playerIntersectsBlock, unstickInWorld 
 import { canJumpFrom, createJumpState, updateJumpWindow } from './player-jump.js';
 import { createFirstPersonArms } from './player-first-person-arms.js';
 import { createPlayerModel } from './player-model.js';
+import { createZombieVisibility } from './world-zombie-visibility.js';
 import { createZombieModel } from './world-zombie-model.js';
 import { createZombieTest } from './world-zombie-test.js';
 import { createZombiePopulation, zombieSpawnAllowed, zombieFullBlockSupport } from './world-zombie-spawn.js';
@@ -392,6 +393,7 @@ class World {
         this.generator = new TerrainGenerator(seed, TERRAIN_CONFIG);
         this.chunks = new Map();
         this.lastChunk = null;
+        this.sightRevision = 0;
         // Arrays reaproveitados entre malhas de chunks (ver world-mesh-buffers.js).
         this.meshScratch = {};
         this.edits = new Map();
@@ -735,6 +737,7 @@ class World {
         if (oldType === ID.SAND && type !== ID.SAND) this.cancelFallingSand(x, y, z);
         chunk.data[i] = type;
         if (oldType !== type) {
+            this.sightRevision++;
             if (type === ID.TALL_GRASS) chunk.tallGrassCount++;
             else if (oldType === ID.TALL_GRASS) chunk.tallGrassCount--;
         }
@@ -930,6 +933,7 @@ class World {
         }
         this.blockedDirtySize = -1;
         this.chunks.set(key, chunk);
+        this.sightRevision++;
         this.lastChunk = chunk;
         if (hasEditedLightSource) this.refreshLightSourceChunk(chunk.cx, chunk.cz, chunk);
         this.lightDirty.add(chunk);
@@ -1339,6 +1343,7 @@ class World {
                 this.lightSourceChunks.delete(key);
                 if (this.lastChunk === c) this.lastChunk = null;
                 this.chunks.delete(key);
+                this.sightRevision++;
                 for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
                     if (dx === 0 && dz === 0) continue;
                     const neighbor = this.getChunk(c.cx + dx, c.cz + dz);
@@ -1819,6 +1824,12 @@ const spriteMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
 const ITEM_SIZE = 0.28;
 const itemEntities = [];
 const itemGeometryCache = {};
+const zombieEyeTarget = new THREE.Vector3();
+const zombieCanSee = createZombieVisibility(THREE, {
+    getBlock: (x, y, z) => world.getBlock(x, y, z),
+    isIgnoredBlock: (type, x, y, z) => !world.isSolidForPhysics(x, y, z, type),
+});
+
 const _pickupCenter = new THREE.Vector3();
 const _pickupRay = new THREE.Vector3();
 
@@ -6244,17 +6255,15 @@ function animate() {
             { day: worldSky.day });
         if (zombiePopulation) {
             zombiePopulation.update(dt, player.pos, worldSky.day, { spawn: urlParams.get('zumbiTeste') !== '1' });
+            // A morte concluída em update() remove o próprio zumbi da população.
             for (const zombie of [...zombiePopulation.entities]) {
-                const origin = new THREE.Vector3(zombie.state.x, zombie.state.y + 1.55, zombie.state.z);
-                const target = new THREE.Vector3(player.pos.x, player.pos.y + player.eye, player.pos.z);
-                const direction = target.clone().sub(origin), distance = direction.length();
-                const visible = distance <= 16 && (distance < 0.001 || !raycastVoxels(origin,
-                    direction.multiplyScalar(1 / distance), Math.max(0, distance - 0.01), {
-                        getBlock: (x, y, z) => world.getBlock(x, y, z),
-                        isIgnoredBlock: (type, x, y, z) => !world.isSolidForPhysics(x, y, z, type),
-                    }));
+                const target = zombieEyeTarget.set(player.pos.x, player.pos.y + player.eye, player.pos.z);
+                const creative = isCreative();
+                const { dying, jump, knock } = zombie.state;
+                const visible = !dead && !creative && !dying && !jump && !knock &&
+                    zombieCanSee(zombie, target, now, world.sightRevision);
                 zombie.update(dt, { x: target.x, y: target.y, z: target.z,
-                    hasLineOfSight: visible, creative: isCreative(), dead,
+                    hasLineOfSight: visible, creative, dead,
                     box: { min: { x: player.pos.x - PLAYER_RADIUS, y: player.pos.y, z: player.pos.z - PLAYER_RADIUS },
                         max: { x: player.pos.x + PLAYER_RADIUS, y: player.pos.y + player.height, z: player.pos.z + PLAYER_RADIUS } } });
             }

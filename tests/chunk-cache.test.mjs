@@ -16,11 +16,13 @@ test('getChunk reaproveita acertos, não guarda ausências e acompanha descarte 
     assert.equal(world.getChunk(-8, 3), chunk);
     assert.equal(lookups, 3);
     world.unloadFar(0, 0);
+    assert.equal(world.sightRevision, 1);
     assert.equal(world.getChunk(-8, 3), undefined);
     const next = { ...chunk };
     world.finishGeneratedChunk(next);
     assert.equal(world.getChunk(-8, 3), next);
     const replacement = { ...next };
     world.finishGeneratedChunk(replacement);
+    assert.equal(world.sightRevision, 3);
     assert.equal(world.getChunk(-8, 3), replacement);
 });

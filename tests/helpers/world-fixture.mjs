@@ -16,7 +16,7 @@ export function worldFixture(bindings = {}, declarations = '') {
     const scope = { chunkKey, floorDiv, idx, CHUNK_SIZE, WORLD_HEIGHT, RENDER_DISTANCE: 2, ...bindings };
     const World = new Function(...Object.keys(scope), `"use strict";\n${declarations}\nreturn ${section('class World {', '// =====')}`)(...Object.values(scope));
     return Object.assign(Object.create(World.prototype), {
-        chunks: new Map(), dirty: new Set(), lightDirty: new Set(), lightSourceChunks: new Set(),
+        sightRevision: 0, chunks: new Map(), dirty: new Set(), lightDirty: new Set(), lightSourceChunks: new Set(),
         decorationsByChunk: new Map(), fallingSandAnimations: [], edits: new Map(),
     });
 }
