@@ -388,6 +388,7 @@ class World {
         this.decorationsByChunk = new Map();
         this.generator = new TerrainGenerator(seed, TERRAIN_CONFIG);
         this.chunks = new Map();
+        this.lastChunk = null;
         // Arrays reaproveitados entre malhas de chunks (ver world-mesh-buffers.js).
         this.meshScratch = {};
         this.edits = new Map();
@@ -634,7 +635,13 @@ class World {
             this.failTerrainWorker(error);
         }
     }
-    getChunk(cx, cz) { return this.chunks.get(chunkKey(cx, cz)); }
+    getChunk(cx, cz) {
+        const last = this.lastChunk;
+        if (last && last.cx === cx && last.cz === cz) return last;
+        const chunk = this.chunks.get(chunkKey(cx, cz));
+        if (chunk) this.lastChunk = chunk;
+        return chunk;
+    }
 
     refreshLightSourceChunk(cx, cz, chunk = this.getChunk(cx, cz)) {
         const key = chunkKey(cx, cz);
@@ -909,6 +916,7 @@ class World {
             }
         }
         this.chunks.set(key, chunk);
+        this.lastChunk = chunk;
         if (hasEditedLightSource) this.refreshLightSourceChunk(chunk.cx, chunk.cz, chunk);
         this.lightDirty.add(chunk);
         for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
@@ -1310,6 +1318,7 @@ class World {
                 this.dirty.delete(c);
                 this.lightDirty.delete(c);
                 this.lightSourceChunks.delete(key);
+                if (this.lastChunk === c) this.lastChunk = null;
                 this.chunks.delete(key);
                 for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
                     if (dx === 0 && dz === 0) continue;
