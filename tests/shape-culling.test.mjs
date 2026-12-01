@@ -151,6 +151,6 @@ test('o game.js usa a regra da borda no mesher', () => {
     assert.match(jogo, /return neighborRender === currentRender && faceNaBordaDaCelula\(shape, dir\);/);
     // O mesher tem de passar a forma para o `solid`: sem ela a regra não tem o
     // que medir e volta a descartar tudo.
-    assert.match(jogo, /solid\(lx, y, lz, t, f\.dir, shape\)/);
+    assert.match(jogo, /solid\(neighborType, t, f\.dir, shape\)/);
     assert.equal(/neighborRender === 'bed';/.test(jogo), false, 'a regra antiga da cama voltou');
 });
