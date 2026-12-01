@@ -734,6 +734,10 @@ class World {
         const oldType = chunk.data[i];
         if (oldType === ID.SAND && type !== ID.SAND) this.cancelFallingSand(x, y, z);
         chunk.data[i] = type;
+        if (oldType !== type) {
+            if (type === ID.TALL_GRASS) chunk.tallGrassCount++;
+            else if (oldType === ID.TALL_GRASS) chunk.tallGrassCount--;
+        }
         // Blocos com frente **e** a cama guardam a direção: a cama não tem face
         // frontal, mas gira inteira — sem isto as duas metades voltavam para o
         // sul (e o travesseiro ia parar no lado errado).
@@ -918,6 +922,11 @@ class World {
                     if (y > chunk.maxY) chunk.maxY = y;
                 }
             }
+        }
+        // Vale também para o worker: conta uma vez, já com as edições do save.
+        chunk.tallGrassCount = 0;
+        for (let i = chunk.data.indexOf(ID.TALL_GRASS); i !== -1; i = chunk.data.indexOf(ID.TALL_GRASS, i + 1)) {
+            chunk.tallGrassCount++;
         }
         this.blockedDirtySize = -1;
         this.chunks.set(key, chunk);
@@ -1237,14 +1246,17 @@ class World {
     refreshChunkDecorations(chunk) {
         if (!this.decorations) return;
         const key = chunkKey(chunk.cx, chunk.cz);
-        for (const { type, id } of this.decorationsByChunk.get(key) ?? []) {
+        const previous = this.decorationsByChunk.get(key);
+        if (chunk.tallGrassCount === 0 && !previous?.length) return;
+        for (const { type, id } of previous ?? []) {
             this.decorations.removeInstance(type, id);
         }
 
         const instanceIds = [];
         const batchX = floorDiv(chunk.cx, 4), batchZ = floorDiv(chunk.cz, 4);
         const ox = chunk.cx * CHUNK_SIZE, oz = chunk.cz * CHUNK_SIZE;
-        for (let y = 0; y <= chunk.maxY; y++) {
+        const scanTop = chunk.tallGrassCount === 0 ? -1 : chunk.maxY;
+        for (let y = 0; y <= scanTop; y++) {
             for (let lz = 0; lz < CHUNK_SIZE; lz++) {
                 for (let lx = 0; lx < CHUNK_SIZE; lx++) {
                     if (chunk.data[idx(lx, y, lz)] !== ID.TALL_GRASS) continue;
@@ -1283,7 +1295,7 @@ class World {
             }
         }
         const batchTypes = new Set(instanceIds.map(({ type }) => type));
-        for (const { type } of this.decorationsByChunk.get(key) ?? []) batchTypes.add(type);
+        for (const { type } of previous ?? []) batchTypes.add(type);
         for (const type of batchTypes) {
             if (this.decorations.hasType(type)) this.decorations.computeBounds(type);
         }

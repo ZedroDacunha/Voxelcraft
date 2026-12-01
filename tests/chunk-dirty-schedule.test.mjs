@@ -4,7 +4,7 @@ import { worldFixture } from './helpers/world-fixture.mjs';
 import { chunkKey } from '../world-grid.js';
 
 test('a borda aguarda movimento e o último vizinho, sem revarrer quadros ociosos', () => {
-    const world = worldFixture({ FRAME_BUDGET_MS: 7, updateWorldLightingEffects() {} });
+    const world = worldFixture({ ID: { TALL_GRASS: 200 }, FRAME_BUDGET_MS: 7, updateWorldLightingEffects() {} });
     const meshed = [];
     Object.assign(world, {
         genQueue: [], pendingChunkKeys: new Set(), lastPcx: 0, lastPcz: 0,
@@ -33,7 +33,7 @@ test('a borda aguarda movimento e o último vizinho, sem revarrer quadros ocioso
 });
 
 test('uma edição acorda a fila bloqueada sem deslocamento nem geração', () => {
-    const world = worldFixture({ FRAME_BUDGET_MS: 7, updateWorldLightingEffects() {} });
+    const world = worldFixture({ ID: { TALL_GRASS: 200 }, FRAME_BUDGET_MS: 7, updateWorldLightingEffects() {} });
     const center = { cx: 0, cz: 0 };
     Object.assign(world, {
         genQueue: [], lastPcx: 0, lastPcz: 0, updateFallingSand() {},

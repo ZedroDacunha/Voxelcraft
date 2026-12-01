@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { worldFixture } from './helpers/world-fixture.mjs';
 
 test('getChunk reaproveita acertos, não guarda ausências e acompanha descarte e substituição', () => {
-    const world = worldFixture();
+    const world = worldFixture({ ID: { TALL_GRASS: 200 } });
     let lookups = 0;
     world.chunks = new class extends Map {
         get(key) { lookups++; return super.get(key); }
     };
-    const chunk = { cx: -8, cz: 3 };
+    const chunk = { cx: -8, cz: 3, data: new Uint8Array(0) };
     assert.equal(world.getChunk(-8, 3), undefined);
     assert.equal(world.getChunk(-8, 3), undefined);
     world.chunks.set('-8,3', chunk);
