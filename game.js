@@ -397,6 +397,7 @@ class World {
         this.edits = new Map();
         this.blockFacings = new BlockFacingStore();
         this.dirty = new Set();
+        this.blockedDirtySize = -1;
         this.lightDirty = new Set();
         this.lightSourceChunks = new Set();
         this.lastLightMs = 0;
@@ -918,6 +919,7 @@ class World {
                 }
             }
         }
+        this.blockedDirtySize = -1;
         this.chunks.set(key, chunk);
         this.lastChunk = chunk;
         if (hasEditedLightSource) this.refreshLightSourceChunk(chunk.cx, chunk.cz, chunk);
@@ -928,6 +930,7 @@ class World {
     }
 
     meshChunk(chunk) {
+        this.blockedDirtySize = -1;
         this.dirty.delete(chunk);
         this.refreshChunkDecorations(chunk);
         if (chunk.flameMesh) { this.scene.remove(chunk.flameMesh); chunk.flameMesh.geometry.dispose(); chunk.flameMesh = null; }
@@ -1318,6 +1321,7 @@ class World {
                     if (this.decorations?.getCount(type) === 0) this.decorations.unregisterType(type);
                 }
                 this.decorationsByChunk.delete(key);
+                this.blockedDirtySize = -1;
                 this.dirty.delete(c);
                 this.lightDirty.delete(c);
                 this.lightSourceChunks.delete(key);
@@ -1352,6 +1356,7 @@ class World {
 
         if (pcx !== this.lastPcx || pcz !== this.lastPcz) {
             this.lastPcx = pcx; this.lastPcz = pcz;
+            this.blockedDirtySize = -1;
             this.rebuildGenQueue(pcx, pcz);
             this.unloadFar(pcx, pcz);
         }
@@ -1373,14 +1378,17 @@ class World {
             if (++lightCount >= 1 && !unlimited) break;
         }
 
-        if (this.dirty.size) {
+        // Só dorme quando a busca completa não encontrou trabalho. Inserções
+        // aumentam o tamanho; remoções, troca de centro e geração invalidam.
+        if (this.dirty.size && this.dirty.size !== this.blockedDirtySize) {
             const cand = [];
             for (const c of this.dirty) {
                 const d = Math.max(Math.abs(c.cx - pcx), Math.abs(c.cz - pcz));
                 if (d > RENDER_DISTANCE || !this.hasAllNeighbors(c)) continue;
                 cand.push({ c, d: (c.cx - pcx) ** 2 + (c.cz - pcz) ** 2 });
             }
-            cand.sort((a, b) => a.d - b.d);
+            this.blockedDirtySize = cand.length ? -1 : this.dirty.size;
+            if (cand.length > 1) cand.sort((a, b) => a.d - b.d);
             let n = 0;
             this.lastMeshMs = 0;
             for (; n < cand.length && (unlimited || performance.now() < meshDeadline); n++) {
