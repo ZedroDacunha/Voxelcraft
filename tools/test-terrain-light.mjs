@@ -1,5 +1,6 @@
 // Compara os pixels e as chamadas de desenho do mesmo bloco com os dois programas.
 import * as THREE from '../vendor/three/three.module.js';
+import { configureBlockSelection, updateBlockSelection } from '../world-block-selection.js';
 import { configureTorchFlicker } from '../world-lighting-effects.js';
 
 export function testTerrainLight() {
@@ -21,13 +22,16 @@ export function testTerrainLight() {
     const sky = { daylight: { value: 0 }, lightDirection: { value: new THREE.Vector3(0, 0, 1) } };
     configureTorchFlicker(old);
     configureTorchFlicker(lit, sky);
+    const center = new THREE.Vector3();
+    updateBlockSelection(center, null);
+    configureBlockSelection(lit, center);
     const face = new THREE.Mesh(geometry, old);
     scene.add(face, new THREE.AmbientLight(0xffffff, 1));
     renderer.setRenderTarget(target);
-    function sample() {
+    function sample(x = 16) {
         renderer.render(scene, camera);
         const pixel = new Uint8Array(4);
-        renderer.readRenderTargetPixels(target, 16, 16, 1, 1, pixel);
+        renderer.readRenderTargetPixels(target, x, 16, 1, 1, pixel);
         return [...pixel];
     }
     try {
@@ -45,7 +49,17 @@ export function testTerrainLight() {
         const torch = sample();
         face.material = old;
         const oldTorch = sample();
-        return { baseline, night, sun, shade, torch, oldTorch, before, after };
+        face.material = lit;
+        sky.daylight.value = 0;
+        geometry.attributes.torchInfluence.array.fill(0);
+        geometry.attributes.torchInfluence.needsUpdate = true;
+        // A placa ocupa quatro células. A normal +Z identifica o voxel logo atrás.
+        updateBlockSelection(center, { x: 0, y: 0, z: -1 });
+        const selected = sample(24);
+        const neighbor = sample(8);
+        updateBlockSelection(center, null);
+        const cleared = sample(24);
+        return { selected, neighbor, cleared, baseline, night, sun, shade, torch, oldTorch, before, after };
     } finally {
         old.dispose();
         lit.dispose();
