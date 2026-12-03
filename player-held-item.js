@@ -8,8 +8,9 @@ export const THIRD_TOOL_GRIP = Object.freeze({ x: 0.187, y: 0.204 });
 export const THIRD_HELD_ARM_POSE = Object.freeze({ shoulderX: -0.28, elbowX: -0.36, swingDamp: 0.45 });
 
 // Pose da tocha realista na terceira pessoa: o grupo (graveto + carvão + chama)
-// é anexado a um pivô inclinado, com a empunhadura na mão e a chama voltada ao alto.
-export const THIRD_TORCH_POSE = Object.freeze({ yaw: -Math.PI / 2, roll: -40 * Math.PI / 180, scale: 0.9, px: 0.19, py: 0.20 });
+// é anexado a um pivô, com a BASE do graveto na mão e a chama ERGUIDA (quase na
+// vertical, leve inclinação para a frente para a chama ficar visível).
+export const THIRD_TORCH_POSE = Object.freeze({ pitch: 8 * Math.PI / 180, yaw: 0, roll: 0, scale: 0.85, px: 0, py: 0 });
 
 /** Mantém o braço direito meio levantado à frente quando há um item na mão nas visões externas
  * (3ª pessoa costas/frente e prévia do inventário), sem alterar a 1ª pessoa.
@@ -47,7 +48,7 @@ export function createPlayerHeldItem(THREE, rightArm) {
         if (torch) {
             const pivot = new THREE.Group();
             pivot.name = 'torchPose';
-            pivot.rotation.set(0, THIRD_TORCH_POSE.yaw, THIRD_TORCH_POSE.roll, 'YXZ');
+            pivot.rotation.set(THIRD_TORCH_POSE.pitch, THIRD_TORCH_POSE.yaw, THIRD_TORCH_POSE.roll, 'YXZ');
             pivot.scale.setScalar(THIRD_TORCH_POSE.scale);
             const g = torch.group;
             g.position.set(THIRD_TORCH_POSE.px, THIRD_TORCH_POSE.py, 0);

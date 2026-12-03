@@ -86,7 +86,7 @@ import { configureWindSway, updateWindSway, windDirectionFor, windStep, windTarg
 import { advanceHandAnimation, countStrikes, createHandAnimation, handSwingAmount, startPunch } from './world-hand-animation.js';
 import { pickaxeMiningPose } from './world-pickaxe-animation.js';
 import { FIRST_TOOL_POSE, applyFirstPersonToolPose } from './world-first-person-tool.js';
-import { createHeldTorch, updateHeldTorch, applyHeldTorchPose } from './world-held-torch.js';
+import { createHeldTorch, updateHeldTorch } from './world-held-torch.js';
 import { createSwordSwing, beginSwordSwing, swordPose, applyFirstPersonSwordPose, applyThirdPersonSwordPose } from './player-sword-animation.js';
 import { createSwordModel } from './world-sword-model.js';
 import { DROP_APPLE_SCALE, createAppleModel, createProgressiveAppleModel, setAppleBiteStage } from './world-apple-model.js';
@@ -2374,8 +2374,10 @@ function refreshHeldItem() {
     // Substitui o sprite plano + flame geométrica simples anterior.
     if (item.sprite?.kind === 'torch') {
         if (!heldTorch) heldTorch = createHeldTorch(THREE);
+        // O grupo já carrega a pose (posição/rotação/escalar) definida em
+        // HELD_TORCH_POSE — o anchor da mão permanece na identidade para não
+        // acumular rotação e deitar a tocha.
         heldAnchor.add(heldTorch.group);
-        applyHeldTorchPose(heldAnchor);
         // Instância dedicada para a terceira pessoa (grupo separado, animado
         // pelo mesmo updateHeldTorch). playerHeldItem.update o anexa ao pivô.
         if (!heldTorchTP) heldTorchTP = createHeldTorch(THREE);

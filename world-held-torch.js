@@ -1024,13 +1024,15 @@ function buildTorch(coalDensity, shape, strips) {
 
 // ===================== WRAPPERS =====================
 
-// Pose da tocha na mão (primeira pessoa). A origem da tocha é a BASE do graveto;
-// o grupo é deslocado para a posição da mão e rotacionado para a chama sair da
-// palma voltada para cima/frente (valores ajustados no preview).
+// Pose da tocha na mão (primeira pessoa). A origem da tocha é a BASE do graveto
+// (y=0); o grupo é posicionado com essa base NA palma e rotacionado de modo que
+// o carvão + a chama fiquem ERGUEIDOS (quase na vertical), levemente inclinados
+// para a frente para a chama ficar visível. A rotação é aplicada APENAS no
+// grupo — o anchor da mão permanece na identidade (não se acumula rotação).
 export const HELD_TORCH_POSE = Object.freeze({
-    position: [0.29, -0.43, -0.10],          // offset local no anchor da mão
-    rotation: [-12 * Math.PI / 180, 0, 35 * Math.PI / 180],   // pitch, yaw, roll (YXZ)
-    scale: 1.0,
+    position: [0.16, -0.02, -0.13],          // base do graveto na palma, leve à frente
+    rotation: [-8 * Math.PI / 180, 0, 0],    // pitch: leve inclinação para a frente
+    scale: 0.9,
 });
 
 /** Constrói a tocha realista. Retorna o grupo + partes animáveis + luzes.
