@@ -48,13 +48,16 @@ async def main():
         await guest.locator("#chat-input").press("Enter")
         await host.get_by_text("Colega: Oi, colega!", exact=True).wait_for()
 
-        await host.locator("#btn-worlds").click()
+        # O botão do título já existe no HTML antes de world-menu.js ligar o clique.
+        async with host.expect_event("domcontentloaded"):
+            await host.locator("#btn-worlds").click()
         await guest.locator("#online-ended").wait_for()
         await host.locator("#btn-open-worlds").click()
-        await host.get_by_text("Dupla ·", exact=False).first.wait_for()
-        await guest.locator("#online-leave").click()
+        await host.locator("#world-list .world-card h2").filter(has_text="Dupla ·").wait_for()
+        async with guest.expect_event("domcontentloaded"):
+            await guest.locator("#online-leave").click()
         await guest.locator("#btn-open-worlds").click()
-        assert await guest.get_by_text("Dupla ·", exact=False).count() == 0
+        await guest.locator("#world-list .world-empty").wait_for()
         pixels = await host.evaluate("""async () => {
             const { testWaterRender } = await import('/tools/test-water-render.mjs');
             return testWaterRender();
