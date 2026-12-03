@@ -1,42 +1,50 @@
 import { ID } from './world-catalog.js';
-import { previewCopperHelmet } from './player-armor-copper-helmet.js';
-import { previewConnectedHemChest } from './player-armor-copper-chest.js';
-import { previewCopperLeggings } from './player-armor-copper-leggings.js';
-import { previewCopperBoots } from './player-armor-copper-boots.js';
-import { previewIronHelmet } from './player-armor-iron-capacete.js';
-import { previewIronChest } from './player-armor-iron-peitoral.js';
-import { previewIronLeggings } from './player-armor-iron-calca.js';
-import { previewIronBoots } from './player-armor-iron-botas.js';
-import { addIronArmorDetails } from './player-armor-iron-details.js';
-import { previewGoldHelmet } from './player-armor-gold-capacete.js';
-import { previewGoldChest } from './player-armor-gold-peitoral.js';
-import { previewGoldLeggings } from './player-armor-gold-calca.js';
-import { previewGoldBoots } from './player-armor-gold-botas.js';
-import { addGoldArmorDetails } from './player-armor-gold-details.js';
-import { previewDiamondHelmet } from './player-armor-diamond-capacete.js';
-import { previewDiamondChest } from './player-armor-diamond-peitoral.js';
-import { previewDiamondLeggings } from './player-armor-diamond-calca.js';
-import { previewDiamondBoots } from './player-armor-diamond-botas.js';
-import { addDiamondArmorDetails } from './player-armor-diamond-details.js';
+import {
+    ARMOR_PALETTES,
+    buildHelmet,
+    buildChest,
+    buildLeggings,
+    buildBoots,
+    addArmorDetails,
+} from './src/player/armor/armor-builder.js';
 
-/** Peças visuais separadas e articuladas, inclusive conjuntos mistos. */
+/** Peças visuais separadas e articuladas, inclusive conjuntos mistos.
+ *  A geometria das peças é idêntica entre os materiais; apenas a paleta de
+ *  cores muda (ver `armor-builder.js`). */
 export function createPlayerArmor(THREE, model, unit) {
-    const copper = [previewCopperHelmet(THREE, model, unit), previewConnectedHemChest(THREE, model, unit),
-        previewCopperLeggings(THREE, model, unit), previewCopperBoots(THREE, model, unit, 2)];
+    // Nomes dos grupos devem permanecer os mesmos (usados por testes/referências).
+    const copper = [
+        buildHelmet(THREE, model, unit, ARMOR_PALETTES.copper, { name: 'copper-helmet-revised' }),
+        buildChest(THREE, model, unit, ARMOR_PALETTES.copper),
+        buildLeggings(THREE, model, unit, ARMOR_PALETTES.copper, { name: 'copper-leggings-leg' }),
+        buildBoots(THREE, model, unit, ARMOR_PALETTES.copper, { name: 'copper-boot-preview', option: 2 }),
+    ];
     // Desativar cada conjunto antes de criar o próximo preserva o estado
     // original de cabelo e roupas ao trocar de material.
     copper.forEach(piece => piece.setVisible(false));
-    const iron = [previewIronHelmet(THREE, model, unit), previewIronChest(THREE, model, unit),
-        previewIronLeggings(THREE, model, unit), previewIronBoots(THREE, model, unit, 2)];
-    addIronArmorDetails(THREE, unit, { helmet: iron[0], chest: iron[1], leggings: iron[2], boots: iron[3] });
+    const iron = [
+        buildHelmet(THREE, model, unit, ARMOR_PALETTES.iron, { name: 'iron-helmet-preview' }),
+        buildChest(THREE, model, unit, ARMOR_PALETTES.iron),
+        buildLeggings(THREE, model, unit, ARMOR_PALETTES.iron, { name: 'iron-leggings-preview' }),
+        buildBoots(THREE, model, unit, ARMOR_PALETTES.iron, { name: 'iron-boot-preview', option: 2 }),
+    ];
+    addArmorDetails(THREE, unit, { helmet: iron[0], chest: iron[1], leggings: iron[2], boots: iron[3] }, 'iron');
     iron.forEach(piece => piece.setVisible(false));
-    const gold = [previewGoldHelmet(THREE, model, unit), previewGoldChest(THREE, model, unit),
-        previewGoldLeggings(THREE, model, unit), previewGoldBoots(THREE, model, unit, 2)];
-    addGoldArmorDetails(THREE, unit, { helmet: gold[0], chest: gold[1], leggings: gold[2], boots: gold[3] });
+    const gold = [
+        buildHelmet(THREE, model, unit, ARMOR_PALETTES.gold, { name: 'gold-helmet-preview' }),
+        buildChest(THREE, model, unit, ARMOR_PALETTES.gold),
+        buildLeggings(THREE, model, unit, ARMOR_PALETTES.gold, { name: 'gold-leggings-preview' }),
+        buildBoots(THREE, model, unit, ARMOR_PALETTES.gold, { name: 'gold-boot-preview', option: 2 }),
+    ];
+    addArmorDetails(THREE, unit, { helmet: gold[0], chest: gold[1], leggings: gold[2], boots: gold[3] }, 'gold');
     gold.forEach(piece => piece.setVisible(false));
-    const diamond = [previewDiamondHelmet(THREE, model, unit), previewDiamondChest(THREE, model, unit),
-        previewDiamondLeggings(THREE, model, unit), previewDiamondBoots(THREE, model, unit, 2)];
-    addDiamondArmorDetails(THREE, unit, { helmet: diamond[0], chest: diamond[1], leggings: diamond[2], boots: diamond[3] });
+    const diamond = [
+        buildHelmet(THREE, model, unit, ARMOR_PALETTES.diamond, { name: 'diamond-helmet-preview' }),
+        buildChest(THREE, model, unit, ARMOR_PALETTES.diamond),
+        buildLeggings(THREE, model, unit, ARMOR_PALETTES.diamond, { name: 'diamond-leggings-preview' }),
+        buildBoots(THREE, model, unit, ARMOR_PALETTES.diamond, { name: 'diamond-boot-preview', option: 2 }),
+    ];
+    addArmorDetails(THREE, unit, { helmet: diamond[0], chest: diamond[1], leggings: diamond[2], boots: diamond[3] }, 'diamond');
     diamond.forEach(piece => piece.setVisible(false));
     const groups = [copper, iron, gold, diamond];
     const ids = [
@@ -69,13 +77,16 @@ export function createPlayerArmor(THREE, model, unit) {
                     if (!o.isMesh) return;
                     geometries.add(o.geometry);
                     for (const mat of Array.isArray(o.material) ? o.material : [o.material]) {
-                        materials.add(mat); if (mat.map) textures.add(mat.map);
+                        materials.add(mat);
+                        if (mat.map) textures.add(mat.map);
                     }
                 });
                 root.removeFromParent();
             }
         }
-        geometries.forEach(x => x.dispose()); materials.forEach(x => x.dispose()); textures.forEach(x => x.dispose());
+        geometries.forEach(x => x.dispose());
+        materials.forEach(x => x.dispose());
+        textures.forEach(x => x.dispose());
     }
     return { setEquipment, sync() { if (active[1] !== null && active[1] >= 0) groups[active[1]][1].sync(); }, dispose };
 }

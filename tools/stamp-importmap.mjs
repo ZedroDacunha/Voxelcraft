@@ -36,10 +36,26 @@ const END = '<!-- importmap:end -->';
 // e ele nunca pode entrar no importmap (a URL dele precisa ser estável).
 const NOT_IMPORTED_BY_PAGES = new Set(['service-worker.js']);
 
+// Diretórios que não são módulos importados pelo jogo (testes, ferramentas,
+// vendor, assets, documentação). O importmap cobre apenas os módulos locais.
+const NON_MODULE_DIRS = new Set(['node_modules', 'tests', 'tools', 'vendor', 'assets', 'docs', 'icons']);
+
+/** Módulos locais `.js` importados pelo jogo. Varre a raiz e subdiretórios,
+ *  exceto os diretórios de não-módulos (testes, ferramentas, vendor, assets). */
 export function localModules(root = ROOT) {
-    return readdirSync(root)
-        .filter(file => file.endsWith('.js') && !NOT_IMPORTED_BY_PAGES.has(file))
-        .sort();
+    const found = [];
+    const walk = (dir) => {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            if (entry.isDirectory()) {
+                if (NON_MODULE_DIRS.has(entry.name)) continue;
+                walk(path.join(dir, entry.name));
+            } else if (entry.isFile() && entry.name.endsWith('.js') && !NOT_IMPORTED_BY_PAGES.has(entry.name)) {
+                found.push(path.relative(root, path.join(dir, entry.name)));
+            }
+        }
+    };
+    walk(root);
+    return found.sort();
 }
 
 export function contentHash(root, file) {
