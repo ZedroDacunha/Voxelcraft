@@ -232,6 +232,7 @@ export const WATERFALL_RECIPE = Object.freeze({
 export const WATERFALL_FADE_SECONDS = 1.1;
 
 export function soundAssetCandidates(name) {
+    if (name.endsWith('.wav') || name === 'crickets.mp3') return [`${SOUND_ASSET_DIR}/${name}`];
     return SOUND_ASSET_EXTENSIONS.map(ext => `${SOUND_ASSET_DIR}/${name}.${ext}`);
 }
 
@@ -297,11 +298,19 @@ export function createAudioSystem({
         return true;
     }
 
-    function playBuffer(buffer) {
+    function playBuffer(buffer, gainScale = 1, rate = 1) {
         const context = state.context;
         const source = context.createBufferSource();
         source.buffer = buffer;
-        source.connect(state.master);
+        source.playbackRate.value = rate;
+        if (gainScale === 1) {
+            source.connect(state.master);
+        } else {
+            const gain = context.createGain();
+            gain.gain.value = gainScale;
+            source.connect(gain);
+            gain.connect(state.master);
+        }
         source.start(0);
         return true;
     }
@@ -482,7 +491,6 @@ export function createAudioSystem({
         if (!context || !recipe) return null;
         const when = context.currentTime ?? 0;
         const source = context.createBufferSource();
-        source.buffer = ambientBufferFor(context, name);
         source.loop = true;
         const filter = context.createBiquadFilter();
         filter.type = 'lowpass';
@@ -490,12 +498,21 @@ export function createAudioSystem({
         filter.Q?.setValueAtTime?.(recipe.q, when);
         const gain = context.createGain();
         gain.gain.value = 0;
-        source.connect(filter);
         filter.connect(gain);
         gain.connect(state.master);
-        source.start(when);
         const layer = { source, filter, gain };
         ambientNodes.set(name, layer);
+        const start = recording => {
+            if (ambientNodes.get(name) !== layer) return;
+            source.buffer = recording ?? ambientBufferFor(context, name);
+            source.connect(recording ? gain : filter);
+            source.start();
+        };
+        if (name === 'crickets' && fetchImpl) {
+            loadAsset('crickets.mp3').then(start);
+        } else {
+            start(null);
+        }
         return layer;
     }
 
@@ -592,7 +609,7 @@ export function createAudioSystem({
         return task;
     }
 
-    function play(name, { gainScale = 1, rate = 1 } = {}) {
+    function play(name, { gainScale = 1, rate = 1, sample = name } = {}) {
         const recipe = SOUND_RECIPES[name];
         if (!recipe) {
             if (!warned.has(name)) {
@@ -606,13 +623,14 @@ export function createAudioSystem({
         const synth = recipe.kind === 'noise'
             ? () => playNoise(recipe, gainScale, rate)
             : () => playTone(recipe, gainScale, rate);
-        if (assets.has(name)) {
-            const buffer = assets.get(name);
-            return buffer ? playBuffer(buffer) : synth();
+        if (assets.has(sample)) {
+            const buffer = assets.get(sample);
+            if (!buffer) return synth();
+            return sample === name ? playBuffer(buffer) : playBuffer(buffer, gainScale, rate);
         }
         // ainda não sabe se existe arquivo: toca a síntese agora e busca em
         // segundo plano, para o próximo som já usar o arquivo
-        if (!pending.has(name)) loadAsset(name).catch(() => {});
+        if (!pending.has(sample)) loadAsset(sample).catch(() => {});
         return synth();
     }
 
@@ -679,6 +697,8 @@ export function getSharedAudio(options = {}) {
 // Elementos que "clicam": botões de menu, inventário, diálogos.
 export const UI_SOUND_SELECTOR = 'button, [role="button"], [role="menuitem"]';
 export const UI_SOUND_HOVER_THROTTLE_MS = 60;
+const MENU_SURFACES = '#title-screen, #world-menu, #menu, .world-dialog';
+const MENU_CLICK_SAMPLE = 'menu-click.wav';
 
 // Delegação no documento: um único listener cobre menu, diálogos e inventário
 // sem cada módulo precisar conhecer o áudio.
@@ -702,12 +722,23 @@ export function bindUiSounds(audio, doc, {
 
     const isDisabled = el => Boolean(el?.disabled) || el?.getAttribute?.('aria-disabled') === 'true';
 
-    const onClick = event => {
+    const menuClickReady = audio.preload?.([MENU_CLICK_SAMPLE]);
+    const onPress = event => {
         if (typeof event?.button === 'number' && event.button > 0) return;
         const el = targetOf(event);
-        if (!el || isDisabled(el)) return;
+        if (!el || isDisabled(el) || el.closest(MENU_SURFACES)) return;
         audio.unlock();
         audio.play(clickSound);
+    };
+
+    // O mesmo click cobre mouse, toque e a ativação nativa pelo teclado.
+    const onMenuClick = async event => {
+        if (typeof event.button === 'number' && event.button > 0) return;
+        const el = targetOf(event);
+        if (!el || isDisabled(el) || !el.closest(MENU_SURFACES)) return;
+        audio.unlock();
+        await menuClickReady;
+        audio.play(clickSound, { sample: MENU_CLICK_SAMPLE });
     };
 
     const onHover = event => {
@@ -722,12 +753,14 @@ export function bindUiSounds(audio, doc, {
 
     const onKeyDown = () => { audio.unlock(); };
 
-    doc.addEventListener('pointerdown', onClick, true);
+    doc.addEventListener('pointerdown', onPress, true);
+    doc.addEventListener('click', onMenuClick, true);
     doc.addEventListener('pointerover', onHover, true);
     doc.addEventListener('keydown', onKeyDown, true);
 
     return () => {
-        doc.removeEventListener('pointerdown', onClick, true);
+        doc.removeEventListener('pointerdown', onPress, true);
+        doc.removeEventListener('click', onMenuClick, true);
         doc.removeEventListener('pointerover', onHover, true);
         doc.removeEventListener('keydown', onKeyDown, true);
     };

@@ -6,11 +6,9 @@ mexer em código.
 
 ## Ambiente (vento e grilos)
 
-As duas camadas contínuas (`wind` e `crickets`) **não** aceitam arquivo por
-enquanto: os laços são gerados em memória na primeira vez que tocam (vento =
-ruído com grave acumulado; grilos = pulsos agudos em ritmo irregular), porque um
-laço precisa repetir sem emenda — e um `.ogg` curto em laço emenda com clique.
-Trocar por arquivo exigiria um laço já masterizado, o que é outro recorte.
+A camada de grilos toca `crickets.mp3` em repetição nos períodos de ambiente noturno.
+O volume entra e sai gradualmente. A síntese serve de reserva se o arquivo estiver indisponível.
+O vento continua gerado em memória.
 
 ## Como trocar
 
@@ -22,7 +20,8 @@ existir, usa a síntese.
 | --- | --- | --- |
 | `ui-click.ogg` / `.wav` | clique em qualquer botão (menu, diálogos, inventário) | triângulo 640→420 Hz, 80 ms |
 | `ui-hover.ogg` / `.wav` | passada de mouse sobre um botão | seno 940→900 Hz, 35 ms |
-| `step-grass.ogg` / `.wav` | passo em grama, folhas e grama alta | ruído 1900→800 Hz, 90 ms |
+| `step-grass-{1,2,3}.wav` | três gravações de passo no bloco de grama | passo de grama se faltar o arquivo |
+| `step-grass.ogg` / `.wav` | passo em folhas e grama alta | ruído 1900→800 Hz, 90 ms |
 | `step-dirt.ogg` / `.wav` | passo em terra | ruído 1150→520 Hz, 100 ms |
 | `step-stone.ogg` / `.wav` | passo em pedra, pedregulho, minérios e forno | ruído 3200→1500 Hz, 70 ms |
 | `step-wood.ogg` / `.wav` | passo em madeira, tábuas, baú, bancada e portas | ruído 950→480 Hz com ressonância, 90 ms |

@@ -52,6 +52,7 @@ import {
     CHUNK_SIZE, DEATH_DROP_TTL, MAX_BREATH, MAX_HEALTH, MAX_HUNGER,
     PLAYER_INVENTORY_SIZE, START_TIME, WORLD_HEIGHT,
 } from '../../world-save-settings.js';
+import { configureBlockSelection, updateBlockSelection } from '../../world-block-selection.js';
 import { configureTorchFlicker, configureTorchFlameAnimation, updateWorldLightingEffects } from '../../world-lighting-effects.js';
 import { FurnaceSmokeSystem } from '../../world-furnace-effects.js';
 import { canHarvest, damageTool as damageToolStack, getBreakTime } from '../../world-tool-rules.js';
@@ -71,7 +72,7 @@ import { createZombieTest } from '../../world-zombie-test.js';
 import { createZombiePopulation, zombieSpawnAllowed, zombieFullBlockSupport } from '../../world-zombie-spawn.js';
 import { PLAYER_MODEL_HEIGHT } from '../player/player-model.js';
 import { advanceSwim, createSwimState, swimFirstPersonPose, swimPose } from '../player/player-swim-animation.js';
-import { advanceLocomotion, applyGroundPose, createLocomotion, groundPose, rigLocomotion } from '../player/player-locomotion.js';
+import { advanceLocomotion, applyGroundPose, createLocomotion, groundCameraPose, groundPose, rigLocomotion } from '../player/player-locomotion.js';
 import { createPlayerHeldItem, applyThirdPersonHeldArmPose } from '../player/player-held-item.js';
 import { THIRD_PERSON_BODY_MIN_DISTANCE, THIRD_PERSON_DISTANCE, cameraOffsetSign, nextCameraView, thirdPersonDistance } from '../player/player-third-person.js';
 import { ATTACK_COOLDOWN, attackReady, createCreatureSystemClass } from '../../world-creature.js';
@@ -103,7 +104,7 @@ import {
     applyThirdPersonEatPose,
     createAppleCrumbSystem,
 } from '../player/player-eat-animation.js';
-import { STEP_MAX_MOVED, stepDistanceThisFrame, stepPitch, stepSoundFor } from '../../world-step-sounds.js';
+import { GRASS_STEP_SAMPLES, createGrassStepPicker, STEP_MAX_MOVED, stepDistanceThisFrame, stepPitch, stepSoundFor } from '../../world-step-sounds.js';
 import { advanceGait, createGait, gaitPose } from '../../world-gait.js';
 import { materialSoundName } from '../../world-block-materials.js';
 import { createWaterAudioState, waterSoundFor } from '../../world-water-sounds.js';
@@ -438,9 +439,15 @@ class World {
         this.torchFlameMaterial = new THREE.MeshBasicMaterial({ map: createTorchFlameTexture(), transparent: false, alphaTest: 0.5, depthWrite: true, side: THREE.DoubleSide });
         this.furnaceSmoke = new FurnaceSmokeSystem(THREE, scene);
         configureTorchFlameAnimation(this.torchFlameMaterial);
-        configureTorchFlicker(this.chunkMaterial);
-        configureTorchFlicker(this.cutoutMaterial);
         this.water = new WaterSystem(atlas);
+        // A água e o terreno recebem a mesma direção solar e o mesmo ciclo do céu.
+        const skyUniforms = this.water.surfaceMaterial.uniforms;
+        this.itemCutoutMaterial = this.cutoutMaterial.clone();
+        configureTorchFlicker(this.itemCutoutMaterial, skyUniforms);
+        configureTorchFlicker(this.chunkMaterial, skyUniforms);
+        configureTorchFlicker(this.cutoutMaterial, skyUniforms);
+        configureBlockSelection(this.chunkMaterial, selectionCenter);
+        configureBlockSelection(this.cutoutMaterial, selectionCenter);
     }
     rebuildSkyLightColumn(chunk, lx, lz) {
         let light = 15;
@@ -1369,7 +1376,7 @@ class World {
         const genDeadline = t0 + FRAME_BUDGET_MS * 0.45;
         const meshDeadline = t0 + FRAME_BUDGET_MS;
         const torchTime = t0 * 0.001;
-        updateWorldLightingEffects(this.torchFlameMaterial, [this.chunkMaterial, this.cutoutMaterial], torchTime);
+        updateWorldLightingEffects(this.torchFlameMaterial, [this.chunkMaterial, this.cutoutMaterial, this.itemCutoutMaterial], torchTime);
         const pcx = floorDiv(px, CHUNK_SIZE), pcz = floorDiv(pz, CHUNK_SIZE);
 
         if (pcx !== this.lastPcx || pcz !== this.lastPcz) {
@@ -1867,7 +1874,7 @@ function spawnItemEntity(id, count, pos, vel, delay = 0.5, damage = 0, opts = {}
         const block = ITEMS[id].block != null ? BLOCKS[ITEMS[id].block] : null;
         const mat = itemRenderMode(ITEMS[id]) === 'sprite' ? spriteMaterial :
             (block?.render === 'instanced' ? tallGrassMaterial :
-                (block?.render === 'cutout' ? world.cutoutMaterial :
+                (block?.render === 'cutout' ? world.itemCutoutMaterial :
                     (block?.render === 'liquid' ? world.water.material : world.material)));
         mesh = new THREE.Mesh(getItemGeometry(id), mat);
     }
@@ -2433,7 +2440,7 @@ function refreshHeldItem() {
                 : buildCubeGeo(block.tiles, 0.3);
         }
         const mat = block?.render === 'instanced' ? tallGrassMaterial :
-            (block?.render === 'cutout' ? world.cutoutMaterial :
+            (block?.render === 'cutout' ? world.itemCutoutMaterial :
                 (block?.render === 'liquid' ? world.water.material : world.material));
         heldMesh = new THREE.Mesh(heldGeoCache[key], mat);
         heldMesh.position.set(...HELD_BLOCK_POS);
@@ -3651,7 +3658,7 @@ const WORLD_RAYCAST_ACCESS = {
     getBlock: (x, y, z) => world.getBlock(x, y, z),
     isIgnoredBlock: type => WaterSystem.isBlock(type),
 };
-let targetMesh;
+const selectionCenter = new THREE.Vector3(0, -2, 0);
 let currentHit = null;
 const tmpDir = new THREE.Vector3();
 const creatureAim = new THREE.Vector3();
@@ -4076,11 +4083,14 @@ const gait = createGait();
 const locomotion = createLocomotion();
 let locomotionRig;
 const swimState = createSwimState();
+let cameraGaitRoll = 0;
 const cameraRight = new THREE.Vector3();
 // Janela do pulo tardio (coyote time): ver player-jump.js.
 const jumpState = createJumpState();
 const waterAudio = createWaterAudioState();
 const audio = getSharedAudio();
+const nextGrassStep = createGrassStepPicker();
+void audio.preload(GRASS_STEP_SAMPLES);
 
 let selectedSlot = 0;
 const inventory = new Inventory(PLAYER_INVENTORY_SIZE);
@@ -4691,12 +4701,8 @@ function updateTarget() {
         camera.getWorldDirection(tmpDir);
         currentHit = raycastVoxels(camera.position, tmpDir, REACH, WORLD_RAYCAST_ACCESS);
     }
-    if (currentHit && (!fingerAimEnabled() || touchAim.on || touchBreakPointerId !== null)) {
-        targetMesh.position.set(currentHit.x + 0.5, currentHit.y + 0.5, currentHit.z + 0.5);
-        targetMesh.visible = true;
-    } else {
-        targetMesh.visible = false;
-    }
+    const showTarget = !fingerAimEnabled() || touchAim.on || touchBreakPointerId !== null;
+    updateBlockSelection(selectionCenter, showTarget ? currentHit : null);
 }
 
 // =====================================================================
@@ -4843,7 +4849,11 @@ function updatePhysics(dt) {
 
     const targetEye = isCrouching ? EYE_CROUCH : EYE_STAND;
     player.eye += (targetEye - player.eye) * Math.min(1, 15 * dt);
-    const pose = gaitPose(gait);
+    const gaitNow = gaitPose(gait);
+    const pose = cameraView === 'first' && !inWater
+        ? groundCameraPose(locomotion, gaitNow.phase, gaitNow.amplitude)
+        : gaitNow;
+    cameraGaitRoll = pose.roll;
     camera.position.set(p.x, p.y + player.eye, p.z);
     // Balanço da câmera desligado (opção Efeitos): a câmera fica firme na
     // altura do olho — a rolagem da passada e a mão também ficam.
@@ -4851,7 +4861,7 @@ function updatePhysics(dt) {
         // O vai e vem é para os **lados da câmera**, não para os lados do mundo:
         // olhando para o norte, o corpo continua balançando nas laterais de quem
         // anda.
-        cameraRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
+        cameraRight.set(Math.cos(look.yaw), 0, -Math.sin(look.yaw));
         camera.position.addScaledVector(cameraRight, pose.sway);
         camera.position.y += pose.bobY;
     }
@@ -4919,6 +4929,7 @@ function playFootsteps(steps) {
     if (!sound) return;
     for (let i = 0; i < steps; i++) {
         audio.play(sound, {
+            sample: type === ID.GRASS ? nextGrassStep() : sound,
             gainScale: isSprinting ? 1.15 : (isCrouching ? 0.6 : 1),
             rate: stepPitch(),
         });
@@ -5192,10 +5203,10 @@ function updateSleep(dt) {
 // =====================================================================
 function applyLook() {
     // A microinclinação da passada entra junto do olhar: no passo o horizonte
-    // joga ~0,3° para um lado e para o outro. Como é rolagem em torno do eixo
+    // inclina levemente para um lado e para o outro. Como é rolagem em torno do eixo
     // da frente, o ponto para onde se aponta continua o mesmo. Com Balanço da
     // câmera desligado a rolagem é zero e o olhar fica sem esse giro.
-    lookEuler.set(look.pitch, look.yaw, GAME_SETTINGS.cameraBob !== 'off' ? gaitPose(gait).roll : 0, 'YXZ');
+    lookEuler.set(look.pitch, look.yaw, GAME_SETTINGS.cameraBob !== 'off' ? cameraGaitRoll : 0, 'YXZ');
     camera.quaternion.setFromEuler(lookEuler);
 }
 
@@ -5364,13 +5375,6 @@ async function init() {
     worldSky.create(scene);
     worldClouds.create(scene, SEED);
 
-    targetMesh = new THREE.LineSegments(
-        new THREE.EdgesGeometry(new THREE.BoxGeometry(1.004, 1.004, 1.004)),
-        new THREE.LineBasicMaterial({ color: 0x000000 })
-    );
-    targetMesh.visible = false;
-    scene.add(targetMesh);
-
     // Brilho: a gama mora no ponto de extensão CustomToneMapping do three e é
     // instalada aqui, antes do primeiro material do mundo compilar. O expoente
     // viaja no uniform toneMappingExposure que o renderer já manda a todos —
@@ -5417,8 +5421,11 @@ async function init() {
     // Vento: uma direção por mundo, sortida da semente. O capim balança com o
     // que se ouve — a intensidade é atualizada todo quadro em updateGrassWind.
     windDirection = windDirectionFor(SEED);
-    for (const material of tallGrassMaterials) configureWindSway(material, { direction: windDirection });
-    tallGrassMaterial = tallGrassMaterials[1];
+    tallGrassMaterial = tallGrassMaterials[1].clone();
+    for (const material of tallGrassMaterials) {
+        configureWindSway(material, { direction: windDirection });
+        configureBlockSelection(material, selectionCenter);
+    }
     const grassGeometries = TALL_GRASS_VARIANTS.map((_, variant) => createTallGrassGeometry({ THREE, variant }));
     window.testInstancedMesh = () => testInstancedMesh(THREE, renderer);
 

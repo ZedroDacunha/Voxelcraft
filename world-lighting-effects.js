@@ -1,4 +1,4 @@
-export function configureTorchFlicker(material) {
+export function configureTorchFlicker(material, skyUniforms) {
     material.onBeforeCompile = shader => {
         shader.uniforms.uTorchTime = { value: 0 };
         shader.vertexShader = shader.vertexShader.replace(
@@ -9,17 +9,30 @@ export function configureTorchFlicker(material) {
             '#include <color_vertex>',
             '#include <color_vertex>\nvTorchInfluence = torchInfluence;\nvFurnaceFlame = furnaceFlame;'
         );
+        if (skyUniforms) {
+            shader.uniforms.uTerrainDay = skyUniforms.daylight;
+            shader.uniforms.uTerrainSun = skyUniforms.lightDirection;
+            shader.vertexShader = shader.vertexShader.replace('#include <common>',
+                '#include <common>\nuniform float uTerrainDay;\nuniform vec3 uTerrainSun;');
+            // O verde da cor de vértice guarda a luminosidade antes do tom quente da tocha.
+            // As malhas de chunk estão alinhadas com os eixos do mundo.
+            shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>
+                float exposure = smoothstep(0.18, 0.80, color.g) * (1.0 - torchInfluence);
+                float sunFacing = clamp(dot(normal, uTerrainSun), 0.0, 1.0);
+                vec3 tint = mix(vec3(-0.045, 0.0, 0.095), vec3(0.095, 0.028, -0.045), sunFacing);
+                vColor.rgb *= 1.0 + tint * (uTerrainDay * exposure * (1.0 - furnaceFlame));`);
+        }
         shader.fragmentShader = shader.fragmentShader.replace(
             '#include <common>',
             '#include <common>\nuniform float uTorchTime;\nvarying float vTorchInfluence;\nvarying float vFurnaceFlame;'
         );
         shader.fragmentShader = shader.fragmentShader.replace(
             '#include <color_fragment>',
-            '#include <color_fragment>\nfloat torchFlicker = 1.0 + vTorchInfluence * (0.035 * sin(uTorchTime * 8.7) + 0.02 * sin(uTorchTime * 13.1 + 1.2));\ndiffuseColor.rgb *= torchFlicker;\nfloat fireMask = smoothstep(0.16, 0.48, diffuseColor.r - diffuseColor.b);\nfloat firePulse = 0.91 + 0.13 * sin(uTorchTime * 10.0 + vMapUv.y * 47.0 + vMapUv.x * 11.0);\ndiffuseColor.rgb *= 1.0 + vFurnaceFlame * fireMask * (firePulse - 1.0);\n// Anti-bandas: a luz de bloco é propagada em 16 níveis, e a transição entre\n// níveis é um degrau visível nas faces. Um ruído de posição (um hash per-pixel,\n// amplitude de metade do salto de um nível) mascara o degrau, fazendo a\n// zona de penumbra da tocha parecer contínua. Vieite: não encobre o brilho,\n// nem a chama, nem o flicker — é só um ruído aditivo ao final.\nfloat dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);\ndiffuseColor.rgb += (dither - 0.5) * 0.06;'
+            '#include <color_fragment>\nfloat torchFlicker = 1.0 + vTorchInfluence * (0.035 * sin(uTorchTime * 8.7) + 0.02 * sin(uTorchTime * 13.1 + 1.2));\ndiffuseColor.rgb *= torchFlicker;\nfloat fireMask = smoothstep(0.16, 0.48, diffuseColor.r - diffuseColor.b);\nfloat firePulse = 0.91 + 0.13 * sin(uTorchTime * 10.0 + vMapUv.y * 47.0 + vMapUv.x * 11.0);\ndiffuseColor.rgb *= 1.0 + vFurnaceFlame * fireMask * (firePulse - 1.0);'
         );
         material.userData.torchFlickerShader = shader;
     };
-    material.customProgramCacheKey = () => 'voxel-torch-flicker-v4-map-uv-dither';
+    material.customProgramCacheKey = () => skyUniforms ? 'voxel-terrain-daylight-v1' : 'voxel-torch-flicker-v5-map-uv';
 }
 
 export function configureTorchFlameAnimation(material) {
