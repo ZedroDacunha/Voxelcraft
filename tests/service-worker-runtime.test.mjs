@@ -328,3 +328,15 @@ test('não intercepta o que não é do jogo', async () => {
     const selfRequest = await worker.fire('fetch', { request: get('./service-worker.js') });
     assert.equal(selfRequest.intercepted, false, 'o worker não cacheia a si mesmo');
 });
+
+test('o preview da areia tem sua própria cópia e preserva o jogo offline', async () => {
+    const worker = loadWorker();
+    await worker.fire('install');
+    const preview = navigate('./tools/areia-textura-preview.html');
+    const online = await worker.fire('fetch', { request: preview });
+    worker.setOffline(true);
+    const saved = await worker.fire('fetch', { request: preview });
+    assert.equal(saved.responded.body, online.responded.body);
+    const game = await worker.fire('fetch', { request: navigate('./index.html') });
+    assert.equal(game.responded.body, HTML);
+});
