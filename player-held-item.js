@@ -7,6 +7,10 @@ export const THIRD_TOOL_POSE = Object.freeze({ yaw: -Math.PI / 2, roll: -55 * Ma
 export const THIRD_TOOL_GRIP = Object.freeze({ x: 0.187, y: 0.204 });
 export const THIRD_HELD_ARM_POSE = Object.freeze({ shoulderX: -0.28, elbowX: -0.36, swingDamp: 0.45 });
 
+// Pose da tocha realista na terceira pessoa: o grupo (graveto + carvão + chama)
+// é anexado a um pivô inclinado, com a empunhadura na mão e a chama voltada ao alto.
+export const THIRD_TORCH_POSE = Object.freeze({ yaw: -Math.PI / 2, roll: -40 * Math.PI / 180, scale: 0.9, px: 0.19, py: 0.20 });
+
 /** Mantém o braço direito meio levantado à frente quando há um item na mão nas visões externas
  * (3ª pessoa costas/frente e prévia do inventário), sem alterar a 1ª pessoa.
  */
@@ -31,11 +35,29 @@ export function createPlayerHeldItem(THREE, rightArm) {
     rightArm.add(anchor);
     let lastId = null;
 
-    function update(id, mesh, flame, isSprite, isTool = false) {
+    function update(id, mesh, flame, isSprite, isTool = false, torch) {
         if (id === lastId) return;
         lastId = id;
         anchor.clear();
-        if (!id || !mesh) return;
+        if (!id) return;
+        // Tocha realista 3D (terceira pessoa): o grupo já é um instance dedicado
+        // (criado no game.js), com as partes animáveis próprias. É anexado a um
+        // pivô inclinado — a empunhadura na mão, a chama ao alto. Não se clona:
+        // o game.js anima o mesmo grupo via updateHeldTorch.
+        if (torch) {
+            const pivot = new THREE.Group();
+            pivot.name = 'torchPose';
+            pivot.rotation.set(0, THIRD_TORCH_POSE.yaw, THIRD_TORCH_POSE.roll, 'YXZ');
+            pivot.scale.setScalar(THIRD_TORCH_POSE.scale);
+            const g = torch.group;
+            g.position.set(THIRD_TORCH_POSE.px, THIRD_TORCH_POSE.py, 0);
+            g.rotation.set(0, 0, 0);
+            g.scale.set(1, 1, 1);
+            pivot.add(g);
+            anchor.add(pivot);
+            return;
+        }
+        if (!mesh) return;
         const copy = mesh.clone();
         if (copy.userData?.isAppleModel) {
             applyThirdPersonAppleGrip(copy);
