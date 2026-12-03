@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chuva · VoxelCraft</title>
+<style>
+* {box-sizing:border-box} body {background:#182226;color:#e8f0ed;font:16px/1.45 system-ui,sans-serif;margin:0 auto;padding:22px;max-width:920px}
+h1,h2 {margin:.4em 0} h2 {font-size:1.15rem} figure {margin:0} #samples {display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.sample {display:flex;height:160px} .sample canvas {width:50%;height:100%;object-fit:contain;background:#19232e}
+.sample canvas:first-child {background:repeating-conic-gradient(#58636b 0 25%,#73818a 0 50%) 0/16px 16px}
+figcaption {font-size:.85rem;margin:5px 0 14px} label,button {font-size:.9rem}
+.controls {display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+select,button {font:inherit;color:inherit;background:#2b3c42;border:1px solid #718487;border-radius:4px;padding:5px 8px}
+#sky {position:relative;height:clamp(210px,34vw,320px);overflow:hidden;background:linear-gradient(#639ac7,#c7d9d6)}
+#sky[data-sky="cloud"] {background:linear-gradient(#546777,#9da9ae)} #sky[data-sky="night"] {background:linear-gradient(#131c31,#334763)}
+#sky::before {content:'';position:absolute;inset:50% 0 0;background:#324748;opacity:.72;clip-path:polygon(0 45%,12% 45%,12% 32%,25% 32%,25% 54%,46% 54%,46% 67%,57% 67%,57% 48%,75% 48%,75% 36%,87% 36%,87% 47%,100% 47%,100% 100%,0 100%)}
+#sky canvas {position:relative;display:block;width:100%;height:100%} output {display:block;font-variant-numeric:tabular-nums;margin-top:8px}
+</style>
+<main><h1>Gotas de chuva</h1><section aria-label="Variantes ampliadas" id="samples"></section>
+<h2>Chuva em movimento</h2><div class="controls">
+<label>Céu <select id="climate"><option value="day">Ensolarado</option><option value="cloud">Nublado</option><option value="night">Noite</option></select></label>
+<label>Gotas <select id="density"><option>0</option><option>128</option><option selected>512</option><option>2048</option></select></label>
+<button id="pause" type="button">Pausar</button></div>
+<div id="sky"><canvas id="rain" aria-label="Simulação de chuva"></canvas></div>
+<output id="stats" aria-live="off">Medindo quadros…</output></main>
+<script type="module" src="./chuva-textura-preview.js"></script>
+</html>
