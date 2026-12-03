@@ -1,4 +1,4 @@
-export function configureTorchFlicker(material) {
+export function configureTorchFlicker(material, skyUniforms) {
     material.onBeforeCompile = shader => {
         shader.uniforms.uTorchTime = { value: 0 };
         shader.vertexShader = shader.vertexShader.replace(
@@ -9,6 +9,19 @@ export function configureTorchFlicker(material) {
             '#include <color_vertex>',
             '#include <color_vertex>\nvTorchInfluence = torchInfluence;\nvFurnaceFlame = furnaceFlame;'
         );
+        if (skyUniforms) {
+            shader.uniforms.uTerrainDay = skyUniforms.daylight;
+            shader.uniforms.uTerrainSun = skyUniforms.lightDirection;
+            shader.vertexShader = shader.vertexShader.replace('#include <common>',
+                '#include <common>\nuniform float uTerrainDay;\nuniform vec3 uTerrainSun;');
+            // O verde da cor de vértice guarda a luminosidade antes do tom quente da tocha.
+            // As malhas de chunk estão alinhadas com os eixos do mundo.
+            shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>
+                float exposure = smoothstep(0.18, 0.80, color.g) * (1.0 - torchInfluence);
+                float sunFacing = clamp(dot(normal, uTerrainSun), 0.0, 1.0);
+                vec3 tint = mix(vec3(-0.045, 0.0, 0.095), vec3(0.095, 0.028, -0.045), sunFacing);
+                vColor.rgb *= 1.0 + tint * (uTerrainDay * exposure * (1.0 - furnaceFlame));`);
+        }
         shader.fragmentShader = shader.fragmentShader.replace(
             '#include <common>',
             '#include <common>\nuniform float uTorchTime;\nvarying float vTorchInfluence;\nvarying float vFurnaceFlame;'
@@ -19,7 +32,7 @@ export function configureTorchFlicker(material) {
         );
         material.userData.torchFlickerShader = shader;
     };
-    material.customProgramCacheKey = () => 'voxel-torch-flicker-v5-map-uv';
+    material.customProgramCacheKey = () => skyUniforms ? 'voxel-terrain-daylight-v1' : 'voxel-torch-flicker-v5-map-uv';
 }
 
 export function configureTorchFlameAnimation(material) {
