@@ -360,7 +360,7 @@ function roundedBox(size, radius, segments) {
 
 // Geometria do carvão por formato.
 function coalGeometry(shape) {
-  const size = 0.27;
+  const size = COAL_HALF * 2;
   if (shape === 'rounded') return roundedBox(size, 0.06, 5);
   if (shape === 'irregular') return jitterGeometry(new THREE.BoxGeometry(size, size, size), 0.04);
   // 'voxel': cubo quadrado nítido (cantos afiados, tema quadrado puro).
@@ -376,163 +376,14 @@ function squirclePoint(half, a, e) {
     half * (st >= 0 ? 1 : -1) * Math.pow(Math.abs(st), e),
   ];
 }
-// Faixa em relevo: tubo de seção quadrada ARREDONDADA (pontas arredondadas), varrido ao
-// redor do carvão seguindo um percurso SQUIRCLFE — o mesmo formato do carvão (quadrado
-// simulando círculo, pontas arredondadas). Acompanha o tamanho do cubo do carvão.
-function roundedBand(coalHalf, relief, bandThick, bandH, exponent, bandMat) {
-  const innerHalf = coalHalf + relief;              // lado interno (fora do carvão, sem interseção)
-  const outerHalf = innerHalf + bandThick;          // lado externo
-  const centerline = (innerHalf + outerHalf) / 2;   // linha central da faixa
-  const e = 2 / exponent;
-  const N = 96;   // amostragem do percurso (squircle)
-  const C = 20;   // amostragem da seção transversal (quadrado arredondado)
-  // Seção transversal: quadrado arredondado (espessura radial × altura, pontas arredondadas).
-  const cs = [];
-  for (let i = 0; i < C; i++) {
-    const a = (i / C) * Math.PI * 2;
-    const ct = Math.cos(a), st = Math.sin(a);
-    const u = (bandThick / 2) * (ct >= 0 ? 1 : -1) * Math.pow(Math.abs(ct), e);  // radial
-    const v = (bandH / 2) * (st >= 0 ? 1 : -1) * Math.pow(Math.abs(st), e);      // vertical
-    cs.push([u, v]);
-  }
-  // Percurso squircle (centro da faixa) no plano XZ — mesmo formato do carvão.
-  const path = [];
-  for (let i = 0; i < N; i++) {
-    const a = (i / N) * Math.PI * 2;
-    const [x, z] = squirclePoint(centerline, a, e);
-    path.push(new THREE.Vector3(x, 0, z));
-  }
-  // Varredura: seção posicionada em cada ponto (normal radial, binormal vertical).
-  const pos = [], uv = [], idx = [];
-  for (let i = 0; i < N; i++) {
-    const P = path[i];
-    const Pn = path[(i + 1) % N];
-    const Pp = path[(i - 1 + N) % N];
-    const T = new THREE.Vector3().subVectors(Pn, Pp).normalize();        // tangente
-    const Nrm = new THREE.Vector3(P.x, 0, P.z);                          // radial (para fora)
-    if (Nrm.lengthSq() < 1e-8) Nrm.set(1, 0, 0);
-    Nrm.normalize();
-    const B = new THREE.Vector3().crossVectors(T, Nrm).normalize();      // vertical
-    for (let j = 0; j < C; j++) {
-      const [u, v] = cs[j];
-      const vert = new THREE.Vector3().addScaledVector(Nrm, u).addScaledVector(B, v).add(P);
-      pos.push(vert.x, vert.y, vert.z);
-      uv.push(j / C, i / N);
-    }
-  }
-  for (let i = 0; i < N; i++) {
-    const A = i * C, Bn = ((i + 1) % N) * C;
-    for (let j = 0; j < C; j++) {
-      const jn = (j + 1) % C;
-      const a = A + j, b = A + jn, c = Bn + jn, d = Bn + j;
-      idx.push(a, c, b, b, c, d);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  return new THREE.Mesh(geo, bandMat);
-}
-
-// Nó (amarra) detalhado e QUADRADO (mais quadrado, menos redondo): curva FIGURA-8
-// com LOBOS SQUIRCLE (o mesmo "quadrado arredondado" das faixas) que se cruzam no
-// centro, e tubo com SECÇÃO QUADRADA (como fita/tecido amarrado de verdade) — não é
-// tubo redondo.
-function makeKnot(bandThick, bandMat) {
-  const size = bandThick * 1.7;              // tamanho do nó (proporcional à faixa)
-  const L = size * 0.5;                      // distância dos centros dos lobos
-  const R = L;                              // raio dos lobos = L: os lobos se cruzam no centro
-  const e = 0.5;                            // expoente squircle: quadrado arredondado (mesmo das faixas)
-  const halfW = bandThick * 0.5;            // meia-largura da fita (no plano)
-  const halfH = bandThick * 0.34;           // meia-espessura (fora do plano)
-  const N = 96, C = 16;                     // amostragem do percurso × seção
-  // Percurso: figura-8 — dois lobos squircle (esquerdo/direito) que se cruzam no centro.
-  const raw = [];
-  for (let i = 0; i < N; i++) {
-    const loop = i < N / 2 ? -1 : 1;                          // lobo esquerdo / direito
-    const a = ((i % (N / 2)) / (N / 2)) * Math.PI * 2;       // percorre o squircle do lobo
-    const [lx, ly] = squirclePoint(R, a, e);
-    raw.push(new THREE.Vector3(loop * L + lx, ly, 0));
-  }
-  const curve = new THREE.CatmullRomCurve3(raw, true);
-  // Seção transversal: quadrado arredondado (largura × espessura, pontas arredondadas).
-  const cs = [];
-  for (let j = 0; j < C; j++) {
-    const a = (j / C) * Math.PI * 2;
-    const ct = Math.cos(a), st = Math.sin(a);
-    const u = halfW * (ct >= 0 ? 1 : -1) * Math.pow(Math.abs(ct), e);   // largura (no plano)
-    const v = halfH * (st >= 0 ? 1 : -1) * Math.pow(Math.abs(st), e);   // espessura (fora do plano)
-    cs.push([u, v]);
-  }
-  // Varredura: seção quadrada posicionada em cada ponto do percurso (frame da curva).
-  const pos = [], uv = [], idx = [];
-  const up = new THREE.Vector3(0, 0, 1);
-  for (let i = 0; i < N; i++) {
-    const P = curve.getPointAt(i / N);
-    const T = curve.getTangentAt(i / N).normalize();
-    const Nrm = new THREE.Vector3().crossVectors(T, up).normalize();    // normal no plano (largura)
-    const B = new THREE.Vector3().crossVectors(Nrm, T).normalize();    // binormal (espessura)
-    for (let j = 0; j < C; j++) {
-      const [u, v] = cs[j];
-      const vert = new THREE.Vector3().addScaledVector(Nrm, u).addScaledVector(B, v).add(P);
-      pos.push(vert.x, vert.y, vert.z);
-      uv.push(j / C, i / N);
-    }
-  }
-  for (let i = 0; i < N; i++) {
-    const A = i * C, Bn = ((i + 1) % N) * C;
-    for (let j = 0; j < C; j++) {
-      const jn = (j + 1) % C;
-      const a = A + j, b = A + jn, c = Bn + jn, d = Bn + j;
-      idx.push(a, c, b, b, c, d);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  return new THREE.Mesh(geo, bandMat);
-}
-
-// Faixa em SQUIRCLE em relevo (o mesmo formato do carvão: quadrado arredondado),
-// ROTACIADA (tilt + diag) — cruza em X sobre o carvão, aspecto amarrado. Nó na frente.
-function makeStrip(y, cx, cz, coalHalf, relief, bandThick, bandH, exponent, tilt, diag, bandMat) {
-  const g = new THREE.Group();
-  // Grupo rotacionado: a faixa cruza em X (tilt = inclinação, diag = azimute).
-  const rot = new THREE.Group();
-  rot.rotation.set(tilt, diag, 0);
-
-  // Faixa squircle (plano XZ, centrada), em relevo ao redor do carvão.
-  const frame = roundedBand(coalHalf, relief, bandThick, bandH, exponent, bandMat);
-  rot.add(frame);
-
-  // Nó (amarra) detalhado na frente (+Z), borda inferior — rotacionado junto com a faixa.
-  const outerHalf = (coalHalf + relief) + bandThick;
-  const knot = makeKnot(bandThick, bandMat);
-  knot.position.set(0, -bandH * 0.5 + bandThick * 0.4, outerHalf);
-  knot.rotation.y = 0.3;
-  rot.add(knot);
-
-  g.add(rot);
-  rot.position.set(cx, y, cz);
-  return g;
-}
-
-// --- Construção: bastão (eixo vertical) + carvão em brasa + 2 faixas quadradas ---
-// Constantes da moldura quadrada arredondada (acompanha o carvão; sem interseção).
-const COAL_HALF = 0.135;        // meia-extensão do carvão (cubo 0.27)
-const BAND_RELIEF = 0.016;      // relevo para fora do carvão (suficiente para a faixa inclinada NÃO atravessar o carvão)
-const BAND_THICK = 0.022;       // espessura radial da faixa (relevo)
-const BAND_H = 0.06;            // altura (Y) da faixa
-const BAND_EXPONENT = 4;        // expoente do squircle: o mesmo "quadrado arredondado" do carvão
+const COAL_HALF = 0.135;
+const BAND_RELIEF = 0.006; // saliência em cada face do carvão
+const BAND_HEIGHT = 0.030;
 // Carvão centrado em y=0.72 (meia-altura 0.135 → 0.585..0.855).
 const COAL_Y = 0.72;
 const COAL_CX = 0.02, COAL_CZ = 0.015;   // centro XZ do carvão (eixo da faixa)
 
-// --- Fogo (labaredas) para carvão e faixas quando a brasa está ON ---
+// --- Labaredas do carvão em brasa ---
 // PARTE 1 (refinada) — Textura de labareda REALISTA com silhueta natural.
 // Formato de gota/teardrop: fina na base, larga no 1/3 inferior, afunilando para
 // uma ponta fina e ondulada no topo; leve curvatura assimétrica; bordas irregulares.
@@ -639,10 +490,9 @@ function makeFlame(tex, scale, phase, x, y, z, opts) {
   sp.scale.set(scale, scale * o.hMul, 1);
   // inclinação da chama (rotação no plano) — o fogo tem chamas que desviam para o lado.
   sp.rotation.z = o.rot;
-  // O sprite é CENTRALIZADO: para a BASE da chama (bottom do sprite) ficar exatamente
-  // no ponto y (onde ela nasce — carvão/faixa), o centro do sprite deve estar em
-  // y + altura/2. Sem isso, a base fica ABAIXO do ponto e a chama parece flutuar.
-  sp.position.set(x, y + scale * o.hMul * 0.5, z);
+  // O pivô na base mantém a chama no carvão ao variar a altura.
+  sp.center.set(0.5, 0);
+  sp.position.set(x, y, z);
   return { sprite: sp, baseScale: scale, baseX: x, baseY: y, baseZ: z, phase, sway: o.sway, hMul: o.hMul, opacity: o.opacity, rot: o.rot };
 }
 
@@ -678,7 +528,7 @@ function makeFlameCluster(tex, x, y, z, mainScale, seed, mainHmul) {
   // dão volume/profundidade sem flutuar (nenhuma ponta solta no ar).
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * 6.283 + phase * 0.5;
-    const rad = mainScale * 0.5 * (0.7 + (i % 2) * 0.4);
+    const rad = mainScale * 0.32 * (0.7 + (i % 2) * 0.4);
     flames.push(makeFlame(tex, mainScale * (0.42 + (i % 2) * 0.16), phase + 3.1 + i * 0.7,
       x + Math.cos(a) * rad, y, z + Math.sin(a) * rad,
       { color: 0xff8a3a, opacity: 0.7, hMul: H * 0.9, sway: 0.018 }));
@@ -858,14 +708,14 @@ function makeSmoke(tex, x, y, z, size, life, height, driftX, driftZ, spin, seed)
   return { sprite: sp, baseX: x, baseY: y, baseZ: z, size, life, height, driftX, driftZ, spin, hot, cool, peak: 0.28 + Math.random() * 0.14, phase: (seed === undefined ? Math.random() : seed) * 6.28, age: Math.random() * life };
 }
 
-function buildTorch(coalDensity, shape, strips) {
+function buildTorch(coalDensity) {
   const group = new THREE.Group();
   const woodMat = matFromSlot(SLOT.WOOD_R, coalDensity);
   const bandMat = matFromSlot(SLOT.BAND, coalDensity);
-  bandMat.side = THREE.DoubleSide;   // visível de qualquer ângulo da câmera
   // REFLEXO DO FOGO na faixa: brilho quente (emissive) que tremeluz com o fogo —
   // como a luz do fogo se refletindo/rebatendo no tecido da faixa.
-  bandMat.emissive = new THREE.Color(0xff5a1e);
+  bandMat.emissive.setHex(0xff9c66);
+  bandMat.emissiveMap = bandMat.map;
   bandMat.emissiveIntensity = 0.0;
 
   // Bastão QUADRADO (haste quadrada, estilo bloco) — eixo vertical.
@@ -881,22 +731,23 @@ function buildTorch(coalDensity, shape, strips) {
   coal.position.set(COAL_CX, COAL_Y, COAL_CZ);
   group.add(coal);
 
-  // 2 faixas squircle em relevo (mesmo formato do carvão), cruzando em X sobre o carvão.
-  for (const s of strips) {
-    group.add(makeStrip(s.y, COAL_CX, COAL_CZ, COAL_HALF, BAND_RELIEF, BAND_THICK, BAND_H, BAND_EXPONENT, s.tilt, s.diag, bandMat));
+  // Duas voltas quadradas. O carvão cobre o miolo das caixas, deixando
+  // à vista apenas o tecido em relevo nas quatro faces.
+  const bandWidth = 2 * (COAL_HALF + BAND_RELIEF);
+  const bandGeometry = new THREE.BoxGeometry(bandWidth, BAND_HEIGHT, bandWidth);
+  for (const height of [-0.055, 0.045]) {
+    const band = new THREE.Mesh(bandGeometry, bandMat);
+    band.position.y = height;
+    coal.add(band);
   }
 
-  // PARTE 7 — FOGO ENVOLVENDO o carvão e as faixas (como as faixas envolvem o carvão):
-  // chamas distribuídas em ANÉIS ao redor da superfície do carvão e ao redor do anel
-  // de cada faixa, com bases NA SUPERFÍCIE (encaixadas, sem flutuar) + central + secundária.
-  // Ativa quando a brasa está ON.
   const flameTex = flameTexture();
   const emberTex = emberTexture();
   const glowTex = glowTexture();
   const fire = [];
   const embers = [];
   const glows = [];
-  const coalTop = COAL_Y + 0.135;   // topo do carvão (0.855)
+  const coalTop = COAL_Y + COAL_HALF;   // topo do carvão (0.855)
 
   // Chama central: grande, alta e cheia — base EXATA no topo do carvão (sem flutuar).
   const C_SCALE = 0.25, C_HMUL = 2.3;
@@ -914,7 +765,7 @@ function buildTorch(coalDensity, shape, strips) {
 
   // ANEL de chamas ENVOLVENDO o carvão: bases na superfície (rim), saindo para cima.
   const wrapN = 11;
-  const wrapR = COAL_HALF * 0.85;
+  const wrapR = COAL_HALF * 0.62;
   for (let i = 0; i < wrapN; i++) {
     const a = (i / wrapN) * Math.PI * 2;
     const wx = COAL_CX + Math.cos(a) * wrapR;
@@ -935,9 +786,9 @@ function buildTorch(coalDensity, shape, strips) {
       0.016 + Math.random() * 0.010, 2.2 + Math.random() * 0.8, 0.26 + Math.random() * 0.16, Math.random());
     group.add(e.sprite); embers.push(e);
   }
-  // Brilho ENVOLVENDO o carvão (anel, mesma forma squircle das faixas):
+  // Brilho ao redor do topo do carvão:
   // sprites de glow distribuídos ao redor da superfície do carvão, envolvendo-o.
-  const coalGlowE = 2 / BAND_EXPONENT;
+  const coalGlowE = 0.5;
   const coalGlowN = 10;
   const coalGlowR = COAL_HALF * 0.92;
   for (let i = 0; i < coalGlowN; i++) {
@@ -950,38 +801,6 @@ function buildTorch(coalDensity, shape, strips) {
   // brilho baixo no centro do topo (para a chama central, próximo ao carvão).
   const coalTopGlow = makeGlow(glowTex, 0.5, 0.02, coalTop + 0.05, 0.015, 0xffb070, 0.13);
   group.add(coalTopGlow.sprite); glows.push(coalTopGlow);
-
-  // FAIXAS: fogo ENVOLVENDO o anel de cada faixa (como a faixa envolve o carvão).
-  for (const s of strips) {
-    const outerHalf = (COAL_HALF + BAND_RELIEF) + BAND_THICK;
-    const e = 2 / BAND_EXPONENT;
-    const bandN = 6;
-    for (let i = 0; i < bandN; i++) {
-      const a = (i / bandN) * Math.PI * 2;
-      const [bx, bz] = squirclePoint(outerHalf + 0.008, a, e);
-      // posição local no anel da faixa, depois rotacionada pela faixa.
-      const local = new THREE.Vector3(bx, -BAND_H * 0.5 + BAND_THICK * 0.4, bz);
-      local.applyEuler(new THREE.Euler(s.tilt, s.diag, 0));
-      const fx = local.x + COAL_CX, fy = local.y + s.y, fz = local.z + COAL_CZ;
-      for (const f of makeFlameCluster(flameTex, fx, fy, fz, 0.065, Math.random(), 1.7)) {
-        group.add(f.sprite); fire.push(f);
-      }
-      // brasa da faixa.
-      const be = makeEmber(emberTex, fx, fy + 0.07, fz, 0.012, 1.8, 0.16, Math.random());
-      group.add(be.sprite); embers.push(be);
-    }
-    // Brilho ENVOLVENDO o anel da faixa (mesma forma squircle, como a faixa envolve o carvão).
-    const bandGlowN = 5;
-    for (let i = 0; i < bandGlowN; i++) {
-      const a = (i / bandGlowN) * Math.PI * 2;
-      const [bgx, bgz] = squirclePoint(outerHalf + 0.008, a, e);
-      const bgLocal = new THREE.Vector3(bgx, -BAND_H * 0.5 + BAND_THICK * 0.4, bgz);
-      bgLocal.applyEuler(new THREE.Euler(s.tilt, s.diag, 0));
-      const bgxw = bgLocal.x + COAL_CX, bgyw = bgLocal.y + s.y + 0.02, bgzw = bgLocal.z + COAL_CZ;
-      const bg = makeGlow(glowTex, 0.17, bgxw, bgyw, bgzw, 0xff9a55, 0.10);
-      group.add(bg.sprite); glows.push(bg);
-    }
-  }
 
   // FUMO (smoke): penacho acima da chama central — puffs macios subindo com deriva.
   const smokeTex = smokeTextures();
@@ -1041,10 +860,7 @@ export const HELD_TORCH_POSE = Object.freeze({
  *  existente no game.js. */
 export function createHeldTorch(THREE_) {
     THREE = THREE_;
-    const torch = buildTorch(COAL_DENSITY.COAL_HOT, 'rounded', [
-        { y: 0.44, tilt: 0.0, diag: 0.0 },
-        { y: 0.58, tilt: 0.3, diag: 0.4 },
-    ]);
+    const torch = buildTorch(COAL_DENSITY.COAL_HOT);
     torch.group.position.set(...HELD_TORCH_POSE.position);
     torch.group.rotation.set(...HELD_TORCH_POSE.rotation, 'YXZ');
     torch.group.scale.setScalar(HELD_TORCH_POSE.scale);
@@ -1072,7 +888,6 @@ export function updateHeldTorch(torch, now, dt, lit = true) {
                                  + Math.sin(t * 3.1 + f.phase * 2.2) * f.sway * 0.35;
             f.sprite.position.z = f.baseZ + Math.cos(t * 1.7 + f.phase * 2.3) * f.sway * 0.7
                                  + Math.cos(t * 2.6 + f.phase * 1.9) * f.sway * 0.35;
-            f.sprite.position.y = f.baseY + f.baseScale * f.hMul * 0.5 + Math.sin(t * 2.2 + f.phase) * 0.006;
         });
         torch.embers.forEach(e => {
             e.age += dt;
