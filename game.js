@@ -103,7 +103,7 @@ import {
     applyThirdPersonEatPose,
     createAppleCrumbSystem,
 } from './player-eat-animation.js';
-import { STEP_MAX_MOVED, stepDistanceThisFrame, stepPitch, stepSoundFor } from './world-step-sounds.js';
+import { GRASS_STEP_SAMPLES, createGrassStepPicker, STEP_MAX_MOVED, stepDistanceThisFrame, stepPitch, stepSoundFor } from './world-step-sounds.js';
 import { advanceGait, createGait, gaitPose } from './world-gait.js';
 import { materialSoundName } from './world-block-materials.js';
 import { createWaterAudioState, waterSoundFor } from './world-water-sounds.js';
@@ -4081,6 +4081,8 @@ const cameraRight = new THREE.Vector3();
 const jumpState = createJumpState();
 const waterAudio = createWaterAudioState();
 const audio = getSharedAudio();
+const nextGrassStep = createGrassStepPicker();
+void audio.preload(GRASS_STEP_SAMPLES);
 
 let selectedSlot = 0;
 const inventory = new Inventory(PLAYER_INVENTORY_SIZE);
@@ -4919,6 +4921,7 @@ function playFootsteps(steps) {
     if (!sound) return;
     for (let i = 0; i < steps; i++) {
         audio.play(sound, {
+            sample: type === ID.GRASS ? nextGrassStep() : sound,
             gainScale: isSprinting ? 1.15 : (isCrouching ? 0.6 : 1),
             rate: stepPitch(),
         });
