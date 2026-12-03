@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Fogo — Comparação Flutuante vs Ancorado (mais volume)</title>
+<style>
+  html,body{margin:0;height:100%;background:#0a0a0c;color:#ddd;font-family:ui-monospace,Menlo,Consolas,monospace}
+  .wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;gap:18px}
+  .row{display:flex;align-items:flex-end;gap:9vw;height:72vh}
+  .col{display:flex;flex-direction:column;align-items:center;gap:14px}
+  .label{font-size:20px;letter-spacing:2px}
+  .label.antiga{color:#b98a5a}
+  .label.nova{color:#ffb05a}
+  canvas{border-radius:6px}
+  .note{max-width:740px;text-align:center;font-size:13px;color:#8a8a92;line-height:1.6}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="row">
+    <div class="col">
+      <div class="label antiga">ANTES (flutuando)</div>
+      <canvas id="cv-antiga"></canvas>
+    </div>
+    <div class="col">
+      <div class="label nova">AGORA (ancorado + mais volume)</div>
+      <canvas id="cv-nova"></canvas>
+    </div>
+  </div>
+  <div class="note">Comparação: <b>ANTES</b> = chamas com bases <b>soltas/flutuando</b> acima do carvão; <b>AGORA</b> = chamas com <b>base encaixada no topo do carvão</b> (sem flutuar) e <b>muito mais volume</b> (chama central maior e mais alta, secundária atrás, mais satélites).</div>
+</div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+function flameTextureNova() {
+  const w = 32, h = 48;
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(w, h);
+  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const smooth = t => t * t * (3 - 2 * t);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    let nx = (x - w / 2) / (w / 2);
+    const ny = y / h;
+    let half = 0.30 * (1 - ny) + 1.25 * Math.sqrt(ny) * (1 - ny);
+    nx -= 0.12 * Math.pow(ny, 1.6);
+    half += 0.09 * Math.sin(ny * 7.5 + Math.sin(nx * 3.2) * 1.6) * (0.4 + ny);
+    half = Math.max(0.02, half);
+    let r = 0, g = 0, b = 0, a = 0;
+    const ax = Math.abs(nx);
+    if (ax <= half) {
+      const t = 1 - ny;
+      let col;
+      if (t > 0.8) col = lerp([190, 205, 255], [255, 250, 220], (t - 0.8) / 0.2);
+      else if (t > 0.55) col = lerp([255, 250, 220], [255, 222, 100], (0.8 - t) / 0.25);
+      else if (t > 0.28) col = lerp([255, 222, 100], [255, 140, 42], (0.55 - t) / 0.27);
+      else col = lerp([255, 140, 42], [200, 50, 18], (0.28 - t) / 0.28);
+      const turb = 0.06 * Math.sin(nx * 10.0 + ny * 6.0);
+      const core = Math.max(0, 1 - ax / half);
+      const coreGlow = Math.max(0, 1 - ny / 0.6);
+      const br = 1 + turb + core * 0.55 * coreGlow;
+      r = Math.min(255, col[0] * br);
+      g = Math.min(255, col[1] * br);
+      b = Math.min(255, col[2] * br);
+      const edgeFade = smooth(1 - (ax / half));
+      a = (1 - ny) * (0.55 + 0.45 * core) * edgeFade;
+      a = Math.min(1, a);
+    }
+    img.data[i] = r; img.data[i + 1] = g; img.data[i + 2] = b; img.data[i + 3] = a * 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true;
+  return tex;
+}
+function glowTexture() {
+  const s = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = s; canvas.height = s;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(s, s);
+  const cx = s / 2 - 0.5, cy = s / 2 - 0.5;
+  const maxD = Math.sqrt(cx * cx + cy * cy);
+  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+    const i = (y * s + x) * 4;
+    const d = Math.sqrt((x - cx) ** 2 + (y - cy) ** 2) / maxD;
+    const f = Math.max(0, 1 - d);
+    const a = f * f * f;
+    let r, g, b;
+    if (f > 0.66) { r = 255; g = 235; b = 190; }
+    else if (f > 0.33) { r = 255; g = 160; b = 70; }
+    else { r = 255; g = 110; b = 45; }
+    img.data[i] = r; img.data[i + 1] = g; img.data[i + 2] = b; img.data[i + 3] = a * 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true;
+  return tex;
+}
+function makeFlame(tex, scale, phase, x, y, z, opts) {
+  const o = Object.assign({ color: 0xff9a45, opacity: 0.8, hMul: 1.5, sway: 0.012 }, opts || {});
+  const mat = new THREE.SpriteMaterial({ map: tex, color: o.color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+  const sp = new THREE.Sprite(mat);
+  sp.scale.set(scale, scale * o.hMul, 1);
+  sp.position.set(x, y, z);
+  return { sprite: sp, baseScale: scale, baseX: x, baseY: y, baseZ: z, phase, sway: o.sway, hMul: o.hMul, opacity: o.opacity };
+}
+function makeFlameCluster(tex, x, y, z, mainScale, seed, mainHmul) {
+  const flames = [];
+  const phase = (seed === undefined ? Math.random() : seed) * 6.28;
+  const H = mainHmul === undefined ? 1.9 : mainHmul;
+  flames.push(makeFlame(tex, mainScale, phase + 0.0, x, y, z, { color: 0xff9a45, opacity: 0.85, hMul: H, sway: 0.012 }));
+  flames.push(makeFlame(tex, mainScale * 0.6, phase + 1.1, x, y - 0.012, z, { color: 0xfff2cf, opacity: 0.95, hMul: 1.1, sway: 0.008 }));
+  flames.push(makeFlame(tex, mainScale * 0.8, phase + 2.3, x + 0.01, y + 0.02, z + 0.005, { color: 0xff5522, opacity: 0.5, hMul: H * 1.15, sway: 0.02 }));
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * 6.283 + phase * 0.5;
+    const rad = mainScale * 0.9 * (0.6 + (i % 2) * 0.5);
+    flames.push(makeFlame(tex, mainScale * (0.32 + (i % 2) * 0.2), phase + 3.1 + i * 0.7,
+      x + Math.cos(a) * rad, y + 0.01 + (i % 2) * 0.015, z + Math.sin(a) * rad,
+      { color: 0xff8a3a, opacity: 0.6, hMul: H * 0.85, sway: 0.018 }));
+  }
+  return flames;
+}
+function makeGlow(tex, scale, x, y, z, color, opacity) {
+  const mat = new THREE.SpriteMaterial({ map: tex, color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+  const sp = new THREE.Sprite(mat);
+  sp.scale.set(scale, scale, 1);
+  sp.position.set(x, y, z);
+  return { sprite: sp, baseScale: scale, baseX: x, baseY: y, baseZ: z, opacity };
+}
+
+// Coal top y (o topo do carvão onde as chamas devem se apoiar).
+const COAL_TOP = 0.55;
+
+// ---- ANTES: fogo flutuando (bases das chamas soltas, acima do carvão) ----
+function setupAntiga(canvasId) {
+  const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById(canvasId), antialias: false });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setSize(560, 840);
+  renderer.setClearColor(0x050506, 1);
+  const scene = new THREE.Scene();
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+  camera.position.z = 1;
+  // carvão (bloco escuro)
+  const coal = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), new THREE.MeshBasicMaterial({ color: 0x1c1a19 }));
+  coal.position.set(0, COAL_TOP - 0.17, 0);
+  scene.add(coal);
+  const flameTex = flameTextureNova();
+  const glowTex = glowTexture();
+  // chamas PEQUENAS e com bases SOLTAS (flutuando): centros altos, fora do carvão.
+  const flames = [];
+  flames.push(...makeFlameCluster(flameTex, 0, COAL_TOP + 0.28, 0, 0.07, 0, 1.5));
+  flames.push(...makeFlameCluster(flameTex, 0.05, COAL_TOP + 0.30, 0.02, 0.06, 0.3, 1.5));
+  flames.push(...makeFlameCluster(flameTex, -0.05, COAL_TOP + 0.30, -0.02, 0.06, 0.6, 1.5));
+  flames.forEach(f => scene.add(f.sprite));
+  const g = makeGlow(glowTex, 0.35, 0, COAL_TOP + 0.30, 0, 0xffb070, 0.22);
+  scene.add(g.sprite);
+  return { renderer, scene, camera, flames, glows: [g] };
+}
+
+// ---- AGORA: fogo ancorado (bases encaixadas no carvão) + mais volume ----
+function setupNova(canvasId) {
+  const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById(canvasId), antialias: false });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setSize(560, 840);
+  renderer.setClearColor(0x050506, 1);
+  const scene = new THREE.Scene();
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+  camera.position.z = 1;
+  const coal = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), new THREE.MeshBasicMaterial({ color: 0x1c1a19 }));
+  coal.position.set(0, COAL_TOP - 0.17, 0);
+  scene.add(coal);
+  const flameTex = flameTextureNova();
+  const glowTex = glowTexture();
+  const flames = [];
+  // central grande e alta, base encaixada
+  const C_SCALE = 0.18, C_HMUL = 2.4, C_Y = COAL_TOP + (C_SCALE * C_HMUL) * 0.5 - 0.03;
+  flames.push(...makeFlameCluster(flameTex, 0, C_Y, 0, C_SCALE, 0.1, C_HMUL));
+  // secundária atrás
+  const S_SCALE = 0.13, S_HMUL = 2.8, S_Y = COAL_TOP + (S_SCALE * S_HMUL) * 0.5 - 0.03;
+  flames.push(...makeFlameCluster(flameTex, 0.04, S_Y, -0.02, S_SCALE, 0.2, S_HMUL));
+  // satélites (base no carvão)
+  const sat = [[0.06, 0.04, 0.09], [-0.06, 0.03, 0.09], [0.02, -0.05, 0.09], [0.06, -0.01, 0.075], [-0.05, -0.04, 0.075], [0.02, 0.05, 0.075]];
+  for (const [fx, fz, fs] of sat) {
+    const fy = COAL_TOP + (fs * 1.8) / 2 - 0.01;
+    flames.push(...makeFlameCluster(flameTex, fx, fy, fz, fs, Math.random(), 1.8));
+  }
+  flames.forEach(f => scene.add(f.sprite));
+  const g = makeGlow(glowTex, 0.8, 0, COAL_TOP + 0.14, 0, 0xffb070, 0.34);
+  scene.add(g.sprite);
+  return { renderer, scene, camera, flames, glows: [g] };
+}
+
+const before = setupAntiga('cv-antiga');
+const after = setupNova('cv-nova');
+
+let prev = performance.now();
+function tick(now) {
+  const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+  for (const side of [before, after]) {
+    side.flames.forEach(f => {
+      const t = now * 0.008 + f.phase;
+      const flick = Math.max(0, 0.6 + 0.4 * Math.sin(t * 3.3 + f.phase) * Math.sin(t * 7.1 + f.phase * 1.3) + 0.12 * Math.sin(t * 11.7 + f.phase * 2.1));
+      f.sprite.scale.set(f.baseScale * flick, f.baseScale * f.hMul * flick, 1);
+      f.sprite.material.opacity = f.opacity * (0.65 + 0.35 * flick);
+      f.sprite.position.x = f.baseX + Math.sin(t * 2.0 + f.phase * 1.7) * f.sway * 0.6;
+      f.sprite.position.z = f.baseZ + Math.cos(t * 1.7 + f.phase * 2.3) * f.sway * 0.6;
+      f.sprite.position.y = f.baseY + Math.sin(t * 2.2 + f.phase) * 0.006;
+    });
+    const lightFlick = 0.75 + 0.25 * Math.sin(now * 0.013) * Math.sin(now * 0.007 + 1.7) + 0.08 * Math.sin(now * 0.022);
+    side.glows.forEach(g => {
+      const s = g.baseScale * (0.92 + 0.16 * lightFlick);
+      g.sprite.scale.set(s, s, 1);
+      g.sprite.material.opacity = g.opacity * (0.7 + 0.3 * lightFlick);
+    });
+    side.renderer.render(side.scene, side.camera);
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

@@ -86,6 +86,7 @@ import { configureWindSway, updateWindSway, windDirectionFor, windStep, windTarg
 import { advanceHandAnimation, countStrikes, createHandAnimation, handSwingAmount, startPunch } from './world-hand-animation.js';
 import { pickaxeMiningPose } from './world-pickaxe-animation.js';
 import { FIRST_TOOL_POSE, applyFirstPersonToolPose } from './world-first-person-tool.js';
+import { createHeldTorch, updateHeldTorch, applyHeldTorchPose } from './world-held-torch.js';
 import { createSwordSwing, beginSwordSwing, swordPose, applyFirstPersonSwordPose, applyThirdPersonSwordPose } from './player-sword-animation.js';
 import { createSwordModel } from './world-sword-model.js';
 import { DROP_APPLE_SCALE, createAppleModel, createProgressiveAppleModel, setAppleBiteStage } from './world-apple-model.js';
@@ -2301,7 +2302,7 @@ function initGameplayAssets() {
 // 5C. MÃO EM PRIMEIRA PESSOA
 // =====================================================================
 let handScene, handCamera, handPivot, heldAnchor, handAmbient;
-let heldMesh = null, heldFlameMesh = null, heldTorchLight = null, heldId = -1;
+let heldMesh = null, heldFlameMesh = null, heldTorchLight = null, heldTorch = null, heldTorchTP = null, heldId = -1;
 let firstPersonArms;
 const handAnim = createHandAnimation();
 const swordSwing = createSwordSwing();
@@ -2350,6 +2351,8 @@ function refreshHeldItem() {
     handAnim.sw = 0;
     if (heldMesh) { heldAnchor.remove(heldMesh); heldMesh = null; }
     if (heldFlameMesh) { heldAnchor.remove(heldFlameMesh); heldFlameMesh = null; }
+    if (heldTorch) { heldAnchor.remove(heldTorch.group); heldTorch = null; }
+    if (heldTorchTP) { playerHeldItem.anchor.remove(heldTorchTP.group); heldTorchTP = null; }
     heldAnchor.rotation.set(0, 0, 0);
     heldAnchor.position.set(0, 0.03, -0.62);
     heldAnchor.scale.setScalar(1);
@@ -2364,6 +2367,18 @@ function refreshHeldItem() {
         heldMesh.position.set(...HELD_BED.position);
         heldAnchor.rotation.set(...HELD_BED.rotation);
         heldAnchor.add(heldMesh);
+        return;
+    }
+    // Tocha realista 3D: o grupo (graveto + faixas + carvão + chama + fumaça +
+    // brasas + halo) é anexado ao anchor da mão e animado pelo updateHeldTorch.
+    // Substitui o sprite plano + flame geométrica simples anterior.
+    if (item.sprite?.kind === 'torch') {
+        if (!heldTorch) heldTorch = createHeldTorch(THREE);
+        heldAnchor.add(heldTorch.group);
+        applyHeldTorchPose(heldAnchor);
+        // Instância dedicada para a terceira pessoa (grupo separado, animado
+        // pelo mesmo updateHeldTorch). playerHeldItem.update o anexa ao pivô.
+        if (!heldTorchTP) heldTorchTP = createHeldTorch(THREE);
         return;
     }
     if (itemRenderMode(item) === 'sprite') {
@@ -2423,11 +2438,6 @@ function refreshHeldItem() {
         heldAnchor.rotation.set(...HELD_BLOCK_ROT);
     }
     heldAnchor.add(heldMesh);
-    if (item.sprite?.kind === 'torch') {
-        if (!heldGeoCache.torchFlame) heldGeoCache.torchFlame = buildHeldTorchFlameGeometry();
-        heldFlameMesh = new THREE.Mesh(heldGeoCache.torchFlame, world.torchFlameMaterial);
-        heldAnchor.add(heldFlameMesh);
-    }
 }
 
 function updateHand(dt) {
@@ -2435,7 +2445,8 @@ function updateHand(dt) {
     const item = ITEMS[heldId];
     playerHeldItem.update(heldId, heldMesh, heldFlameMesh,
         Boolean(item && item.sprite?.kind !== 'bed' && itemRenderMode(item) === 'sprite'),
-        Boolean(item && HELD_TOOL_KINDS.has(item.sprite?.kind)));
+        Boolean(item && HELD_TOOL_KINDS.has(item.sprite?.kind)),
+        heldTorchTP);
     updateHeldTorchLight();
     const miningNow = Boolean(leftHeld && currentHit && currentHit.y !== 0);
     const phaseBefore = handAnim.phase;
@@ -2445,6 +2456,14 @@ function updateHand(dt) {
     const hasSword = item?.tool?.type === 'sword';
     const armSwing = hasSword ? 0 : swing;
     const now = performance.now() * .001;
+    // Animação da tocha realista na mão (fogo, fumaça, brasas, halo, carvão,
+    // faixas e luz). A chama apaga debaixo d'água (mesmo da luz do heldTorchLight).
+    if (heldTorch) {
+        updateHeldTorch(heldTorch, performance.now(), dt, !(world?.water?.headInWater));
+    }
+    if (heldTorchTP) {
+        updateHeldTorch(heldTorchTP, performance.now(), dt, !(world?.water?.headInWater));
+    }
     heldSwordPose = hasSword ? swordPose(swordSwing, now) : null;
     const pickaxe = pickaxeMiningPose(item?.tool?.type, handAnim);
     const heldToolKind = ITEMS[heldId]?.sprite?.kind;
