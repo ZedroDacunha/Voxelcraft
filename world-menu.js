@@ -1,4 +1,4 @@
-import { bindMenuMusic } from './menu-music.js';
+import { bindMenuMusic } from './src/menu/menu-music.js';
 import { bindOnlineMenu } from './world-online-menu.js';
 import { storeRequest } from './world-storage.js';
 import { createWorldRecord, deleteWorldRecord, getWorlds, markWorldSaved, renameWorldRecord } from './world-list-store.js';
