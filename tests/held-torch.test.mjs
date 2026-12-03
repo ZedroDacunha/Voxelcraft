@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
 import { createHeldTorch, updateHeldTorch } from '../world-held-torch.js';
 
-test('as duas faixas envolvem o carvão e a chama continua presa ao topo', t => {
+import { createPlayerModel } from '../player-model.js';
+import { createFirstPersonArms } from '../player-first-person-arms.js';
+import { createPlayerHeldItem } from '../player-held-item.js';
+import { rigLocomotion, groundPose } from '../player-locomotion.js';
+
+function stubCanvas(t) {
     // Apenas o canvas das texturas é substituído. Malhas, materiais e sprites são do jogo.
     const ctx = {
         createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
@@ -15,38 +20,70 @@ test('as duas faixas envolvem o carvão e a chama continua presa ao topo', t => 
         if (previousDocument === undefined) delete globalThis.document;
         else globalThis.document = previousDocument;
     });
+}
 
+test('as duas faixas originais com nó e fogo ficam na altura do carvão', t => {
+    stubCanvas(t);
     const torch = createHeldTorch(THREE);
     const coal = torch.coal;
     coal.geometry.computeBoundingBox();
     const bounds = coal.geometry.boundingBox;
-    const bands = coal.children.filter(mesh => mesh.material === torch.bandMat);
+    const bands = [];
+    torch.group.traverse(node => {
+        if (node.isGroup && node.children.some(child => child.material === torch.bandMat)) {
+            bands.push(node);
+        }
+    });
     assert.equal(bands.length, 2);
-    const boxes = bands.map(mesh => {
-        mesh.geometry.computeBoundingBox();
-        mesh.updateMatrix();
-        return mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrix);
-    }).sort((a, b) => a.min.y - b.min.y);
-    for (const box of boxes) {
-        assert.ok(box.min.y > bounds.min.y && box.max.y < bounds.max.y);
-        for (const axis of ['x', 'z']) {
-            const low = bounds.min[axis] - box.min[axis];
-            const high = box.max[axis] - bounds.max[axis];
-            assert.ok(low > 0 && low < 0.01 && high > 0 && high < 0.01);
+    for (const band of bands) {
+        assert.equal(band.children.filter(mesh => mesh.material === torch.bandMat).length, 2);
+        assert.equal(band.position.x, coal.position.x);
+        assert.equal(band.position.z, coal.position.z);
+        band.updateMatrix();
+        const point = new THREE.Vector3();
+        for (const mesh of band.children) {
+            mesh.updateMatrix();
+            const vertices = mesh.geometry.attributes.position;
+            for (let i = 0; i < vertices.count; i++) {
+                point.fromBufferAttribute(vertices, i).applyMatrix4(mesh.matrix).applyMatrix4(band.matrix);
+                assert.ok(point.y >= coal.position.y + bounds.min.y);
+                assert.ok(point.y <= coal.position.y + bounds.max.y);
+            }
         }
-    }
-    assert.ok(boxes[0].max.y < boxes[1].min.y);
-    const coalTop = coal.position.y + bounds.max.y;
-    for (const ms of [0, 120, 500]) {
-        updateHeldTorch(torch, ms, 0.016);
-        for (const { sprite } of torch.fire) {
-            assert.equal(sprite.center.y, 0);
-            assert.ok(sprite.position.y > coal.position.y + boxes[1].max.y);
-            assert.ok(sprite.position.y <= coalTop);
-        }
+        assert.ok(torch.fire.some(f => Math.abs(f.baseY - band.position.y) < 0.03));
     }
     updateHeldTorch(torch, 520, 0.016, false);
     assert.ok(torch.fire.every(f => f.sprite.material.opacity === 0));
     updateHeldTorch(torch, 540, 0.016, true);
     assert.ok(torch.fire.every(f => f.sprite.material.opacity > 0));
+});
+
+test('a palma envolve o quarto inferior do cabo nas duas câmeras durante o movimento', t => {
+    const player = createPlayerModel(THREE);
+    t.after(() => player.dispose());
+    const held = createPlayerHeldItem(THREE, player.rightArm);
+    const rig = rigLocomotion(THREE, player);
+    const arms = createFirstPersonArms(THREE, player, rig);
+    const anchor = new THREE.Group();
+    anchor.position.set(0, 0.03, -0.62);
+    arms.grip.add(anchor);
+
+    stubCanvas(t);
+    const first = createHeldTorch(THREE), third = createHeldTorch(THREE);
+    anchor.add(first.group);
+    held.update(1, null, null, true, false, third);
+
+    for (const swing of [0, 0.6, -0.4]) {
+        const pose = groundPose({ foot: 1, run: 1 }, swing, 1);
+        arms.pose(pose, 1);
+        player.rightArm.rotation.x = swing;
+        rig.elbows[1].rotation.x = -Math.abs(swing);
+        for (const [arm, torch] of [[arms.right, first], [player.rightArm, third]]) {
+            const hand = arm.getObjectByName('hand');
+            const stick = torch.group.children.find(o => o.geometry?.parameters?.height === 0.60);
+            const grip = stick.localToWorld(new THREE.Vector3(0, -0.15, 0));
+            hand.geometry.computeBoundingBox();
+            assert.ok(hand.geometry.boundingBox.containsPoint(hand.worldToLocal(grip)));
+        }
+    }
 });
