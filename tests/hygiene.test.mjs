@@ -18,7 +18,9 @@ const listOf = (extension, directory = '.') => readdirSync(path.join(ROOT, direc
     .sort();
 
 // Código que vai para o navegador (vendor/ é de terceiros, fica de fora).
-const SHIPPED = [...listOf('.js')];
+const SHIPPED = [...listOf('.js'), ...listOf('.js', 'src'), ...listOf('.js', 'src/core'),
+    ...listOf('.js', 'src/player'), ...listOf('.js', 'src/player/armor'),
+    ...listOf('.js', 'src/inventory'), ...listOf('.js', 'src/menu')];
 // Este próprio arquivo fica de fora: os casos de teste abaixo são imports de
 // mentira, dentro de strings, e o detector os leria como código real.
 const SOURCES = [...SHIPPED, ...listOf('.mjs', 'tools'), ...listOf('.mjs', 'tests')]
@@ -100,7 +102,7 @@ test('todo módulo é importado por alguém (sem arquivo morto)', () => {
         const name = path.basename(file);
         if (entry.has(name)) continue;
         const referenced = SOURCES.some(source => source !== file
-            && new RegExp(`['"]\\./${name.replace('.', '\\.')}['"]`).test(read(source)));
+            && new RegExp(`['"]([^'"]*/)?${name.replace('.', '\\.')}['"]`).test(read(source)));
         const loadedByHtml = html.includes(`src="${name}"`) || html.includes(`src="${name}?v=`);
         const loadedByPreview = previews.some(preview => preview.includes(`'../${name}'`));
         if (!referenced && !loadedByHtml && !loadedByPreview) report.push(name);

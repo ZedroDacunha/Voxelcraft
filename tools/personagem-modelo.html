@@ -4,7 +4,7 @@
 <body><main><h1>Corpo do aventureiro</h1><p>Primeira etapa: modelo 3D. Arraste para girar; use os botões para trocar a vista.</p><canvas id="view"></canvas><button data-angle="0">Frente</button><button data-angle="3.141592653589793">Costas</button><button data-angle="1.5707963267948966">Lado</button></main>
 <script type="module">
 import * as THREE from '../vendor/three/three.module.js';
-import { createPlayerModel } from '../player-model.js';
+import { createPlayerModel } from '../src/player/player-model.js';
 const canvas = document.querySelector('#view');
 const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));

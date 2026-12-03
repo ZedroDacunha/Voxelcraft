@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createWorldSaveCodec, WORLD_SAVE_VERSION } from '../world-save-codec.js';
 import { BlockFacingStore } from '../world-block-orientation.js';
 import { ID } from '../world-catalog.js';
-import { Inventory } from '../inventory-model.js';
+import { Inventory } from '../src/inventory/inventory-model.js';
 import { PLAYER_INVENTORY_SIZE } from '../world-save-settings.js';
 
 function makeState() {

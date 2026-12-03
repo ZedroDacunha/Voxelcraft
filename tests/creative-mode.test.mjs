@@ -5,7 +5,7 @@ import {ID, ITEMS} from '../world-catalog.js';
 import {CREATIVE,SURVIVAL,parseGameMode,creativeItems,creativeStack,flightTap} from '../world-creative.js';
 import {runChatCommand} from '../world-chat-commands.js';
 import {completionsFor} from '../world-chat-completion.js';
-import {Inventory} from '../inventory-model.js';
+import {Inventory} from '../src/inventory/inventory-model.js';
 import {createWorldSaveCodec} from '../world-save-codec.js';
 import {PLAYER_INVENTORY_SIZE} from '../world-save-settings.js';
 
@@ -46,7 +46,7 @@ test('modo e inventário persistem; saves anteriores continuam em sobrevivência
 });
 
 test('integração limita criativo ao mundo individual e liga os controles do catálogo e voo',()=>{
-    const html=readFileSync('index.html','utf8'),game=readFileSync('game.js','utf8'),menu=readFileSync('world-menu.js','utf8');
+    const html=readFileSync('index.html','utf8'),game=readFileSync('src/core/game.js','utf8'),menu=readFileSync('world-menu.js','utf8');
     assert.match(html,/id="world-mode"/);assert.match(menu,/gameMode: document.getElementById\('world-mode'\).value/);
     assert.match(html,/id="creative-search"/);assert.match(game,/if \(!isCreative\(\) \|\| station \|\| cursorHeld.stack\) return/);
     assert.match(game,/if \(online \|\| !parseGameMode\(mode\)\) return false/);

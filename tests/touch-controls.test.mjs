@@ -22,7 +22,7 @@ import {
 } from '../world-touch-controls.js';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const game = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
 
 // --- detecção -----------------------------------------------------------

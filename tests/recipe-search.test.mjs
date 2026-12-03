@@ -6,7 +6,7 @@ import {
     createRecipeSearchIndex,
     filterRecipeSearch,
     normalizeRecipeSearchText,
-} from '../inventory-recipe-search.js';
+} from '../src/inventory/inventory-recipe-search.js';
 
 const craftingSection = { id: 'crafting' };
 const smeltingSection = { id: 'smelting' };
@@ -105,7 +105,7 @@ test('filtrar não muta o índice nem as referências de interface', () => {
 });
 
 test('livro de receitas usa o módulo de busca e o estado vazio centralizado', () => {
-    const source = readFileSync(new URL('../inventory-recipe-book.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/inventory/inventory-recipe-book.js', import.meta.url), 'utf8');
     assert.match(source, /createRecipeSearchIndex/);
     assert.match(source, /filterRecipeSearch\(searchIndex, search\.value\)/);
     assert.match(source, /empty\.hidden = hasResults/);

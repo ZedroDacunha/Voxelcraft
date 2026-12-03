@@ -1,7 +1,7 @@
-import { createPlayerModel, PLAYER_MODEL_HEIGHT } from './player-model.js';
-import { createPlayerArmor } from './player-armor.js';
-import { rigLocomotion } from './player-locomotion.js';
-import { createPlayerHeldItem, applyThirdPersonHeldArmPose } from './player-held-item.js';
+import { createPlayerModel, PLAYER_MODEL_HEIGHT } from '../player/player-model.js';
+import { createPlayerArmor } from '../player/player-armor.js';
+import { rigLocomotion } from '../player/player-locomotion.js';
+import { createPlayerHeldItem, applyThirdPersonHeldArmPose } from '../player/player-held-item.js';
 
 export const INVENTORY_PLAYER_INITIAL_ANGLE = -0.55;
 

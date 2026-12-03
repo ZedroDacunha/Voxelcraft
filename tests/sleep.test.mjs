@@ -175,10 +175,10 @@ test('a cama guardada é a dos pés, em cima de um bloco', () => {
 // o véu preto na página — o que some sem dar erro.
 
 const raiz = new URL('..', import.meta.url).pathname;
-const jogo = readFileSync(new URL('game.js', `file://${raiz}`), 'utf8');
+const jogo = readFileSync(new URL('src/core/game.js', `file://${raiz}`), 'utf8');
 
 test('o jogo usa as regras da dormida', () => {
-    assert.match(jogo, /from '\.\/world-sleep\.js'/);
+    assert.match(jogo, /from '\.\.\/\.\.\/world-sleep\.js'/);
     for (const nome of ['canSleepAt', 'sleepPhaseAt', 'bedRespawnPoint', 'DAWN_TIME']) {
         assert.match(jogo, new RegExp(`\\b${nome}\\b`), `game.js não usa ${nome}`);
     }

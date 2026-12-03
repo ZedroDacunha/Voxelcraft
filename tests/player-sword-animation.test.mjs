@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
 import { createSwordModel } from '../world-sword-model.js';
-import { createPlayerModel } from '../player-model.js';
-import { createPlayerHeldItem } from '../player-held-item.js';
-import { applyGroundPose, groundPose, rigLocomotion } from '../player-locomotion.js';
+import { createPlayerModel } from '../src/player/player-model.js';
+import { createPlayerHeldItem } from '../src/player/player-held-item.js';
+import { applyGroundPose, groundPose, rigLocomotion } from '../src/player/player-locomotion.js';
 import { ATTACK_COOLDOWN } from '../world-creature.js';
 import { applyFirstPersonToolPose } from '../world-first-person-tool.js';
-import { applyFirstPersonSwordPose, applyThirdPersonSwordPose, beginSwordSwing, createSwordSwing, swordPose } from '../player-sword-animation.js';
+import { applyFirstPersonSwordPose, applyThirdPersonSwordPose, beginSwordSwing, createSwordSwing, swordPose } from '../src/player/player-sword-animation.js';
 
 test('segurar o ataque completa o arco antes de iniciar o corte inverso', () => {
     const state = createSwordSwing();

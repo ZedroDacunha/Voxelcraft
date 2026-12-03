@@ -1,4 +1,4 @@
-import { ITEMS } from './world-catalog.js';
+import { ITEMS } from '../../world-catalog.js';
 
 // Estado e operações fundamentais de uma grade de inventário.
 export class Inventory {

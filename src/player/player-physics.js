@@ -7,8 +7,8 @@
 // superfície do bloco, deslizar em vez de travar, sair de dentro de uma porta —
 // pode ser testada sem navegador.
 
-import { boxOverlapsXZ, woodDoorPart } from './world-door.js';
-import { bedCollisionBox, bedPart } from './world-bed.js';
+import { boxOverlapsXZ, woodDoorPart } from '../../world-door.js';
+import { bedCollisionBox, bedPart } from '../../world-bed.js';
 
 /** Raio horizontal do corpo do jogador (o voxel tem lado 1). */
 export const PLAYER_RADIUS = 0.3;

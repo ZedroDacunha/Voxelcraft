@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
-import { createPlayerModel } from '../player-model.js';
-import { createPlayerHeldItem, THIRD_HELD_ARM_POSE, applyThirdPersonHeldArmPose } from '../player-held-item.js';
-import { createLocomotion, groundPose, rigLocomotion, applyGroundPose } from '../player-locomotion.js';
+import { createPlayerModel } from '../src/player/player-model.js';
+import { createPlayerHeldItem, THIRD_HELD_ARM_POSE, applyThirdPersonHeldArmPose } from '../src/player/player-held-item.js';
+import { createLocomotion, groundPose, rigLocomotion, applyGroundPose } from '../src/player/player-locomotion.js';
 
 test('item acompanha braço e compartilha recursos sem alterar primeira pessoa', () => {
     const model = createPlayerModel(THREE);
@@ -48,7 +48,7 @@ test('troca item e chama sem duplicar; sprite mantém posição do cabo', () => 
 });
 
 test('ferramentas giram em torno do cabo, acompanham o braço e não mudam a malha original', async () => {
-    const { THIRD_TOOL_GRIP, THIRD_TOOL_POSE } = await import('../player-held-item.js');
+    const { THIRD_TOOL_GRIP, THIRD_TOOL_POSE } = await import('../src/player/player-held-item.js');
     const arm = new THREE.Group();
     const held = createPlayerHeldItem(THREE, arm);
     const geometry = new THREE.BoxGeometry(0.54, 0.54, 0.034);

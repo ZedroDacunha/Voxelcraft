@@ -1,4 +1,4 @@
-import { ITEMS } from './world-catalog.js';
+import { ITEMS } from '../../world-catalog.js';
 
 export const stackable = id => ITEMS[id].maxStack > 1;
 

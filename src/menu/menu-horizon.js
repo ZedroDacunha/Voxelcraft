@@ -1,7 +1,7 @@
 // A região do lago usa blocos inteiros. Ao redor dela só precisamos da
 // superfície visível, com células maiores à medida que entram na neblina.
-import { FACES } from './world-faces.js';
-import { smoothstep } from './world-math.js';
+import { FACES } from '../../world-faces.js';
+import { smoothstep } from '../../world-math.js';
 import { menuGrassHeight } from './menu-panorama.js';
 
 function terrainEdges(radius) {

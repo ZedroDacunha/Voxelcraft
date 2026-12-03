@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
 import { ID, ITEMS } from '../world-catalog.js';
 import { copperArmorSprite } from '../world-copper-armor-icons.js';
-import { armorClick, canEquipArmor } from '../inventory-armor.js';
-import { createPlayerModel, PLAYER_MODEL_HEIGHT } from '../player-model.js';
-import { createPlayerArmor } from '../player-armor.js';
+import { armorClick, canEquipArmor } from '../src/inventory/inventory-armor.js';
+import { createPlayerModel, PLAYER_MODEL_HEIGHT } from '../src/player/player-model.js';
+import { createPlayerArmor } from '../src/player/player-armor.js';
 import { createWorldSaveCodec } from '../world-save-codec.js';
-import { Inventory } from '../inventory-model.js';
+import { Inventory } from '../src/inventory/inventory-model.js';
 import { PLAYER_INVENTORY_SIZE } from '../world-save-settings.js';
 
 test('itens têm ícones aprovados e espaços exclusivos', () => {
@@ -63,7 +63,7 @@ test('o atlas usa os ícones aprovados e os comandos encontram os itens', async 
 });
 
 test('armadura do inventário desenha as peças reais e restaura o destino WebGL', async () => {
-    const { renderInventoryPlayer }=await import('../inventory-player-preview.js');
+    const { renderInventoryPlayer }=await import('../src/inventory/inventory-player-preview.js');
     let target=null,checked=false;
     const renderer={getRenderTarget(){return target},setRenderTarget(v){target=v},clear(){},render(scene){
         const model=scene.getObjectByName('player');

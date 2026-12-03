@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
-import { createPlayerModel } from '../player-model.js';
-import { createPlayerHeldItem } from '../player-held-item.js';
-import { advanceLocomotion, applyGroundPose, createLocomotion, groundPose, rigLocomotion } from '../player-locomotion.js';
+import { createPlayerModel } from '../src/player/player-model.js';
+import { createPlayerHeldItem } from '../src/player/player-held-item.js';
+import { advanceLocomotion, applyGroundPose, createLocomotion, groundPose, rigLocomotion } from '../src/player/player-locomotion.js';
 
 test('os contatos consecutivos alternam o apoio sem salto de fase', () => {
     const state = createLocomotion();

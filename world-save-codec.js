@@ -1,5 +1,5 @@
 import { BLOCKS, ID, ITEMS } from './world-catalog.js';
-import { ARMOR_SLOTS, canEquipArmor } from './inventory-armor.js';
+import { ARMOR_SLOTS, canEquipArmor } from './src/inventory/inventory-armor.js';
 import { parseGameMode, SURVIVAL } from './world-creative.js';
 import { LEGACY_MINERAL_ITEM_MAP } from './world-minerals.js';
 import { parseBlockFacings } from './world-block-orientation.js';

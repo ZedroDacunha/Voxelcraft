@@ -13,7 +13,7 @@ test('os quatro espaços de armadura são slots acessíveis', () => {
     assert.equal((section.match(/data-inv="armor"/g) || []).length, 4);
 });
 test('espaços são apenas no inventário pessoal e dimensionados pela grade', () => {
-    const js = read('game.js'), css = read('inventory.css');
+    const js = read('src/core/game.js'), css = read('inventory.css');
     assert.match(js, /getElementById\('inv-armor'\)\.hidden = Boolean\(station\)/);
     assert.match(css, /#inv-armor\[hidden\]\s*\{\s*display:\s*none/);
     assert.match(css, /\.armor-slot\s*\{[^}]*width:\s*var\(--inv-slot-size\);\s*height:\s*var\(--inv-slot-size\)/);

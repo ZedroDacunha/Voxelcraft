@@ -1,6 +1,6 @@
 // Animação visual da espada. As duas câmeras amostram a mesma fase do golpe.
-import { smoothstep } from './world-math.js';
-import { ATTACK_COOLDOWN } from './world-creature.js';
+import { smoothstep } from '../../world-math.js';
+import { ATTACK_COOLDOWN } from '../../world-creature.js';
 
 export function createSwordSwing() {
     return { itemId: null, startedAt: -Infinity, direction: 1 };

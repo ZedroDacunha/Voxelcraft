@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { pauseMenuDisplay, shouldShowPauseMenu } from '../game-pause-menu.js';
+import { pauseMenuDisplay, shouldShowPauseMenu } from '../src/core/game-pause-menu.js';
 import { OPTION_CONTROLS } from '../world-options-view.js';
 
 // todas as linhas de valor do diálogo (a lista de categorias só tem navegação)
@@ -11,7 +11,7 @@ import { GAME_SETTING_FIELDS } from '../world-game-settings.js';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const styles = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
-const gameSource = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+const gameSource = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
 const viewSource = readFileSync(new URL('../world-options-view.js', import.meta.url), 'utf8');
 
 // Recorta um bloco do HTML pelo id, para não confundir com o resto da página.

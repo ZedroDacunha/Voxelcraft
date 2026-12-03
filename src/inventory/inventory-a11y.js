@@ -5,8 +5,8 @@
 // fome e fôlego eram só ícones. Este módulo concentra o que dá para decidir sem
 // DOM — rótulos em texto, navegação entre slots e mapeamento de teclas — para o
 // `game.js` apenas aplicar no documento.
-import { ITEMS } from './world-catalog.js';
-import { hungerStage } from './world-survival-rules.js';
+import { ITEMS } from '../../world-catalog.js';
+import { hungerStage } from '../../world-survival-rules.js';
 
 /** Nome acessível de um slot ("Vazio", "Maçã, 3 unidades", "Picareta, 62% de durabilidade"). */
 export function slotLabel(stack, items = ITEMS) {

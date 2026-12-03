@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ID, ITEMS, RECIPES, matchRecipe } from '../world-catalog.js';
-import { Inventory } from '../inventory-model.js';
-import { craftConsume, invFillRecipe } from '../inventory-logic.js';
+import { Inventory } from '../src/inventory/inventory-model.js';
+import { craftConsume, invFillRecipe } from '../src/inventory/inventory-logic.js';
 import { damageEquippedArmor } from '../world-armor-durability.js';
-import { stackHtml } from '../inventory-view.js';
+import { stackHtml } from '../src/inventory/inventory-view.js';
 import { createWorldSaveCodec } from '../world-save-codec.js';
 import { PLAYER_INVENTORY_SIZE } from '../world-save-settings.js';
 

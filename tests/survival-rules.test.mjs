@@ -9,7 +9,7 @@ import {
 } from '../world-survival-rules.js';
 
 const root = path.join(import.meta.dirname, '..');
-const gameSource = readFileSync(path.join(root, 'game.js'), 'utf8');
+const gameSource = readFileSync(path.join(root, 'src/core/game.js'), 'utf8');
 const html = readFileSync(path.join(root, 'index.html'), 'utf8');
 const css = readFileSync(path.join(root, 'styles.css'), 'utf8');
 

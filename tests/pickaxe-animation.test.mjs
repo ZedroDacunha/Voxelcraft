@@ -29,7 +29,7 @@ test('golpe genérico sem mineração não dispara a nova pose; intensidade acom
     assert.ok(Math.abs(pickaxeMiningPose('pickaxe', hand).lift - .5) < 1e-10);
 });
 test('as duas visões utilizam a mesma fase sem mexer na pose de repouso', () => {
-    const src = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(src, /pickaxeMiningPose\(item\?\.tool\?\.type, handAnim\)/);
     assert.match(src, /pickaxeMiningPose\(ITEMS\[heldId\]\?\.tool\?\.type, handAnim\)/);
     assert.match(src, /rightArm\.rotation\.x = pose\.rightArm - 0\.65 \* pickaxe\.lift/);

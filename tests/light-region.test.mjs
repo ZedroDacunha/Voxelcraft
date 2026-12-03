@@ -68,7 +68,7 @@ test('sem alcance de luz além de um bloco, o halo não expande a região', () =
 });
 
 test('game.js usa região com halo para luz de blocos e mantém alvo imediato para céu', () => {
-    const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(source, /buildLightRegions/);
     assert.match(source, /target: region, block: blockRegion/);
     assert.match(source, /propagateLightChannel\(region, regionIndex, 'skyLight', false\)/);

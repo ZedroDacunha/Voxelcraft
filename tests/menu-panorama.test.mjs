@@ -13,7 +13,7 @@ import {
     MENU_SHADE_STEP,
     buildMenuPanorama,
     panoramaGeometry,
-} from '../menu-panorama.js';
+} from '../src/menu/menu-panorama.js';
 
 /** Um monte de blocos no formato que o construtor de malha espera. */
 const blocksOf = entries => new Map(entries.map(([x, y, z, kind = 'stone', variant = 0]) => [

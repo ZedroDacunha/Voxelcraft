@@ -1,4 +1,4 @@
-import { BLOCKS, ITEMS, TILE_PX, atlasTileRect } from './world-catalog.js';
+import { BLOCKS, ITEMS, TILE_PX, atlasTileRect } from '../../world-catalog.js';
 
 export function createInventoryAssets(THREE) {
     const blockColors = {};

@@ -405,7 +405,7 @@ test('a tabela de comandos serve para o /help e para a pré-seleção com Tab', 
 // ------------------------------------------------ fiação no jogo
 
 test('a tecla T e a barra abrem o chat; Esc fecha; Enter envia', () => {
-    const game = read('game.js');
+    const game = read('src/core/game.js');
     assert.match(game, /if \(code === bindingCode\('chat'\)\) \{ if \(!event\.repeat\) \{ event\.preventDefault\(\); openChat\(\); \} return; \}/);
     assert.match(game, /if \(code === bindingCode\('command'\)\) \{ if \(!event\.repeat\) \{ event\.preventDefault\(\); openChat\(COMMAND_PREFIX\); \} return; \}/);
     assert.match(game, /if \(event\.key === 'Escape'\) \{\s*event\.preventDefault\(\);\s*closeChat\(\);/);
@@ -416,7 +416,7 @@ test('a tecla T e a barra abrem o chat; Esc fecha; Enter envia', () => {
 });
 
 test('o mundo continua rodando enquanto se digita, e o menu de pausa não aparece', () => {
-    const game = read('game.js');
+    const game = read('src/core/game.js');
     assert.match(game, /const worldRunning = playing\(\) \|\| chat\.open;/);
     assert.match(game, /chatOpen: chat\.open/);
     assert.match(game, /if \(chat\.open \|\| chatUnlockPending\) return;/);
@@ -426,14 +426,14 @@ test('o mundo continua rodando enquanto se digita, e o menu de pausa não aparec
 });
 
 test('morrer fecha o chat em vez de deixar a linha de digitação na tela de morte', () => {
-    const game = read('game.js');
+    const game = read('src/core/game.js');
     assert.match(game, /if \(chat\.open\) closeChat\(\{ relock: false \}\);/);
 });
 
 test('o chat tem caixa no HTML e estilo próprio, e o botão de toque existe', () => {
     const html = read('index.html');
     const css = read('styles.css');
-    const game = read('game.js');
+    const game = read('src/core/game.js');
     for (const id of ['chat', 'chat-log', 'chat-form', 'chat-input']) {
         assert.ok(html.includes(`id="${id}"`), `falta #${id} no index.html`);
     }

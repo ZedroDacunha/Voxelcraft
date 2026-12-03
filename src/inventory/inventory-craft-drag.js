@@ -1,4 +1,4 @@
-import { ITEMS } from './world-catalog.js';
+import { ITEMS } from '../../world-catalog.js';
 import { invTouchRightClick } from './inventory-logic.js';
 
 // Botão direito: cada espaço de criação recebe no máximo uma unidade por

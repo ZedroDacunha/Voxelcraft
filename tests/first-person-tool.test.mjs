@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from '../vendor/three/three.module.js';
 import { FIRST_TOOL_POSE, applyFirstPersonToolPose } from '../world-first-person-tool.js';
-import { createPlayerHeldItem, THIRD_TOOL_GRIP } from '../player-held-item.js';
+import { createPlayerHeldItem, THIRD_TOOL_GRIP } from '../src/player/player-held-item.js';
 
 test('a ferramenta gira ao redor do cabo e aponta para cima', () => {
     const anchor = new THREE.Group(), mesh = new THREE.Mesh(new THREE.BoxGeometry(.54, .54, .034));
@@ -30,7 +30,7 @@ test('a pose de primeira pessoa não altera a terceira', () => {
 });
 
 test('a pose se aplica só às ferramentas e mantém a animação do braço', () => {
-    const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(source, /HELD_TOOL_KINDS = new Set\(\['pickaxe', 'axe', 'shovel', 'shears', 'sword'\]\)/);
     assert.match(source, /if \(HELD_TOOL_KINDS\.has\(item\.sprite\.kind\)\) heldMesh\.position\.set\(\.\.\.FIRST_TOOL_POSE\.grip\)/);
     assert.match(source, /if \(HELD_TOOL_KINDS\.has\(heldToolKind\)\) \{\s*applyFirstPersonToolPose\(heldAnchor\)/);

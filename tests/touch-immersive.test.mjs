@@ -84,7 +84,7 @@ test('aviso de orientação só é necessário em retrato', () => {
 });
 
 test('integração preserva mouse, oferece orientação e aplica viewport seguro', () => {
-    const game = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
     assert.match(game, /function beginTouchPlay\(\)[\s\S]*?touchImmersive\.enter\(\)/);
     assert.match(game, /Gire o celular para jogar na horizontal/);

@@ -19,10 +19,10 @@ import {
     applyFirstPersonEatPose,
     applyThirdPersonEatPose,
     createAppleCrumbSystem,
-} from '../player-eat-animation.js';
-import { createPlayerModel } from '../player-model.js';
-import { createLocomotion, groundPose, rigLocomotion, applyGroundPose } from '../player-locomotion.js';
-import { createPlayerHeldItem } from '../player-held-item.js';
+} from '../src/player/player-eat-animation.js';
+import { createPlayerModel } from '../src/player/player-model.js';
+import { createLocomotion, groundPose, rigLocomotion, applyGroundPose } from '../src/player/player-locomotion.js';
+import { createPlayerHeldItem } from '../src/player/player-held-item.js';
 import { SOUND_RECIPES } from '../world-audio.js';
 
 function withCanvasStub(fn) {

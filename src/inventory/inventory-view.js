@@ -1,4 +1,4 @@
-import { ITEMS } from './world-catalog.js';
+import { ITEMS } from '../../world-catalog.js';
 
 const slotHtmlCache = new WeakMap();
 

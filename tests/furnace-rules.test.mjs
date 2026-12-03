@@ -172,7 +172,7 @@ test('chave inválida devolve null em vez de chunk errado', () => {
     assert.equal(furnaceChunk({}, '1,2,3', 0), null);
 });
 
-const gameSource = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+const gameSource = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
 
 test('o jogo só simula fornos em chunks carregados', () => {
     assert.match(gameSource, /furnaceChunk\(f, key, CHUNK_SIZE\)/);

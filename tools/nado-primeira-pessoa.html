@@ -3,7 +3,7 @@
 <canvas id="view"></canvas><button id="swim">Nadar</button><button id="idle">Parar</button></main><script type="module">
 import * as THREE from '../vendor/three/three.module.js';
 import {createTextureTools} from '../world-textures.js';
-import {createSwimState,advanceSwim,swimFirstPersonPose} from '../player-swim-animation.js';
+import {createSwimState,advanceSwim,swimFirstPersonPose} from '../src/player/player-swim-animation.js';
 const canvas=document.querySelector('#view'),renderer=new THREE.WebGLRenderer({canvas,antialias:true});renderer.autoClear=false;renderer.setPixelRatio(Math.min(devicePixelRatio,2));
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x315c70);scene.add(new THREE.HemisphereLight(0xffffff,0x486070,2));
 const camera=new THREE.PerspectiveCamera(70,1,.01,30);camera.position.set(0,1.5,4);camera.lookAt(0,1.5,0);

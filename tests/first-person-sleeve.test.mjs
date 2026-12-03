@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
-import { createPlayerModel, PLAYER_MODEL_HEIGHT } from '../player-model.js';
-import { createPlayerArmor } from '../player-armor.js';
-import { createFirstPersonArms } from '../player-first-person-arms.js';
-import { createPlayerHeldItem } from '../player-held-item.js';
-import { groundPose, rigLocomotion } from '../player-locomotion.js';
+import { createPlayerModel, PLAYER_MODEL_HEIGHT } from '../src/player/player-model.js';
+import { createPlayerArmor } from '../src/player/player-armor.js';
+import { createFirstPersonArms } from '../src/player/player-first-person-arms.js';
+import { createPlayerHeldItem } from '../src/player/player-held-item.js';
+import { groundPose, rigLocomotion } from '../src/player/player-locomotion.js';
 import { ID } from '../world-catalog.js';
 
 function fixture() {

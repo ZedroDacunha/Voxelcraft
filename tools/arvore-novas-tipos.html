@@ -1,0 +1,605 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voxelcraft — Novas árvores: Média e Grande (análise de montagem)</title>
+<style>
+  :root {
+    --bg: #171f18;
+    --card: #243025;
+    --card2: #1d271e;
+    --border: #556b56;
+    --text: #eef4ec;
+    --muted: #bfd0be;
+    --accent: #9fe092;
+    --accentBg: #345234;
+    --amber: #f2be6b;
+    --amberBg: #4c3718;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 20px 24px 34px;
+    font: 15px/1.48 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: radial-gradient(circle at 50% 0%, #243224 0%, var(--bg) 70%);
+    color: var(--text);
+  }
+  header, .toolbar, .grid, footer {
+    max-width: 1280px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  header { margin-bottom: 14px; }
+  .kicker {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: rgba(159, 224, 146, 0.14);
+    color: var(--accent);
+    border: 1px solid rgba(159, 224, 146, 0.42);
+    margin-bottom: 6px;
+  }
+  h1 { margin: 0 0 5px; font-size: 25px; }
+  .lead { margin: 0; color: var(--muted); max-width: 1040px; font-size: 14.5px; }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    background: var(--card2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 14px;
+  }
+  .toolbar .group { display: flex; gap: 6px; align-items: center; }
+  .toolbar .spacer { flex: 1; }
+  button {
+    font: inherit;
+    font-size: 13.5px;
+    padding: 7px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accentBg); border-color: var(--accent); color: var(--accent); }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+    gap: 16px;
+  }
+  article {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  article.recommended { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .viewer {
+    position: relative;
+    aspect-ratio: 16 / 10;
+    background: linear-gradient(180deg, #9fd0f0 0%, #cfe8f7 100%);
+    cursor: grab;
+    overflow: hidden;
+  }
+  .viewer canvas { display: block; width: 100%; height: 100%; }
+  .badge-float {
+    position: absolute;
+    top: 10px; left: 10px;
+    font-size: 11px; font-weight: 700;
+    background: rgba(20, 30, 20, 0.72);
+    color: var(--accent);
+    border: 1px solid var(--accent);
+    padding: 3px 8px;
+    border-radius: 999px;
+  }
+  .hint {
+    position: absolute;
+    bottom: 8px; right: 10px;
+    font-size: 10.5px;
+    color: rgba(255,255,255,0.85);
+    background: rgba(20,30,20,0.55);
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+  .swatches {
+    display: flex;
+    gap: 10px;
+    padding: 10px 12px;
+    background: var(--card2);
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+  .swatch { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .swatch canvas { image-rendering: pixelated; background: #0d1410; border-radius: 4px; }
+  .swatch-meta { font-size: 11px; color: var(--muted); text-align: center; }
+  .swatch-meta code { display: block; color: var(--text); font-size: 10.5px; }
+  .info { padding: 12px 14px 16px; }
+  .tag {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--amber);
+    background: var(--amberBg);
+    border: 1px solid var(--amber);
+    padding: 2px 8px;
+    border-radius: 999px;
+    margin-bottom: 6px;
+  }
+  .info h2 { margin: 0 0 5px; font-size: 17px; }
+  .info p { margin: 0; color: var(--muted); font-size: 13.5px; }
+  .stats {
+    margin-top: 10px;
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .stats span { background: var(--card2); border: 1px solid var(--border); padding: 3px 8px; border-radius: 6px; }
+  footer { margin-top: 20px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <span class="kicker">Árvores · Geração de mundo · Parte 1 · Análise de montagem</span>
+  <h1>Duas novas árvores: Média e Grande</h1>
+  <p class="lead">Estudo da <strong>montagem</strong> (forma) das duas novas árvores, inspiradas nos biomas de mods como o <em>Biomes O' Plenty</em> (maple, redwood). As três cenas usam as <strong>texturas atuais do jogo</strong> — o que se analisa aqui é a forma e o porte. Arraste para girar, use a roda para aproximar, e troque entre dia e fim de dia.</p>
+</header>
+
+<div class="toolbar">
+  <div class="group">
+    <button id="light-day" class="active">☀️ Luz do dia</button>
+    <button id="light-sunset">🌅 Fim de dia</button>
+  </div>
+  <div class="spacer"></div>
+  <div class="group">
+    <button id="btn-spin" class="active">🔄 Giro: ON</button>
+  </div>
+</div>
+
+<div class="grid" id="grid"></div>
+
+<footer>Prévia de análise: as formas estão prontas para sua aprovação. Texturas e geração entram depois, por partes.</footer>
+
+<script type="module">
+import * as THREE from '../vendor/three/three.module.js';
+import { soilPixel, grassTopPixel, grassSidePixel } from '../world-ground-textures.js';
+import { BALANCED_TREE_TEXTURES } from '../world-tree-textures.js';
+
+// Texturas atuais do jogo (foco da análise é a forma, não a arte).
+const currentTextures = BALANCED_TREE_TEXTURES;
+
+// --- Mini atlas (mesmo padrão do preview de texturas) ---
+const SLOT = {
+  GRASS_TOP: 0, GRASS_TOP_ALT: 1, GRASS_SIDE: 2, GRASS_SIDE_ALT: 3,
+  DIRT: 4, DIRT_ALT: 5, WOOD: 6, WOOD_END: 7, LEAVES: 8, LEAVES_ALT: 9,
+};
+const CELL_STRIDE = 40, ATLAS_COLS = 4, ATLAS_ROWS = 3, ATLAS_W = 160, ATLAS_H = 120, PAD = 4;
+
+function slotUV(slot) {
+  const col = slot % ATLAS_COLS, row = Math.floor(slot / ATLAS_COLS);
+  const x0 = col * CELL_STRIDE + PAD, y0 = row * CELL_STRIDE + PAD;
+  return {
+    u0: x0 / ATLAS_W, u1: (x0 + 32) / ATLAS_W,
+    v0: 1 - (y0 + 32) / ATLAS_H, v1: 1 - y0 / ATLAS_H,
+  };
+}
+
+function buildMiniAtlas(variant) {
+  const canvas = document.createElement('canvas');
+  canvas.width = ATLAS_W; canvas.height = ATLAS_H;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(ATLAS_W, ATLAS_H);
+  const sample = (slot, x, y) => {
+    switch (slot) {
+      case SLOT.GRASS_TOP: return grassTopPixel(x, y, 0);
+      case SLOT.GRASS_TOP_ALT: return grassTopPixel(x, y, 1);
+      case SLOT.GRASS_SIDE: return grassSidePixel(x, y, 0);
+      case SLOT.GRASS_SIDE_ALT: return grassSidePixel(x, y, 1);
+      case SLOT.DIRT: return soilPixel(x, y, 0);
+      case SLOT.DIRT_ALT: return soilPixel(x, y, 1);
+      case SLOT.WOOD: return variant.wood(x, y);
+      case SLOT.WOOD_END: return variant.woodEnd(x, y);
+      case SLOT.LEAVES: return variant.leaves(x, y, 0);
+      case SLOT.LEAVES_ALT: return variant.leaves(x, y, 1);
+      default: return [255, 0, 255, 255];
+    }
+  };
+  for (let slot = 0; slot <= SLOT.LEAVES_ALT; slot++) {
+    const col = slot % ATLAS_COLS, row = Math.floor(slot / ATLAS_COLS);
+    const ox = col * CELL_STRIDE + PAD, oy = row * CELL_STRIDE + PAD;
+    for (let dy = -PAD; dy < 32 + PAD; dy++) {
+      const sy = Math.max(0, Math.min(31, dy));
+      for (let dx = -PAD; dx < 32 + PAD; dx++) {
+        const sx = Math.max(0, Math.min(31, dx));
+        const c = sample(slot, sx, sy);
+        const idx = ((oy + dy) * ATLAS_W + (ox + dx)) * 4;
+        img.data[idx] = c[0]; img.data[idx + 1] = c[1]; img.data[idx + 2] = c[2];
+        img.data[idx + 3] = c.length >= 4 ? c[3] : 255;
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+// Mesma tabela de faces do Voxelcraft (game.js / menu-panorama.js)
+const FACES = [
+  { dir: [0,1,0], kind: 'top', shade: 1.00, corners: [{pos:[0,1,1],uv:[0,0]},{pos:[1,1,1],uv:[1,0]},{pos:[0,1,0],uv:[0,1]},{pos:[1,1,0],uv:[1,1]}] },
+  { dir: [0,-1,0], kind: 'bottom', shade: 0.56, corners: [{pos:[0,0,0],uv:[0,0]},{pos:[1,0,0],uv:[1,0]},{pos:[0,0,1],uv:[0,1]},{pos:[1,0,1],uv:[1,1]}] },
+  { dir: [0,0,1], kind: 'sideZ', shade: 0.88, corners: [{pos:[0,0,1],uv:[0,0]},{pos:[1,0,1],uv:[1,0]},{pos:[0,1,1],uv:[0,1]},{pos:[1,1,1],uv:[1,1]}] },
+  { dir: [0,0,-1], kind: 'sideZ', shade: 0.80, corners: [{pos:[1,0,0],uv:[0,0]},{pos:[0,0,0],uv:[1,0]},{pos:[1,1,0],uv:[0,1]},{pos:[0,1,0],uv:[1,1]}] },
+  { dir: [1,0,0], kind: 'sideX', shade: 0.92, corners: [{pos:[1,0,1],uv:[0,0]},{pos:[1,0,0],uv:[1,0]},{pos:[1,1,1],uv:[0,1]},{pos:[1,1,0],uv:[1,1]}] },
+  { dir: [-1,0,0], kind: 'sideX', shade: 0.76, corners: [{pos:[0,0,0],uv:[0,0]},{pos:[0,0,1],uv:[1,0]},{pos:[0,1,0],uv:[0,1]},{pos:[0,1,1],uv:[1,1]}] },
+];
+
+// --- Montagem das árvores ---
+// Cada árvore é um mapa de voxels: tronco (log) + folhas (leaves) sobre um
+// gramado. As regras de colocação são as mesmas do gerador real
+// (world-terrain.js): tronco vence folha, folhas só ocupam ar.
+function buildGround(map, half) {
+  for (let x = -half; x <= half; x++) {
+    for (let z = -half; z <= half; z++) {
+      map.set(`${x},-1,${z}`, 'dirt');
+      map.set(`${x},0,${z}`, 'grass');
+    }
+  }
+}
+
+function putTree(map, height, canopyPlan) {
+  for (let k = 1; k <= height; k++) map.set(`0,${k},0`, 'log');
+  canopyPlan(map, height);
+}
+
+// Referência: a árvore atual do jogo (altura 5, copa redonda).
+function canopyCurrent(map, h) {
+  for (let dy = h - 2; dy <= h + 1; dy++) {
+    const radius = dy >= h ? 1 : 2;
+    for (let dx = -radius; dx <= radius; dx++) {
+      for (let dz = -radius; dz <= radius; dz++) {
+        if (Math.abs(dx) === 2 && Math.abs(dz) === 2) continue;
+        if (dy === h + 1 && Math.abs(dx) + Math.abs(dz) > 1) continue;
+        if (dx === 0 && dz === 0 && dy <= h) continue;
+        map.set(`${dx},${dy},${dz}`, 'leaves');
+      }
+    }
+  }
+}
+
+// Nova árvore MÉDIA — inspiração maple/carvalho grande: tronco mais alto
+// (7) e copa mais espalhada e densa (folhas mais baixas e largas).
+function canopyMedium(map, h) {
+  for (let dy = h - 3; dy <= h + 1; dy++) {
+    const radius = dy >= h ? 1 : 2;
+    for (let dx = -radius; dx <= radius; dx++) {
+      for (let dz = -radius; dz <= radius; dz++) {
+        if (Math.abs(dx) === 2 && Math.abs(dz) === 2) continue;
+        if (dy === h + 1 && Math.abs(dx) + Math.abs(dz) > 1) continue;
+        if (dx === 0 && dz === 0 && dy <= h) continue;
+        map.set(`${dx},${dy},${dz}`, 'leaves');
+      }
+    }
+  }
+}
+
+// Nova árvore GRANDE — inspiração redwood/sequoia: tronco alto (11) e
+// copa colunar (alta e esguia, em camadas estreitas subindo).
+function canopyLarge(map, h) {
+  for (let dy = h - 2; dy <= h + 1; dy++) {
+    const radius = dy >= h ? 1 : 2;
+    for (let dx = -radius; dx <= radius; dx++) {
+      for (let dz = -radius; dz <= radius; dz++) {
+        if (Math.abs(dx) === 2 && Math.abs(dz) === 2) continue;
+        if (dy === h + 1 && Math.abs(dx) + Math.abs(dz) > 1) continue;
+        if (dx === 0 && dz === 0 && dy <= h) continue;
+        map.set(`${dx},${dy},${dz}`, 'leaves');
+      }
+    }
+  }
+}
+
+function buildTreeDataset(type) {
+  const map = new Map();
+  const half = type === 'grande' ? 3 : 2;
+  buildGround(map, half);
+  if (type === 'atual') putTree(map, 5, canopyCurrent);
+  else if (type === 'media') putTree(map, 7, canopyMedium);
+  else putTree(map, 11, canopyLarge);
+  return map;
+}
+
+// --- Malha de voxels (mesma regra de oclusão de ambiente do jogo) ---
+function buildVoxelMeshes(voxels, opaqueMat, cutoutMat) {
+  const at = (x, y, z) => voxels.get(`${x},${y},${z}`) ?? null;
+  const isCutout = k => k === 'leaves';
+  const aoWeight = k => (!k ? 0 : isCutout(k) ? 0.35 : 1.0);
+  const cornerAO = (x, y, z, face, corner) => {
+    let axisA, axisB;
+    if (face.dir[0] !== 0) { axisA = 1; axisB = 2; }
+    else if (face.dir[1] !== 0) { axisA = 0; axisB = 2; }
+    else { axisA = 0; axisB = 1; }
+    const signA = corner.pos[axisA] === 0 ? -1 : 1;
+    const signB = corner.pos[axisB] === 0 ? -1 : 1;
+    const base = [x + face.dir[0], y + face.dir[1], z + face.dir[2]];
+    const side1 = [...base]; side1[axisA] += signA;
+    const side2 = [...base]; side2[axisB] += signB;
+    const diag = [...base]; diag[axisA] += signA; diag[axisB] += signB;
+    const s1 = aoWeight(at(...side1));
+    const s2 = aoWeight(at(...side2));
+    const dg = aoWeight(at(...diag));
+    const occ = (s1 >= 1 && s2 >= 1) ? 3 : Math.min(3, s1 + s2 + dg);
+    return 1 - occ * 0.13;
+  };
+  const pickSlot = (kind, faceKind, alt) => {
+    if (kind === 'grass') {
+      if (faceKind === 'top') return alt ? SLOT.GRASS_TOP_ALT : SLOT.GRASS_TOP;
+      if (faceKind === 'bottom') return alt ? SLOT.DIRT_ALT : SLOT.DIRT;
+      return alt ? SLOT.GRASS_SIDE_ALT : SLOT.GRASS_SIDE;
+    }
+    if (kind === 'dirt') return alt ? SLOT.DIRT_ALT : SLOT.DIRT;
+    if (kind === 'log') return (faceKind === 'top' || faceKind === 'bottom') ? SLOT.WOOD_END : SLOT.WOOD;
+    return alt ? SLOT.LEAVES_ALT : SLOT.LEAVES;
+  };
+  const makeBuf = () => ({ pos: [], norm: [], uv: [], col: [], idx: [] });
+  const opaque = makeBuf(), cutout = makeBuf();
+  for (const [key, kind] of voxels) {
+    const [x, y, z] = key.split(',').map(Number);
+    const alt = (x + y + z) & 1;
+    const dst = isCutout(kind) ? cutout : opaque;
+    for (const f of FACES) {
+      const nx = x + f.dir[0], ny = y + f.dir[1], nz = z + f.dir[2];
+      const nKind = at(nx, ny, nz);
+      if (nKind) {
+        const nCut = isCutout(nKind);
+        if (!nCut) continue;
+        if (isCutout(kind) && !(f.dir[0] > 0 || f.dir[1] > 0 || f.dir[2] > 0)) continue;
+      }
+      const slot = pickSlot(kind, f.kind, alt);
+      const { u0, u1, v0, v1 } = slotUV(slot);
+      const baseV = dst.pos.length / 3;
+      for (const c of f.corners) {
+        dst.pos.push(x + c.pos[0] - 0.5, y + c.pos[1], z + c.pos[2] - 0.5);
+        dst.norm.push(...f.dir);
+        dst.uv.push(c.uv[0] ? u1 : u0, c.uv[1] ? v1 : v0);
+        const light = f.shade * cornerAO(x, y, z, f, c);
+        dst.col.push(light, light, light);
+      }
+      dst.idx.push(baseV, baseV + 1, baseV + 2, baseV + 2, baseV + 1, baseV + 3);
+    }
+  }
+  const toMesh = (buf, mat) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(buf.norm, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(buf.uv, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.col, 3));
+    geo.setIndex(buf.idx);
+    return new THREE.Mesh(geo, mat);
+  };
+  const group = new THREE.Group();
+  group.add(toMesh(opaque, opaqueMat));
+  group.add(toMesh(cutout, cutoutMat));
+  return group;
+}
+
+// --- Definições das três árvores para análise ---
+const TREE_DEFS = [
+  {
+    type: 'atual',
+    badge: 'Referência · Atual',
+    tag: 'Árvore do jogo hoje',
+    title: 'Árvore atual (carvalho equilibrado)',
+    description: 'A forma que existe hoje: tronco de 5 blocos e copa redonda. É o ponto de comparação para as duas novas.',
+    height: 5,
+    stats: ['Tronco: 5', 'Copa: redonda', 'Porte: pequeno'],
+  },
+  {
+    type: 'media',
+    badge: 'Nova · Média',
+    tag: 'Inspiração maple / carvalho grande',
+    title: 'Árvore Média',
+    description: 'Tronco mais alto (7) e copa mais espalhada e densa, com folhagem mais baixa e larga. Enche mais o espaço sem ser monumental.',
+    height: 7,
+    stats: ['Tronco: 7', 'Copa: espalhada', 'Porte: médio'],
+  },
+  {
+    type: 'grande',
+    badge: 'Nova · Grande',
+    tag: 'Inspiração redwood / sequoia',
+    title: 'Árvore Grande',
+    description: 'Tronco alto (11) e copa colunar — alta e esguia, em camadas estreitas subindo. É a árvore monumental do jogo.',
+    height: 11,
+    stats: ['Tronco: 11', 'Copa: colunar', 'Porte: grande'],
+  },
+];
+
+// --- Montando as cenas ---
+const cards = [];
+const gridEl = document.getElementById('grid');
+
+function paintSwatchCanvas(canvas, sampleFn) {
+  canvas.width = 32; canvas.height = 32;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(32, 32);
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+    const alt = ((x >> 5) + (y >> 5)) & 1;
+    const c = sampleFn(x, y, alt);
+    const a = c.length >= 4 ? c[3] : 255;
+    const i = (y * 32 + x) * 4;
+    img.data[i] = c[0]; img.data[i + 1] = c[1]; img.data[i + 2] = c[2]; img.data[i + 3] = a;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+for (const def of TREE_DEFS) {
+  const article = document.createElement('article');
+  article.innerHTML = `
+    <div class="viewer">
+      <span class="badge-float">${def.badge}</span>
+      <span class="hint">Arraste p/ girar · Scroll p/ zoom</span>
+    </div>
+    <div class="swatches">
+      <div class="swatch"><canvas class="sw-wood" width="32" height="32"></canvas><div class="swatch-meta"><strong>Casca</strong><code>WOOD</code></div></div>
+      <div class="swatch"><canvas class="sw-end" width="32" height="32"></canvas><div class="swatch-meta"><strong>Topo</strong><code>WOOD_END</code></div></div>
+      <div class="swatch"><canvas class="sw-leaves" width="32" height="32"></canvas><div class="swatch-meta"><strong>Folhas</strong><code>LEAVES</code></div></div>
+    </div>
+    <div class="info">
+      <span class="tag">${def.tag}</span>
+      <h2>${def.title}</h2>
+      <p>${def.description}</p>
+      <div class="stats">${def.stats.map(s => `<span>${s}</span>`).join('')}</div>
+    </div>
+  `;
+  gridEl.appendChild(article);
+  paintSwatchCanvas(article.querySelector('.sw-wood'), (x, y) => currentTextures.wood(x, y));
+  paintSwatchCanvas(article.querySelector('.sw-end'), (x, y) => currentTextures.woodEnd(x, y));
+  paintSwatchCanvas(article.querySelector('.sw-leaves'), (x, y, alt) => currentTextures.leaves(x, y, alt));
+
+  const viewer = article.querySelector('.viewer');
+  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  viewer.prepend(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(42, 16 / 10, 0.1, 90);
+  const hemi = new THREE.HemisphereLight(0xdff2ff, 0x5c7244, 0.92);
+  const sun = new THREE.DirectionalLight(0xfff7e2, 1.05);
+  sun.position.set(8, 14, 9);
+  scene.add(hemi, sun);
+
+  const atlas = buildMiniAtlas(currentTextures);
+  const opaqueMat = new THREE.MeshLambertMaterial({ map: atlas, vertexColors: true });
+  const cutoutMat = new THREE.MeshLambertMaterial({
+    map: atlas, alphaTest: 0.5, transparent: false, depthWrite: true,
+    vertexColors: true, side: THREE.DoubleSide,
+  });
+
+  const card = { def, viewer, renderer, scene, camera, hemi, sun, rootGroup: null };
+  cards.push(card);
+
+  let dragging = false, lastX = 0, lastY = 0;
+  viewer.addEventListener('pointerdown', ev => {
+    dragging = true; lastX = ev.clientX; lastY = ev.clientY;
+    viewer.setPointerCapture(ev.pointerId);
+  });
+  viewer.addEventListener('pointermove', ev => {
+    if (!dragging) return;
+    const dx = ev.clientX - lastX, dy = ev.clientY - lastY;
+    lastX = ev.clientX; lastY = ev.clientY;
+    camState.yaw -= dx * 0.0085;
+    camState.pitch = Math.max(-1.15, Math.min(1.15, camState.pitch + dy * 0.0075));
+  });
+  const endDrag = () => { dragging = false; };
+  viewer.addEventListener('pointerup', endDrag);
+  viewer.addEventListener('pointercancel', endDrag);
+  viewer.addEventListener('wheel', ev => {
+    ev.preventDefault();
+    camState.dist = Math.max(2.4, Math.min(20, camState.dist * (1 + Math.sign(ev.deltaY) * 0.09)));
+  }, { passive: false });
+}
+
+const LIGHT_PRESETS = {
+  day: { sky: 0x7ec0ee, hemiSky: 0xdff2ff, hemiGround: 0x5c7244, hemiInt: 0.92, sunColor: 0xfff7e2, sunInt: 1.05, sunPos: [8,14,9] },
+  sunset: { sky: 0xd98a5c, hemiSky: 0xffcda2, hemiGround: 0x4b4234, hemiInt: 0.78, sunColor: 0xffae62, sunInt: 1.22, sunPos: [12,6,7] },
+};
+
+let currentLightMode = 'day';
+let autoSpin = true;
+const camState = { target: [0, 3.5, 0], yaw: 0.68, pitch: 0.20, dist: 14 };
+
+function rebuildScenes() {
+  for (const c of cards) {
+    if (c.rootGroup) {
+      c.rootGroup.traverse(obj => { if (obj.isMesh && obj.geometry) obj.geometry.dispose(); });
+      c.scene.remove(c.rootGroup);
+    }
+    const voxels = buildTreeDataset(c.def.type);
+    c.rootGroup = buildVoxelMeshes(voxels, c.opaqueMat, c.cutoutMat);
+    c.scene.add(c.rootGroup);
+  }
+}
+
+function applyLightPreset() {
+  const lp = LIGHT_PRESETS[currentLightMode];
+  for (const c of cards) {
+    c.scene.background = new THREE.Color(lp.sky);
+    c.hemi.color.setHex(lp.hemiSky);
+    c.hemi.groundColor.setHex(lp.hemiGround);
+    c.hemi.intensity = lp.hemiInt;
+    c.sun.color.setHex(lp.sunColor);
+    c.sun.intensity = lp.sunInt;
+    c.sun.position.set(...lp.sunPos);
+  }
+}
+
+function resizeAll() {
+  for (const c of cards) {
+    const w = Math.max(1, c.viewer.clientWidth);
+    const h = Math.max(1, c.viewer.clientHeight);
+    c.renderer.setSize(w, h, false);
+    c.camera.aspect = w / h;
+    c.camera.updateProjectionMatrix();
+  }
+}
+window.addEventListener('resize', resizeAll);
+
+document.getElementById('light-day').addEventListener('click', () => {
+  currentLightMode = 'day';
+  document.getElementById('light-day').classList.add('active');
+  document.getElementById('light-sunset').classList.remove('active');
+  applyLightPreset();
+});
+document.getElementById('light-sunset').addEventListener('click', () => {
+  currentLightMode = 'sunset';
+  document.getElementById('light-sunset').classList.add('active');
+  document.getElementById('light-day').classList.remove('active');
+  applyLightPreset();
+});
+document.getElementById('btn-spin').addEventListener('click', event => {
+  autoSpin = !autoSpin;
+  event.currentTarget.classList.toggle('active', autoSpin);
+  event.currentTarget.textContent = autoSpin ? '🔄 Giro: ON' : '🔄 Giro: OFF';
+});
+
+rebuildScenes();
+applyLightPreset();
+resizeAll();
+
+let prevTime = performance.now();
+function tick(now) {
+  const dt = Math.min(0.05, (now - prevTime) / 1000);
+  prevTime = now;
+  if (autoSpin) camState.yaw += dt * 0.30;
+  const cosP = Math.cos(camState.pitch);
+  const cx = camState.target[0] + Math.sin(camState.yaw) * cosP * camState.dist;
+  const cy = camState.target[1] + Math.sin(camState.pitch) * camState.dist;
+  const cz = camState.target[2] + Math.cos(camState.yaw) * cosP * camState.dist;
+  for (const c of cards) {
+    c.camera.position.set(cx, cy, cz);
+    c.camera.lookAt(camState.target[0], camState.target[1], camState.target[2]);
+  }
+  for (const c of cards) c.renderer.render(c.scene, c.camera);
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

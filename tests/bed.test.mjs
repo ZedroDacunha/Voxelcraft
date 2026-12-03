@@ -20,8 +20,8 @@ import {
     BED_COLLISION_HEIGHT, BED_COLORS, BED_HEIGHTS, bedCells, bedCollisionBox, bedColor, bedFacingVector,
     bedModelBoxes, bedOtherCell, bedPart, bedShapes, bedTypeForPart, isBedBlock, isBedFoot,
 } from '../world-bed.js';
-import { Inventory } from '../inventory-model.js';
-import { collidesInWorld, hasGroundSupport } from '../player-physics.js';
+import { Inventory } from '../src/inventory/inventory-model.js';
+import { collidesInWorld, hasGroundSupport } from '../src/player/player-physics.js';
 import { blockMaterialFor } from '../world-block-materials.js';
 import { createTextureTools } from '../world-textures.js';
 

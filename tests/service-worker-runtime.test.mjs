@@ -145,7 +145,7 @@ test('sem o index.html a instalação não trava: fica o mínimo', async () => {
     await install.waited;
 
     const cache = await worker.cache();
-    for (const url of ['./index.html', './styles.css', './game.js', './world-menu.js']) {
+    for (const url of ['./index.html', './styles.css', './src/core/game.js', './world-menu.js']) {
         assert.ok(cache.entries.has(new URL(url, BASE).href), `${url} entrou pelo mínimo`);
     }
     assert.equal(worker.skipWaiting, 1, 'instalação não travou');

@@ -12,7 +12,7 @@ import {
     menuStartAngle,
     menuSun,
     sunOnScreen,
-} from '../menu-framing.js';
+} from '../src/menu/menu-framing.js';
 
 // ------------------------------------------------ a direção do sol (pura)
 
@@ -109,7 +109,7 @@ test('com movimento reduzido, o sol fica parado em cena', () => {
 // ------------------------------------------------ ligação com o menu
 
 test('o menu usa a hora e o enquadramento testados aqui', () => {
-    const source = readFileSync(new URL('../menu-background.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/menu/menu-background.js', import.meta.url), 'utf8');
     assert.match(source, /worldTime: MENU_SUN_TIME/, 'o céu recebe a hora do menu');
     assert.match(source, /menuCameraPosition\(now, \{ reduced: reduceMotion\.matches \}\)/,
         'a câmera vem do enquadramento testado');

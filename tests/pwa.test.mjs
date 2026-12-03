@@ -79,7 +79,7 @@ test('todo arquivo de entrada da casca existe e não está vazio', () => {
         assert.ok(exists(file), `${url} existe no repositório`);
         assert.ok(statSync(new URL(`../${file}`, import.meta.url)).size > 0, `${url} não está vazio`);
     }
-    for (const essential of ['index.html', 'styles.css', 'game.js', 'world-menu.js', 'manifest.webmanifest']) {
+    for (const essential of ['index.html', 'styles.css', 'src/core/game.js', 'world-menu.js', 'manifest.webmanifest']) {
         assert.ok(listed.join(' ').includes(essential), `casca inclui ${essential}`);
     }
     assert.equal(PWA_MANIFEST_PATH, './manifest.webmanifest');

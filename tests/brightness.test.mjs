@@ -13,7 +13,7 @@ import { GRAPHICS_OPTION_CONTROLS } from '../world-options-view.js';
 
 const root = file => path.join(import.meta.dirname, '..', file);
 const html = readFileSync(root('index.html'), 'utf8');
-const game = readFileSync(root('game.js'), 'utf8');
+const game = readFileSync(root('src/core/game.js'), 'utf8');
 const sky = readFileSync(root('world-sky.js'), 'utf8');
 const clouds = readFileSync(root('world-clouds.js'), 'utf8');
 const leaves = readFileSync(root('world-falling-leaves.js'), 'utf8');
@@ -69,7 +69,7 @@ test('a linha Brilho mora em Gráficos, é barra e existe no index.html', () => 
 });
 
 test('o jogo instala a gama no renderer e aplica ao vivo', () => {
-    assert.match(game, /import \{ gammaForBrightness, installBrightnessToneMapping \} from '\.\/world-brightness\.js';/);
+    assert.match(game, /import \{ gammaForBrightness, installBrightnessToneMapping \} from '\.\.\/\.\.\/world-brightness\.js';/);
     // instalado antes do renderer nascer, e o renderer nasce com a gama ligada
     assert.match(game, /installBrightnessToneMapping\(THREE\.ShaderChunk\);\n    renderer = new THREE\.WebGLRenderer/);
     assert.match(game, /renderer\.toneMapping = THREE\.CustomToneMapping;/);
@@ -92,6 +92,6 @@ test('céu e nuvens entram na gama antes da conversão de cor', () => {
 test('chama da tocha e folhas não se escondem do brilho', () => {
     // O opt-out `toneMapped: false` faria a chama e a folha ficarem em 100%
     // enquanto o mundo inteiro muda — saiu de propósito.
-    assert.doesNotMatch(game, /toneMapped: false/, 'game.js');
+    assert.doesNotMatch(game, /toneMapped: false/, 'src/core/game.js');
     assert.doesNotMatch(leaves, /toneMapped: false/, 'world-falling-leaves.js');
 });

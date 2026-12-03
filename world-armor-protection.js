@@ -1,5 +1,5 @@
 import { ITEMS } from './world-catalog.js';
-import { ARMOR_SLOTS } from './inventory-armor.js';
+import { ARMOR_SLOTS } from './src/inventory/inventory-armor.js';
 
 // Pontos contam apenas a peça correta em cada espaço e são limitados ao HUD.
 export function armorPoints(slots = []) {

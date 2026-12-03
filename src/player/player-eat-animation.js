@@ -1,7 +1,7 @@
 // Animação visual de comer (maçã, carne de ovelha e outros alimentos). As câmeras em 1ª e 3ª pessoa amostram a mesma fase.
-import { clamp01, smoothstep } from './world-math.js';
-import { APPLE_PALETTE } from './world-apple-model.js';
-import { MUTTON_RAW_3D_PALETTE, MUTTON_COOKED_3D_PALETTE } from './world-mutton-model.js';
+import { clamp01, smoothstep } from '../../world-math.js';
+import { APPLE_PALETTE } from '../../world-apple-model.js';
+import { MUTTON_RAW_3D_PALETTE, MUTTON_COOKED_3D_PALETTE } from '../../world-mutton-model.js';
 
 export const EAT_DURATION = 1.54;
 

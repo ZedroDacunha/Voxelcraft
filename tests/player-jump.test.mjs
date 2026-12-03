@@ -6,7 +6,7 @@ import {
     canJumpFrom,
     createJumpState,
     updateJumpWindow,
-} from '../player-jump.js';
+} from '../src/player/player-jump.js';
 
 // ------------------------------------------------ janela do pulo tardio
 

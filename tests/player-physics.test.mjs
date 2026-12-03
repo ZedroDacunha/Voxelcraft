@@ -12,7 +12,7 @@ import {
     movePlayerAxis,
     playerIntersectsBlock,
     unstickInWorld,
-} from '../player-physics.js';
+} from '../src/player/player-physics.js';
 
 const H_STAND = 1.8;
 const H_CROUCH = 1.5;
