@@ -543,85 +543,35 @@ function flameTexture() {
   canvas.width = w; canvas.height = h;
   const ctx = canvas.getContext('2d');
   const img = ctx.createImageData(w, h);
-  // interpola entre duas cores [r,g,b] por t (0..1).
-  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-  const smooth = t => t * t * (3 - 2 * t);   // smoothstep para bordas suaves
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = (y * w + x) * 4;
-    let nx = (x - w / 2) / (w / 2);     // -1..1 (horizontal)
-    const ny = y / h;                    // 0 (base) .. 1 (topo)
-    // Silhueta de chama real: LARGA/CHEIA na base (muito volume), corpo MAIS CHEIO
-    // ao subir (mais volume em cima), afunilando suavemente para uma PONTA FINA no topo.
-    let half = 0.72 * Math.pow(1 - ny, 0.85) + 0.10 * Math.sin(Math.PI * ny) * Math.sqrt(1 - ny);
-    // PROTUBERÂNCIAS NA BASE: a chama não tem base reta — o fogo projeta saliências
-    // irregulares para os lados na base (patas de chama), mais fortes perto da base.
-    half += 0.09 * Math.sin(nx * 3.0 + ny * 2.0) * Math.pow(1 - ny, 1.6);
-    half += 0.05 * Math.sin(nx * 6.5 - ny * 3.0) * Math.pow(1 - ny, 2.0);
-    // Curvatura ORGÂNICA: a chama desvia/inclina de lado de forma irregular (múltiplas
-    // octaves), não é uma linha perfeitamente reta — mais real.
-    nx -= 0.12 * Math.pow(ny, 1.6);
-    nx -= 0.06 * Math.sin(ny * 4.2) * Math.pow(ny, 0.8);
-    nx -= 0.03 * Math.sin(ny * 9.0 + 1.5) * Math.pow(ny, 1.2);
-    // BORDAS ORGÂNICAS DETALHADAS: múltiplas octaves de ruído + tufos finos no topo.
-    // (a) ondulação grossa da borda; (b) ondulação média; (c) tufos finos (pontas)
-    // que ficam mais fortes quanto mais perto do topo — a chama "tremeluz" de forma
-    // irregular, não é uma linha lisa.
-    const edge1 = Math.sin(ny * 6.2 + Math.sin(nx * 4.1) * 1.9) * (0.5 + ny);
-    const edge2 = Math.sin(ny * 11.0 - Math.sin(nx * 7.3) * 2.2) * (0.3 + ny * 1.1);
-    const edge3 = Math.sin(ny * 18.0 + Math.sin(nx * 12.0) * 2.8) * (0.15 + ny * 1.4);
-    half += 0.07 * edge1 + 0.045 * edge2 + 0.03 * edge3;
-    // Saca-nada da borda para fora (pontas que saem da silhueta principal).
-    half = Math.max(0.02, half);
-    let r = 0, g = 0, b = 0, a = 0;
-    const ax = Math.abs(nx);
-    if (ax <= half) {
-      const t = 1 - ny;                  // 1 na base, 0 no topo
-      // gradiente vertical: NÚCLEO AZULADO (base, mais quente) -> amarelo -> laranja -> vermelho (topo).
-      // O azul da base tem VARIações RICHAS: azul intenso (mais escuro/profundo) no centro
-      // e azul claro/branco-azulado nas bordas da base — o núcleo azulado não é plano.
-      let col;
-      if (t > 0.78) {
-        // base: azul intenso -> branco-quente. densidade do azul concentrada no centro (core).
-        const baseT = (t - 0.78) / 0.22;
-        col = lerp([205, 220, 255], [252, 253, 248], baseT);
-      }
-      else if (t > 0.5) col = lerp([252, 253, 248], [255, 225, 110], (0.78 - t) / 0.28);  // branco -> amarelo
-      else if (t > 0.25) col = lerp([255, 225, 110], [255, 140, 42], (0.5 - t) / 0.25);  // amarelo -> laranja
-      else col = lerp([255, 140, 42], [200, 50, 18], (0.25 - t) / 0.25);                 // laranja -> vermelho
-      // TURBULÊNCIA INTERNA RICA (listras de brilho que dançam): múltiplas frequências.
-      const turb = 0.05 * Math.sin(nx * 9.0 + ny * 5.0)
-                 + 0.03 * Math.sin(nx * 17.0 - ny * 9.0 + 1.3)
-                 + 0.02 * Math.sin(nx * 24.0 + ny * 14.0);
-      // TURBULÊNCIA AZUL: variação rica DENTRO do núcleo azul (listras azuladas que dançam
-      // na base). Só afeta a base azul (t alto), não o corpo da chama.
-      const blueTurb = Math.max(0, t - 0.70) * (
-        0.10 * Math.sin(nx * 8.0 + ny * 6.0)
-        + 0.06 * Math.sin(nx * 14.0 - ny * 10.0 + 0.7)
-        + 0.04 * Math.sin(nx * 20.0 + ny * 18.0));
-      // núcleo mais quente: concentrado NA BASE (o ponto mais quente, azulado).
-      const core = Math.max(0, 1 - ax / half);
-      const coreGlow = Math.max(0, 1 - ny / 0.5);
-      const br = 1 + turb + blueTurb + core * 0.6 * coreGlow;
-      // realce do azul: no núcleo azulado, intensifica o azul (mais azul) onde a turbulência azul é alta.
-      if (t > 0.78) {
-        col = [col[0] * (1 - 0.06 * blueTurb), col[1] * (1 - 0.04 * blueTurb), col[2] * (1 + 0.06 * blueTurb)];
-      }
-      r = Math.min(255, col[0] * br);
-      g = Math.min(255, col[1] * br);
-      b = Math.min(255, col[2] * br);
-      // alpha: borda suave (smoothstep), corpo cheio, ponta desfocada.
-      const edgeFade = smooth(1 - (ax / half));
-      a = (1 - ny) * (0.55 + 0.45 * core) * edgeFade;
-      a = Math.min(1, a);
+  // O primeiro pixel vertical fica junto ao combustível (flipY desativado).
+  for (let y = 0; y < h; y++) {
+    const height = (y + 0.5) / h;
+    const taper = 1 - height;
+    const bend = height * (0.24 * Math.sin(6.5 * height) + 0.11 * Math.sin(12 * height));
+    const halfWidth = (0.48 + 0.33 * Math.sin(Math.PI * Math.min(1, height * 1.8)))
+                    * Math.pow(taper, 0.68);
+    for (let x = 0; x < w; x++) {
+      const side = (x + 0.5) / w * 2 - 1 - bend;
+      const radius = Math.abs(side) / halfWidth;
+      if (radius >= 1) continue;
+
+      // O interior é claro embaixo; o contorno âmbar continua visível até a ponta.
+      const core = Math.max(0, 1 - radius * radius) * taper;
+      const hot = Math.min(1, core * core * 1.5);
+      const edge = Math.min(1, (1 - radius) * 3);
+      const i = (y * w + x) * 4;
+      img.data[i] = 235 + 20 * core;
+      img.data[i + 1] = 72 + 178 * core;
+      img.data[i + 2] = 15 + 185 * hot;
+      img.data[i + 3] = 255 * edge * edge * (3 - 2 * edge) * (0.28 + 0.72 * taper);
     }
-    img.data[i] = r; img.data[i + 1] = g; img.data[i + 2] = b; img.data[i + 3] = a * 255;
   }
   ctx.putImageData(img, 0, 0);
   const tex = new THREE.CanvasTexture(canvas);
   tex.flipY = false;   // IMPORTANTE: a base da chama (y=0 do canvas) deve aparecer na
                        // BASE do sprite. O flipY padrão do Three.js inverte a chama
                        // (ponta fina em baixo) — sem isso a chama fica de ponta-cabeça.
-  tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
   tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true;
   return tex;
 }
@@ -637,12 +587,10 @@ function makeFlame(tex, scale, phase, x, y, z, opts) {
   const mat = new THREE.SpriteMaterial({ map: tex, color: o.color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
   const sp = new THREE.Sprite(mat);
   sp.scale.set(scale, scale * o.hMul, 1);
-  // inclinação da chama (rotação no plano) — o fogo tem chamas que desviam para o lado.
-  sp.rotation.z = o.rot;
-  // O sprite é CENTRALIZADO: para a BASE da chama (bottom do sprite) ficar exatamente
-  // no ponto y (onde ela nasce — carvão/faixa), o centro do sprite deve estar em
-  // y + altura/2. Sem isso, a base fica ABAIXO do ponto e a chama parece flutuar.
-  sp.position.set(x, y + scale * o.hMul * 0.5, z);
+  // O pivô inferior mantém o pé da chama no emissor ao esticar ou inclinar a ponta.
+  sp.center.set(0.5, 0);
+  mat.rotation = o.rot;
+  sp.position.set(x, y, z);
   return { sprite: sp, baseScale: scale, baseX: x, baseY: y, baseZ: z, phase, sway: o.sway, hMul: o.hMul, opacity: o.opacity, rot: o.rot };
 }
 
@@ -657,10 +605,10 @@ function makeFlameCluster(tex, x, y, z, mainScale, seed, mainHmul) {
   const phase = (seed === undefined ? Math.random() : seed) * 6.28;
   const H = mainHmul === undefined ? 1.9 : mainHmul;
   // chama principal — o volume principal (alta, cheia), base EXATA em y (no carvão).
-  flames.push(makeFlame(tex, mainScale, phase + 0.0, x, y, z, { color: 0xff9a45, opacity: 0.9, hMul: H, sway: 0.020 }));
+  flames.push(makeFlame(tex, mainScale, phase + 0.0, x, y, z, { color: 0xffecd2, opacity: 0.76, hMul: H, sway: 0.020 }));
   // núcleo AZUL PROFUNDO (base): camada azul mais intensa/escura, abaixo do núcleo
   // azulado — dá profundidade e contraste ao núcleo azul do fogo.
-  flames.push(makeFlame(tex, mainScale * 0.72, phase + 0.6, x, y, z, { color: 0x4a7bff, opacity: 0.55, hMul: 0.92, sway: 0.014 }));
+  flames.push(makeFlame(tex, mainScale * 0.72, phase + 0.6, x, y, z, { color: 0x8498ee, opacity: 0.26, hMul: 0.92, sway: 0.014 }));
   // núcleo AZULADO (base): ponto mais quente do fogo, branco-azulado, brilhante.
   flames.push(makeFlame(tex, mainScale * 0.55, phase + 1.1, x, y, z, { color: 0xe6efff, opacity: 1.0, hMul: 0.85, sway: 0.012 }));
   // núcleo intenso (base): ponto branco-azulado ainda mais brilhante (o mais quente).
@@ -1059,16 +1007,13 @@ export function updateHeldTorch(torch, now, dt, lit = true) {
     if (!torch) return;
     if (lit) {
         torch.fire.forEach(f => {
-            const t = now * 0.008 + f.phase;
-            const flick = Math.max(0, 0.6 + 0.4 * Math.sin(t * 3.3 + f.phase) * Math.sin(t * 7.1 + f.phase * 1.3)
-                + 0.12 * Math.sin(t * 11.7 + f.phase * 2.1) + 0.06 * Math.sin(t * 15.3 + f.phase * 3.1));
-            f.sprite.scale.set(f.baseScale * flick, f.baseScale * f.hMul * flick, 1);
-            f.sprite.material.opacity = f.opacity * (0.65 + 0.35 * flick);
-            f.sprite.position.x = f.baseX + Math.sin(t * 2.0 + f.phase * 1.7) * f.sway * 0.7
-                                 + Math.sin(t * 3.1 + f.phase * 2.2) * f.sway * 0.35;
-            f.sprite.position.z = f.baseZ + Math.cos(t * 1.7 + f.phase * 2.3) * f.sway * 0.7
-                                 + Math.cos(t * 2.6 + f.phase * 1.9) * f.sway * 0.35;
-            f.sprite.position.y = f.baseY + f.baseScale * f.hMul * 0.5 + Math.sin(t * 2.2 + f.phase) * 0.006;
+            const t = now * 0.001;
+            const rise = 0.7 * Math.sin(t * 9 + f.phase) + 0.3 * Math.sin(t * 16.3 + 1.7 * f.phase);
+            const lean = 0.6 * Math.sin(t * 5.2 + f.phase) + 0.4 * Math.sin(t * 8.6 + 0.7 * f.phase);
+            // A língua se estreita quando cresce. Inclinar pelo material gira o sprite na tela.
+            f.sprite.scale.set(f.baseScale * (0.78 - 0.12 * rise), f.baseScale * f.hMul * (0.84 + 0.22 * rise), 1);
+            f.sprite.material.rotation = f.rot + lean * f.sway * 10;
+            f.sprite.material.opacity = f.opacity * (0.74 + 0.14 * rise);
         });
         torch.embers.forEach(e => {
             e.age += dt;

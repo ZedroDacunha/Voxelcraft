@@ -87,3 +87,20 @@ test('a palma envolve o quarto inferior do cabo nas duas câmeras durante o movi
         }
     }
 });
+
+test('as pontas das labaredas oscilam e as bases continuam nos emissores', t => {
+    stubCanvas(t);
+    const torch = createHeldTorch(THREE);
+    const flame = torch.fire[0];
+    const angles = new Set(), heights = new Set();
+    for (const ms of [0, 80, 160, 240, 320]) {
+        updateHeldTorch(torch, ms, 0.08, true);
+        for (const { sprite, baseX, baseY, baseZ } of torch.fire) {
+            assert.equal(sprite.center.y, 0);
+            assert.deepEqual(sprite.position.toArray(), [baseX, baseY, baseZ]);
+        }
+        angles.add(flame.sprite.material.rotation);
+        heights.add(flame.sprite.scale.y);
+    }
+    assert.ok(angles.size > 1 && heights.size > 1);
+});
