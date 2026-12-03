@@ -106,6 +106,9 @@ self.addEventListener('fetch', (event) => {
     // O próprio service worker nunca sai do cache (senão ele não atualiza).
     if (url.pathname.endsWith('/service-worker.js')) return;
 
+    // O navegador negocia os trechos da música com o servidor (respostas 206).
+    if (request.destination === 'audio' && request.headers.has('range')) return;
+
     if (request.mode === 'navigate') {
         event.respondWith(handleDocument(request));
         return;

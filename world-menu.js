@@ -1,3 +1,4 @@
+import { bindMenuMusic } from './menu-music.js';
 import { bindOnlineMenu } from './world-online-menu.js';
 import { storeRequest } from './world-storage.js';
 import { createWorldRecord, deleteWorldRecord, getWorlds, markWorldSaved, renameWorldRecord } from './world-list-store.js';
@@ -104,6 +105,7 @@ async function launchWorld(world, online = null) {
     window.ACTIVE_WORLD = { online, id: world.id, name: world.name, seed: world.seed, saveKey: world.saveKey, gameMode: world.gameMode };
     menu.hidden = true;
     titleScreen.hidden = true;
+    menuMusic.setInMenu(false);
     document.body.classList.add('game-started');
     const loading = document.getElementById('world-loading');
     loading.hidden = false;
@@ -113,6 +115,7 @@ async function launchWorld(world, online = null) {
         console.error('Não foi possível iniciar o jogo:', error);
         menu.hidden = false;
         document.body.classList.remove('game-started');
+        menuMusic.setInMenu(true);
         loading.hidden = true;
         document.getElementById('btn-create-world').disabled = false;
         showError('Não foi possível abrir este mundo. Confira a conexão e tente novamente.');
@@ -216,12 +219,14 @@ document.getElementById('btn-back-title').addEventListener('click', () => {
 // diálogos e inventário por delegação no documento.
 const gameSettings = loadGameSettings();
 applyUiScale(gameSettings);
+const menuMusic = bindMenuMusic(document, new Audio(), gameSettings.volume);
 const uiAudio = getSharedAudio({ volume: gameSettings.volume });
 bindUiSounds(uiAudio, document);
 
 createOptionsView(document.getElementById('options-dialog'), {
     onChange: settings => {
         uiAudio.setVolume(settings.volume);
+        menuMusic.setVolume(settings.volume);
         applyUiScale(settings);
     },
 });
