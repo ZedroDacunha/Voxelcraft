@@ -697,6 +697,8 @@ export function getSharedAudio(options = {}) {
 // Elementos que "clicam": botões de menu, inventário, diálogos.
 export const UI_SOUND_SELECTOR = 'button, [role="button"], [role="menuitem"]';
 export const UI_SOUND_HOVER_THROTTLE_MS = 60;
+const MENU_SURFACES = '#title-screen, #world-menu, #menu, .world-dialog';
+const MENU_CLICK_SAMPLE = 'menu-click.wav';
 
 // Delegação no documento: um único listener cobre menu, diálogos e inventário
 // sem cada módulo precisar conhecer o áudio.
@@ -720,12 +722,23 @@ export function bindUiSounds(audio, doc, {
 
     const isDisabled = el => Boolean(el?.disabled) || el?.getAttribute?.('aria-disabled') === 'true';
 
-    const onClick = event => {
+    const menuClickReady = audio.preload?.([MENU_CLICK_SAMPLE]);
+    const onPress = event => {
         if (typeof event?.button === 'number' && event.button > 0) return;
         const el = targetOf(event);
-        if (!el || isDisabled(el)) return;
+        if (!el || isDisabled(el) || el.closest(MENU_SURFACES)) return;
         audio.unlock();
         audio.play(clickSound);
+    };
+
+    // O mesmo click cobre mouse, toque e a ativação nativa pelo teclado.
+    const onMenuClick = async event => {
+        if (typeof event.button === 'number' && event.button > 0) return;
+        const el = targetOf(event);
+        if (!el || isDisabled(el) || !el.closest(MENU_SURFACES)) return;
+        audio.unlock();
+        await menuClickReady;
+        audio.play(clickSound, { sample: MENU_CLICK_SAMPLE });
     };
 
     const onHover = event => {
@@ -740,12 +753,14 @@ export function bindUiSounds(audio, doc, {
 
     const onKeyDown = () => { audio.unlock(); };
 
-    doc.addEventListener('pointerdown', onClick, true);
+    doc.addEventListener('pointerdown', onPress, true);
+    doc.addEventListener('click', onMenuClick, true);
     doc.addEventListener('pointerover', onHover, true);
     doc.addEventListener('keydown', onKeyDown, true);
 
     return () => {
-        doc.removeEventListener('pointerdown', onClick, true);
+        doc.removeEventListener('pointerdown', onPress, true);
+        doc.removeEventListener('click', onMenuClick, true);
         doc.removeEventListener('pointerover', onHover, true);
         doc.removeEventListener('keydown', onKeyDown, true);
     };
