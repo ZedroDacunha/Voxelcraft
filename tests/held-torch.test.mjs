@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
 import { createHeldTorch, updateHeldTorch } from '../world-held-torch.js';
 
-import { createPlayerModel } from '../player-model.js';
-import { createFirstPersonArms } from '../player-first-person-arms.js';
-import { createPlayerHeldItem } from '../player-held-item.js';
-import { rigLocomotion, groundPose } from '../player-locomotion.js';
+import { createPlayerModel } from '../src/player/player-model.js';
+import { createFirstPersonArms } from '../src/player/player-first-person-arms.js';
+import { createPlayerHeldItem } from '../src/player/player-held-item.js';
+import { rigLocomotion, groundPose } from '../src/player/player-locomotion.js';
 
 function stubCanvas(t) {
     // Apenas o canvas das texturas é substituído. Malhas, materiais e sprites são do jogo.
