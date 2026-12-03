@@ -6,11 +6,9 @@ mexer em código.
 
 ## Ambiente (vento e grilos)
 
-As duas camadas contínuas (`wind` e `crickets`) **não** aceitam arquivo por
-enquanto: os laços são gerados em memória na primeira vez que tocam (vento =
-ruído com grave acumulado; grilos = pulsos agudos em ritmo irregular), porque um
-laço precisa repetir sem emenda — e um `.ogg` curto em laço emenda com clique.
-Trocar por arquivo exigiria um laço já masterizado, o que é outro recorte.
+A camada de grilos toca `crickets.mp3` em repetição nos períodos de ambiente noturno.
+O volume entra e sai gradualmente. A síntese serve de reserva se o arquivo estiver indisponível.
+O vento continua gerado em memória.
 
 ## Como trocar
 

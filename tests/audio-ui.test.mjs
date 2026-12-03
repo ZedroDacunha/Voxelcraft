@@ -581,3 +581,20 @@ test('a gravação do passo usa o tom e o ganho da passada e fica em cache', asy
     assert.equal(source.connections[0].gain.value, 0.6);
     assert.deepEqual(fetchImpl.calls, ['assets/sounds/step-grass-2.wav']);
 });
+
+test('grilos usam a gravação em laço sem iniciar uma camada já interrompida', async () => {
+    const fetchImpl = makeFetch();
+    const { audio, factory } = makeAudio({ fetchImpl });
+    audio.setAmbientLevels({ crickets: 1 });
+    const first = factory.context.bufferSources[0];
+    audio.stopAmbient();
+    await audio.preload(['crickets.mp3']);
+    assert.equal(first.started.length, 0);
+    audio.setAmbientLevels({ crickets: 1 });
+    await Promise.resolve();
+    const active = factory.context.bufferSources.at(-1);
+    assert.ok(active.buffer.decoded);
+    assert.equal(active.loop, true);
+    assert.equal(active.started.length, 1);
+    assert.deepEqual(fetchImpl.calls, ['assets/sounds/crickets.mp3']);
+});
