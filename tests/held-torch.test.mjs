@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
 import { createHeldTorch, updateHeldTorch } from '../world-held-torch.js';
 
-test('as duas faixas originais com nó e fogo ficam na altura do carvão', t => {
+import { createPlayerModel } from '../player-model.js';
+import { createFirstPersonArms } from '../player-first-person-arms.js';
+import { createPlayerHeldItem } from '../player-held-item.js';
+import { rigLocomotion, groundPose } from '../player-locomotion.js';
+
+function stubCanvas(t) {
     // Apenas o canvas das texturas é substituído. Malhas, materiais e sprites são do jogo.
     const ctx = {
         createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
@@ -15,7 +20,10 @@ test('as duas faixas originais com nó e fogo ficam na altura do carvão', t => 
         if (previousDocument === undefined) delete globalThis.document;
         else globalThis.document = previousDocument;
     });
+}
 
+test('as duas faixas originais com nó e fogo ficam na altura do carvão', t => {
+    stubCanvas(t);
     const torch = createHeldTorch(THREE);
     const coal = torch.coal;
     coal.geometry.computeBoundingBox();
@@ -48,4 +56,34 @@ test('as duas faixas originais com nó e fogo ficam na altura do carvão', t => 
     assert.ok(torch.fire.every(f => f.sprite.material.opacity === 0));
     updateHeldTorch(torch, 540, 0.016, true);
     assert.ok(torch.fire.every(f => f.sprite.material.opacity > 0));
+});
+
+test('a palma envolve o quarto inferior do cabo nas duas câmeras durante o movimento', t => {
+    const player = createPlayerModel(THREE);
+    t.after(() => player.dispose());
+    const held = createPlayerHeldItem(THREE, player.rightArm);
+    const rig = rigLocomotion(THREE, player);
+    const arms = createFirstPersonArms(THREE, player, rig);
+    const anchor = new THREE.Group();
+    anchor.position.set(0, 0.03, -0.62);
+    arms.grip.add(anchor);
+
+    stubCanvas(t);
+    const first = createHeldTorch(THREE), third = createHeldTorch(THREE);
+    anchor.add(first.group);
+    held.update(1, null, null, true, false, third);
+
+    for (const swing of [0, 0.6, -0.4]) {
+        const pose = groundPose({ foot: 1, run: 1 }, swing, 1);
+        arms.pose(pose, 1);
+        player.rightArm.rotation.x = swing;
+        rig.elbows[1].rotation.x = -Math.abs(swing);
+        for (const [arm, torch] of [[arms.right, first], [player.rightArm, third]]) {
+            const hand = arm.getObjectByName('hand');
+            const stick = torch.group.children.find(o => o.geometry?.parameters?.height === 0.60);
+            const grip = stick.localToWorld(new THREE.Vector3(0, -0.15, 0));
+            hand.geometry.computeBoundingBox();
+            assert.ok(hand.geometry.boundingBox.containsPoint(hand.worldToLocal(grip)));
+        }
+    }
 });

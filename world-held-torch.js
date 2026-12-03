@@ -1024,13 +1024,9 @@ function buildTorch(coalDensity, shape, strips) {
 
 // ===================== WRAPPERS =====================
 
-// Pose da tocha na mão (primeira pessoa). A origem da tocha é a BASE do graveto
-// (y=0); o grupo é posicionado com essa base NA palma e rotacionado de modo que
-// o carvão + a chama fiquem ERGUEIDOS (quase na vertical), levemente inclinados
-// para a frente para a chama ficar visível. A rotação é aplicada APENAS no
-// grupo — o anchor da mão permanece na identidade (não se acumula rotação).
+// Pose relativa ao ponto de apoio da mão. A palma envolve o quarto inferior do cabo.
 export const HELD_TORCH_POSE = Object.freeze({
-    position: [0.14, -0.28, -0.12],          // base do graveto NA palma (abaixo do cotovelo/grip)
+    position: [-0.018, -0.133, 0.001],
     rotation: [-6 * Math.PI / 180, 0, 0],    // pitch: leve inclinação para a frente
     scale: 0.88,
 });
