@@ -75,13 +75,14 @@ test('a batida de cada golpe é mais curta e discreta que a quebra', () => {
     }
 });
 
-test('game.js toca a batida no ritmo do braço e ignora a grama alta', () => {
+test('o motor toca a batida no ritmo do braço e ignora a grama alta', () => {
     const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(source, /const phaseBefore = handAnim\.phase/);
     assert.match(source, /if \(miningNow\) playMiningHits\(countStrikes\(phaseBefore, handAnim\.phase\)\)/);
 
-    const fn = source.slice(source.indexOf('function playMiningHits('));
-    const body = fn.slice(0, fn.indexOf('\n}'));
+    const motor = readFileSync(new URL('../src/audio/sound-engine.js', import.meta.url), 'utf8');
+    const fn = motor.slice(motor.indexOf('function playMiningHits('));
+    const body = fn.slice(0, fn.indexOf('\n    }'));
     assert.match(body, /materialSoundName\(currentHit\.type, 'hit'\)/);
     assert.match(body, /currentHit\.type === ID\.TALL_GRASS\) return/,
         'quem cai no primeiro quadro não precisa de batida');

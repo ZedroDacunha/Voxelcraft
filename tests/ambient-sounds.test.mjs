@@ -250,18 +250,24 @@ test('stopAmbient para as fontes e limpa o estado', () => {
 
 // --- fiação no jogo ------------------------------------------------------
 
-test('o jogo cala o ambiente fora do jogo e não reescreve o áudio à toa', () => {
+test('o motor cala o ambiente fora do jogo e não reescreve o áudio à toa', () => {
     const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
-    const fn = source.slice(source.indexOf('function updateAmbient('));
-    const body = fn.slice(0, fn.indexOf('\n}', fn.indexOf('applyAmbientLevels')));
+    // A ligação com o jogo (que passa dead/hidden/day via getters) fica em game.js.
+    assert.match(source, /isDead: \(\) => dead/);
+    assert.match(source, /isHidden: \(\) => document\.hidden/);
+    assert.match(source, /getDay: \(\) => worldSky\.day/);
 
-    assert.match(body, /!playing\(\) \|\| dead \|\| document\.hidden/, 'silencio tambem fora do modo toque');
+    const motor = readFileSync(new URL('../src/audio/sound-engine.js', import.meta.url), 'utf8');
+    const fn = motor.slice(motor.indexOf('function updateAmbient('));
+    const body = fn.slice(0, fn.indexOf('\n    }', fn.indexOf('applyAmbientLevels')));
+
+    assert.match(body, /!playing\(\) \|\| isDead\(\) \|\| isHidden\(\)/, 'silencio tambem fora do modo toque');
     assert.match(body, /applyAmbientLevels\(\{ wind: 0, crickets: 0 \}\)/);
     assert.match(body, /ambientAvailability\(\{/);
-    assert.match(body, /night: worldSky\.day < 0\.35/);
+    assert.match(body, /night: getDay\(\) < 0\.35/);
     assert.match(body, /stepAmbient\(ambientState, dt, \{ availability \}\)/);
 
-    const apply = source.slice(source.indexOf('function applyAmbientLevels('));
+    const apply = motor.slice(motor.indexOf('function applyAmbientLevels('));
     assert.match(apply.slice(0, 400), /< 0\.01/, 'só aplica quando o nível muda de verdade');
     assert.match(source, /updateAmbient\(dt\);/, 'chamado no laço de quadros');
 });
