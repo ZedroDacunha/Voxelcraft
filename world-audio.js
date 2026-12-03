@@ -232,6 +232,7 @@ export const WATERFALL_RECIPE = Object.freeze({
 export const WATERFALL_FADE_SECONDS = 1.1;
 
 export function soundAssetCandidates(name) {
+    if (name.endsWith('.wav')) return [`${SOUND_ASSET_DIR}/${name}`];
     return SOUND_ASSET_EXTENSIONS.map(ext => `${SOUND_ASSET_DIR}/${name}.${ext}`);
 }
 
@@ -297,11 +298,19 @@ export function createAudioSystem({
         return true;
     }
 
-    function playBuffer(buffer) {
+    function playBuffer(buffer, gainScale = 1, rate = 1) {
         const context = state.context;
         const source = context.createBufferSource();
         source.buffer = buffer;
-        source.connect(state.master);
+        source.playbackRate.value = rate;
+        if (gainScale === 1) {
+            source.connect(state.master);
+        } else {
+            const gain = context.createGain();
+            gain.gain.value = gainScale;
+            source.connect(gain);
+            gain.connect(state.master);
+        }
         source.start(0);
         return true;
     }
@@ -592,7 +601,7 @@ export function createAudioSystem({
         return task;
     }
 
-    function play(name, { gainScale = 1, rate = 1 } = {}) {
+    function play(name, { gainScale = 1, rate = 1, sample = name } = {}) {
         const recipe = SOUND_RECIPES[name];
         if (!recipe) {
             if (!warned.has(name)) {
@@ -606,13 +615,14 @@ export function createAudioSystem({
         const synth = recipe.kind === 'noise'
             ? () => playNoise(recipe, gainScale, rate)
             : () => playTone(recipe, gainScale, rate);
-        if (assets.has(name)) {
-            const buffer = assets.get(name);
-            return buffer ? playBuffer(buffer) : synth();
+        if (assets.has(sample)) {
+            const buffer = assets.get(sample);
+            if (!buffer) return synth();
+            return sample === name ? playBuffer(buffer) : playBuffer(buffer, gainScale, rate);
         }
         // ainda não sabe se existe arquivo: toca a síntese agora e busca em
         // segundo plano, para o próximo som já usar o arquivo
-        if (!pending.has(name)) loadAsset(name).catch(() => {});
+        if (!pending.has(sample)) loadAsset(sample).catch(() => {});
         return synth();
     }
 

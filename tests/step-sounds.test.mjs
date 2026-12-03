@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 
 import { BLOCKS, ID } from '../world-catalog.js';
 import {
+    createGrassStepPicker,
+    GRASS_STEP_SAMPLES,
     STEP_MATERIALS,
     STEP_MAX_MOVED,
     stepDistanceThisFrame,
@@ -106,4 +108,17 @@ test('game.js toca o passo do bloco sob os pés com o áudio compartilhado', () 
 
     const menu = readFileSync(new URL('../world-menu.js', import.meta.url), 'utf8');
     assert.match(menu, /getSharedAudio\(/, 'o menu cria o sistema que o jogo reaproveita');
+});
+
+test('cada rodada de passos na grama usa os três arquivos sem repetir na emenda', () => {
+    for (const random of [() => 0, () => 0.5, () => 0.999]) {
+        const next = createGrassStepPicker(random);
+        let last;
+        for (let round = 0; round < 6; round++) {
+            const sounds = [next(), next(), next()];
+            assert.notEqual(sounds[0], last);
+            assert.deepEqual([...sounds].sort(), [...GRASS_STEP_SAMPLES]);
+            last = sounds[2];
+        }
+    }
 });

@@ -25,6 +25,23 @@ export function stepSoundFor(blockType) {
     return materialSoundName(blockType, 'step');
 }
 
+// Cada rodada usa as três gravações. Na virada, evita repetir a última.
+export const GRASS_STEP_SAMPLES = Object.freeze([
+    'step-grass-1.wav', 'step-grass-2.wav', 'step-grass-3.wav',
+]);
+
+export function createGrassStepPicker(random = Math.random) {
+    let last;
+    let remaining = [];
+    return () => {
+        if (!remaining.length) remaining = [...GRASS_STEP_SAMPLES];
+        const choices = remaining.filter(sample => sample !== last);
+        last = choices[Math.floor(random() * choices.length)];
+        remaining.splice(remaining.indexOf(last), 1);
+        return last;
+    };
+}
+
 // Acima disso o deslocamento do quadro é teleporte (respawn, carregamento),
 // não caminhada — mesmo em um quadro engasgado dá para descartar com folga.
 export const STEP_MAX_MOVED = 2;

@@ -568,3 +568,16 @@ test('o menu cria o áudio com o volume salvo e a tela de opções aplica na hor
     assert.match(html, /id="opt-volume"/);
     assert.match(html, /id="opt-volume-value"/);
 });
+
+test('a gravação do passo usa o tom e o ganho da passada e fica em cache', async () => {
+    const sample = 'step-grass-2.wav';
+    const fetchImpl = makeFetch();
+    const { audio, factory } = makeAudio({ fetchImpl });
+    assert.equal(await audio.preload([sample]), 1);
+    audio.play('step-grass', { sample, rate: 1.06, gainScale: 0.6 });
+    const source = factory.context.bufferSources.at(-1);
+    assert.ok(source.buffer.decoded);
+    assert.equal(source.playbackRate.value, 1.06);
+    assert.equal(source.connections[0].gain.value, 0.6);
+    assert.deepEqual(fetchImpl.calls, ['assets/sounds/step-grass-2.wav']);
+});
