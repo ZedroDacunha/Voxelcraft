@@ -42,12 +42,15 @@ test('nenhum módulo importa caminho relativo fora do importmap', () => {
     const map = importMap();
     for (const file of localModules()) {
         const src = readFileSync(path.join(ROOT, file), 'utf8');
+        const dir = path.posix.dirname(file);
         for (const match of src.matchAll(/(?:from\s+|import\s*\(\s*)['"](\.[^'"]+)['"]/g)) {
             const specifier = match[1].split('?')[0];
-            const key = `./${specifier.replace(/^\.\//, '')}`;
+            // Resolve o caminho relativo a partir do diretório do módulo.
+            const resolved = path.posix.normalize(path.posix.join(dir, specifier));
+            const key = `./${resolved.replace(/^\.\//, '')}`;
             assert.ok(
                 map.imports[key] !== undefined,
-                `${file} importa ${specifier}, que não está no importmap (rode o stamp)`,
+                `${file} importa ${specifier} -> ${resolved}, que não está no importmap (rode o stamp)`,
             );
         }
     }
