@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
-import { bindMenuMusic } from '../menu-music.js';
+import { bindMenuMusic } from '../src/menu/menu-music.js';
 
 function fixture(volume) {
     const doc = new EventTarget();

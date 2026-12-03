@@ -10,29 +10,30 @@ import { createWaterSystemClass } from '../../world-water.js';
 import { TerrainGenerator } from '../../world-terrain.js';
 import { CHUNK_SIZE, WORLD_HEIGHT } from '../../world-save-settings.js';
 import { chunkKey, idx } from '../../world-grid.js';
+import { NO_ORIENTATION, NO_SHAPES, TORCH_PARTS, doorPartShape, variantTile } from '../../src/world/world-geometry.js';
+import { ACTIVE_FURNACE_LIGHT, BLOCK_LIGHT_GAIN, BLOCK_LIGHT_MAX, BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS } from '../../src/world/world-constants.js';
 import { section, worldFixture } from './world-fixture.mjs';
 
 const { BLOCKS, ID } = catalog;
 const WaterSystem = createWaterSystemClass({ THREE, BLOCKS, ID, WORLD_HEIGHT });
 const declarations = [
-    section('const ACTIVE_FURNACE_LIGHT', '// Preferências'),
+    section('const TERRAIN_CONFIG', 'function createTorchFlameTexture'),
     section('function buildTorchFlameGeometry', 'function buildHeldTorch'),
-    section('const TORCH_PARTS', 'const worldClouds'),
-    section('function variantTile', 'class World'),
 ].join('\n');
 
 export function meshBytes(seed) {
     const furnaces = new Map(), openChests = new Set();
     const bindings = { ...catalog, ...orientation, ...buffers, THREE, WaterSystem, TerrainGenerator,
         FACES, faceNaBordaDaCelula, hash2, bedColor, bedPart, bedShapes, woodDoorShape, furnaces, openChests,
-        WATER_LEVEL: 26 };
+        WATER_LEVEL: 26, TORCH_PARTS, doorPartShape, variantTile, BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS,
+        NO_SHAPES, NO_ORIENTATION, ACTIVE_FURNACE_LIGHT, BLOCK_LIGHT_GAIN, BLOCK_LIGHT_MAX };
     const world = worldFixture(bindings, declarations);
     const cx = seed === 42 ? -1 : 2, cz = -1;
     Object.assign(world, { scene: new THREE.Scene(), meshScratch: {}, water: new WaterSystem(null),
         animatedSandTargets: new Set(), blockFacings: new orientation.BlockFacingStore() });
-    const { Chunk, generator } = new Function('TerrainGenerator', 'CHUNK_SIZE', 'WORLD_HEIGHT', 'WATER_LEVEL', 'ID', 'seed',
-        section('const BIOME =', 'function createTorchFlameTexture') + '\nreturn { Chunk, generator: new TerrainGenerator(seed, TERRAIN_CONFIG) };'
-    )(TerrainGenerator, CHUNK_SIZE, WORLD_HEIGHT, 26, ID, seed);
+    const { Chunk, generator } = new Function('TerrainGenerator', 'CHUNK_SIZE', 'WORLD_HEIGHT', 'WATER_LEVEL', 'ID', 'seed', 'BIOME', 'TREE_CHANCE_FOREST', 'TREE_CHANCE_PLAINS',
+        section('const TERRAIN_CONFIG', 'function createTorchFlameTexture') + '\nreturn { Chunk, generator: new TerrainGenerator(seed, TERRAIN_CONFIG) };'
+    )(TerrainGenerator, CHUNK_SIZE, WORLD_HEIGHT, 26, ID, seed, BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS);
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
         const c = new Chunk(cx + dx, cz + dz);
         generator.fill(c);

@@ -8,6 +8,16 @@ import {
 import { findSpawn, TerrainGenerator } from '../../world-terrain.js';
 import { createTerrainWorkerSource } from '../../world-terrain-worker.js';
 import { createWaterSystemClass } from '../../world-water.js';
+import {
+    ACTIVE_FURNACE_LIGHT, BLOCK_LIGHT_GAIN, BLOCK_LIGHT_MAX,
+    BIOME, DAY_LENGTH, FRAME_BUDGET_MS, GRAVITY, H_CROUCH, H_STAND,
+    INVULN_TIME, JUMP_SPEED, PLAYER_RADIUS, SPRINT_MIN_HUNGER,
+    SPRINT_SPEED, SKY_COLOR, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS,
+    WATER_LEVEL, WALK_SPEED, CROUCH_SPEED, EYE_STAND, EYE_CROUCH,
+} from '../world/world-constants.js';
+import {
+    NO_ORIENTATION, NO_SHAPES, TORCH_PARTS, doorPartShape, variantTile,
+} from '../world/world-geometry.js';
 import { Inventory } from '../inventory/inventory-model.js';
 import { armorClick, canEquipArmor } from '../inventory/inventory-armor.js';
 import { CREATIVE, SURVIVAL, parseGameMode, creativeItems, creativeStack, flightTap } from '../../world-creative.js';
@@ -56,7 +66,7 @@ import { configureBlockSelection, updateBlockSelection } from '../../world-block
 import { configureTorchFlicker, configureTorchFlameAnimation, updateWorldLightingEffects } from '../../world-lighting-effects.js';
 import { FurnaceSmokeSystem } from '../../world-furnace-effects.js';
 import { canHarvest, damageTool as damageToolStack, getBreakTime } from '../../world-tool-rules.js';
-import { boxOverlapsXZ, woodDoorCollision, woodDoorPart, woodDoorShape, woodDoorType } from '../../world-door.js';
+import { boxOverlapsXZ, woodDoorCollision, woodDoorPart, woodDoorType } from '../../world-door.js';
 import {
     bedCells, bedCellsFrom, bedColor, bedHoldsCell, bedOtherCell, bedPart, bedShapes, bedTypeForPart,
     isBedBlock, isBedFoot, supportsBed,
@@ -202,9 +212,8 @@ const inventoryAssets = createInventoryAssets(THREE);
 // =====================================================================
 // 1. CONFIGURAÇÃO
 // =====================================================================
-const ACTIVE_FURNACE_LIGHT = 13;
-const BLOCK_LIGHT_GAIN = 3.4;
-const BLOCK_LIGHT_MAX = 2.5;
+// ACTIVE_FURNACE_LIGHT, BLOCK_LIGHT_GAIN, BLOCK_LIGHT_MAX e SKY_COLOR são
+// importados de ../world/world-constants.js.
 // Preferências da tela de opções (localStorage). O menu grava e este módulo
 // lê ao ser importado — ou seja, ao entrar em um mundo.
 const GAME_SETTINGS = loadGameSettings();
@@ -221,29 +230,13 @@ const onlineGuest = online && !online.host;
 let gameMode = online ? SURVIVAL : (parseGameMode(ACTIVE_WORLD.gameMode) || SURVIVAL);
 const creativeFlight = { flying: false, lastTap: -Infinity };
 const isCreative = () => gameMode === CREATIVE;
-const SKY_COLOR = 0x87CEEB;
+const EAT_TIME = EAT_DURATION;
 const GPU_PREF = new URLSearchParams(location.search).get('gpu') === 'default' ? 'default' : 'high-performance';
-const FRAME_BUDGET_MS = 7;     // tempo máximo por quadro gasto gerando/montando chunks
 const MAX_PIXEL_RATIO = Number(new URLSearchParams(location.search).get('pr')) || 1.5;
 
 // Física do jogador
-const GRAVITY = 30;
-const JUMP_SPEED = 9.5;
-const WALK_SPEED = 4.3;
-const SPRINT_SPEED = 5.6;
-const CROUCH_SPEED = 1.3;
-const PLAYER_RADIUS = 0.3;
-const H_STAND = 1.8, H_CROUCH = 1.5;
-const EYE_STAND = 1.62, EYE_CROUCH = 1.27;
-const WATER_LEVEL = 26; // Nível base do mar
-
-// Sobrevivência
-const SPRINT_MIN_HUNGER = 7;
-const EAT_TIME = EAT_DURATION;
-const INVULN_TIME = 0.5;
-
-// Dia, Noite e Nuvens
-const DAY_LENGTH = 1200;
+// Constantes de física, sobrevivência, ciclo e terrain são importadas de
+// ../world/world-constants.js (extraídas do game.js para módulo dedicado).
 
 // Mão em primeira pessoa
 const HAND_BASE = { x: 0.42, y: -0.50, z: -0.25 };
@@ -264,9 +257,8 @@ const WaterSystem = createWaterSystemClass({
 // =====================================================================
 // 4. CONFIGURAÇÃO DE GERAÇÃO E ÍNDICES DE CHUNK
 // =====================================================================
-const BIOME = Object.freeze({ PLAINS: 0, FOREST: 1, DESERT: 2, ROCKY: 3 });
-const TREE_CHANCE_FOREST = 0.035;
-const TREE_CHANCE_PLAINS = 0.008;
+// BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS e WATER_LEVEL são
+// importados de ../world/world-constants.js.
 const TERRAIN_CONFIG = Object.freeze({
     CHUNK_SIZE, WORLD_HEIGHT, WATER_LEVEL, ID, BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS,
 });
@@ -340,25 +332,9 @@ function buildHeldTorchFlameGeometry() {
     geometry.setIndex(indices); geometry.computeVertexNormals();
     return geometry;
 }
-const TORCH_PARTS = [
-    { min: [0.45, 0.02, 0.45], max: [0.55, 0.70, 0.55], tiles: { top: TILE.WOOD_END, side: TILE.WOOD, bottom: TILE.WOOD_END } },
-];
+// TORCH_PARTS, NO_SHAPES, NO_ORIENTATION, doorPartShape e variantTile são
+// importados de ../world/world-geometry.js (extraídos do game.js).
 
-const NO_SHAPES = Object.freeze([null]);
-const NO_ORIENTATION = Object.freeze([0, 0]);
-
-// A porta ocupa o voxel inteiro em altura, mas é fina no eixo perpendicular
-// à frente. O formato é gerado por world-door.js e reaproveita o caminho de
-// geometria não cúbica já usado pela tocha.
-function doorPartShape(type, facing) {
-    const block = BLOCKS[type];
-    const { min, max } = woodDoorShape(facing, Boolean(block?.door?.open));
-    const faceTile = block?.door?.tile ?? TILE.WOOD_DOOR_LOWER;
-    return {
-        min, max,
-        tiles: { top: TILE.WOOD_END, bottom: TILE.WOOD_END, side: faceTile, front: faceTile },
-    };
-}
 // As faces do cubo moram em `world-faces.js`: o mesher, as nuvens e a cama na
 // mão desenham a mesma caixa e precisam do mesmo canto no mesmo lugar.
 const worldClouds = createWorldClouds({ THREE, Noise2D, faces: FACES });
@@ -373,16 +349,6 @@ const worldSky = createWorldSkySystem({
     chunkSize: CHUNK_SIZE,
 });
 const openChests = new Set();
-
-function variantTile(tile, wx, y, wz) {
-    if (hash2(wx + y * 13, wz - y * 7, 404) > 0.16) return tile;
-    if (tile === TILE.GRASS_TOP) return TILE.GRASS_TOP_ALT;
-    if (tile === TILE.GRASS_SIDE) return TILE.GRASS_SIDE_ALT;
-    if (tile === TILE.DIRT) return TILE.DIRT_ALT;
-    if (tile === TILE.STONE) return TILE.STONE_ALT;
-    if (tile === TILE.LEAVES) return TILE.LEAVES_ALT;
-    return tile;
-}
 
 class World {
     constructor(scene, seed, decorations = null, decorationGeometries = [], decorationMaterials = []) {

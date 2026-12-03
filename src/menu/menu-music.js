@@ -5,7 +5,7 @@ export function bindMenuMusic(doc, track, initialVolume) {
     let volume = initialVolume;
     track.preload = 'none';
     track.loop = true;
-    track.src = new URL('./assets/music/menu.mp3', import.meta.url).href;
+    track.src = new URL('../../assets/music/menu.mp3', import.meta.url).href;
 
     function sync() {
         if (!inMenu || doc.hidden || volume === 0) {
