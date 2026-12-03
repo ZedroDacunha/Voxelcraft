@@ -28,6 +28,7 @@ const MIME = new Map(Object.entries({
     '.webmanifest': 'application/manifest+json; charset=utf-8',
     '.md': 'text/markdown; charset=utf-8',
     '.svg': 'image/svg+xml',
+    '.mp3': 'audio/mpeg',
     '.png': 'image/png',
     '.jpg': 'image/jpeg',
     '.webp': 'image/webp',
