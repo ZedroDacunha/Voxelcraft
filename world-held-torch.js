@@ -1030,9 +1030,9 @@ function buildTorch(coalDensity, shape, strips) {
 // para a frente para a chama ficar visível. A rotação é aplicada APENAS no
 // grupo — o anchor da mão permanece na identidade (não se acumula rotação).
 export const HELD_TORCH_POSE = Object.freeze({
-    position: [0.16, -0.02, -0.13],          // base do graveto na palma, leve à frente
-    rotation: [-8 * Math.PI / 180, 0, 0],    // pitch: leve inclinação para a frente
-    scale: 0.9,
+    position: [0.14, -0.28, -0.12],          // base do graveto NA palma (abaixo do cotovelo/grip)
+    rotation: [-6 * Math.PI / 180, 0, 0],    // pitch: leve inclinação para a frente
+    scale: 0.88,
 });
 
 /** Constrói a tocha realista. Retorna o grupo + partes animáveis + luzes.
@@ -1042,8 +1042,8 @@ export const HELD_TORCH_POSE = Object.freeze({
 export function createHeldTorch(THREE_) {
     THREE = THREE_;
     const torch = buildTorch(COAL_DENSITY.COAL_HOT, 'rounded', [
-        { y: 0.30, tilt: 0.0, diag: 0.0 },
-        { y: 0.46, tilt: 0.3, diag: 0.4 },
+        { y: 0.44, tilt: 0.0, diag: 0.0 },
+        { y: 0.58, tilt: 0.3, diag: 0.4 },
     ]);
     torch.group.position.set(...HELD_TORCH_POSE.position);
     torch.group.rotation.set(...HELD_TORCH_POSE.rotation, 'YXZ');

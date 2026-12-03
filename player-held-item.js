@@ -10,7 +10,7 @@ export const THIRD_HELD_ARM_POSE = Object.freeze({ shoulderX: -0.28, elbowX: -0.
 // Pose da tocha realista na terceira pessoa: o grupo (graveto + carvão + chama)
 // é anexado a um pivô, com a BASE do graveto na mão e a chama ERGUIDA (quase na
 // vertical, leve inclinação para a frente para a chama ficar visível).
-export const THIRD_TORCH_POSE = Object.freeze({ pitch: 8 * Math.PI / 180, yaw: 0, roll: 0, scale: 0.85, px: 0, py: 0 });
+export const THIRD_TORCH_POSE = Object.freeze({ pitch: 6 * Math.PI / 180, yaw: 0, roll: 0, scale: 0.82, px: 0, py: 0 });
 
 /** Mantém o braço direito meio levantado à frente quando há um item na mão nas visões externas
  * (3ª pessoa costas/frente e prévia do inventário), sem alterar a 1ª pessoa.
