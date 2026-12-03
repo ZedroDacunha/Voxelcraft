@@ -8,9 +8,28 @@ export function advanceLocomotion(state, steps, running, dt) {
     state.run += (Number(running) - state.run) * (1 - Math.exp(-9 * dt));
 }
 
+function legAngle(state, phase) {
+    return state.foot * Math.PI + phase / 2;
+}
+
+// A cabeça acompanha o apoio de cada pé, com menos excursão que o quadril.
+export function groundCameraPose(state, phase, amplitude) {
+    const angle = legAngle(state, phase);
+    const support = Math.sin(angle);
+    const compression = Math.cos(angle) ** 2;
+    const run = state.run;
+    return {
+        amplitude,
+        sway: amplitude * (0.022 - 0.008 * run) * support,
+        roll: amplitude * (0.0035 - 0.001 * run) * support,
+        bobY: -amplitude * (0.032 + 0.016 * run) * compression *
+            (1 - 0.4 * run * (1 - compression)),
+    };
+}
+
 export function groundPose(state, phase, amplitude) {
     const weight = Math.min(1, Math.max(0, amplitude));
-    const angle = state.foot * Math.PI + phase / 2;
+    const angle = legAngle(state, phase);
     const run = state.run;
     const reach = Math.cos(angle);
     const passing = Math.sin(angle);

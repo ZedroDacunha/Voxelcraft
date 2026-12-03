@@ -84,7 +84,7 @@ test('folhas desligadas viram qualidade 0 — o modo sem folhas do sistema', () 
 
 test('balanço da câmera desligado trava posição, rolagem e mão', () => {
     assert.match(game, /if \(pose\.amplitude > 0 && GAME_SETTINGS\.cameraBob !== 'off'\)/);
-    assert.match(game, /GAME_SETTINGS\.cameraBob !== 'off' \? gaitPose\(gait\)\.roll : 0/);
+    assert.match(game, /GAME_SETTINGS\.cameraBob !== 'off' \? cameraGaitRoll : 0/);
     assert.match(game, /const ba = \(GAME_SETTINGS\.cameraBob !== 'off' \? gaitNow\.amplitude : 0\) \* swim\.walkWeight;/);
 });
 

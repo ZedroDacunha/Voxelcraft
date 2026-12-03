@@ -71,7 +71,7 @@ import { createZombieTest } from './world-zombie-test.js';
 import { createZombiePopulation, zombieSpawnAllowed, zombieFullBlockSupport } from './world-zombie-spawn.js';
 import { PLAYER_MODEL_HEIGHT } from './player-model.js';
 import { advanceSwim, createSwimState, swimFirstPersonPose, swimPose } from './player-swim-animation.js';
-import { advanceLocomotion, applyGroundPose, createLocomotion, groundPose, rigLocomotion } from './player-locomotion.js';
+import { advanceLocomotion, applyGroundPose, createLocomotion, groundCameraPose, groundPose, rigLocomotion } from './player-locomotion.js';
 import { createPlayerHeldItem, applyThirdPersonHeldArmPose } from './player-held-item.js';
 import { THIRD_PERSON_BODY_MIN_DISTANCE, THIRD_PERSON_DISTANCE, cameraOffsetSign, nextCameraView, thirdPersonDistance } from './player-third-person.js';
 import { ATTACK_COOLDOWN, attackReady, createCreatureSystemClass } from './world-creature.js';
@@ -4076,6 +4076,7 @@ const gait = createGait();
 const locomotion = createLocomotion();
 let locomotionRig;
 const swimState = createSwimState();
+let cameraGaitRoll = 0;
 const cameraRight = new THREE.Vector3();
 // Janela do pulo tardio (coyote time): ver player-jump.js.
 const jumpState = createJumpState();
@@ -4845,7 +4846,11 @@ function updatePhysics(dt) {
 
     const targetEye = isCrouching ? EYE_CROUCH : EYE_STAND;
     player.eye += (targetEye - player.eye) * Math.min(1, 15 * dt);
-    const pose = gaitPose(gait);
+    const gaitNow = gaitPose(gait);
+    const pose = cameraView === 'first' && !inWater
+        ? groundCameraPose(locomotion, gaitNow.phase, gaitNow.amplitude)
+        : gaitNow;
+    cameraGaitRoll = pose.roll;
     camera.position.set(p.x, p.y + player.eye, p.z);
     // Balanço da câmera desligado (opção Efeitos): a câmera fica firme na
     // altura do olho — a rolagem da passada e a mão também ficam.
@@ -4853,7 +4858,7 @@ function updatePhysics(dt) {
         // O vai e vem é para os **lados da câmera**, não para os lados do mundo:
         // olhando para o norte, o corpo continua balançando nas laterais de quem
         // anda.
-        cameraRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
+        cameraRight.set(Math.cos(look.yaw), 0, -Math.sin(look.yaw));
         camera.position.addScaledVector(cameraRight, pose.sway);
         camera.position.y += pose.bobY;
     }
@@ -5195,10 +5200,10 @@ function updateSleep(dt) {
 // =====================================================================
 function applyLook() {
     // A microinclinação da passada entra junto do olhar: no passo o horizonte
-    // joga ~0,3° para um lado e para o outro. Como é rolagem em torno do eixo
+    // inclina levemente para um lado e para o outro. Como é rolagem em torno do eixo
     // da frente, o ponto para onde se aponta continua o mesmo. Com Balanço da
     // câmera desligado a rolagem é zero e o olhar fica sem esse giro.
-    lookEuler.set(look.pitch, look.yaw, GAME_SETTINGS.cameraBob !== 'off' ? gaitPose(gait).roll : 0, 'YXZ');
+    lookEuler.set(look.pitch, look.yaw, GAME_SETTINGS.cameraBob !== 'off' ? cameraGaitRoll : 0, 'YXZ');
     camera.quaternion.setFromEuler(lookEuler);
 }
 
