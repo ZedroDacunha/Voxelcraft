@@ -40,4 +40,5 @@ jobs:
         run: |
           python -m pip install playwright==1.56.0
           node tools/serve.mjs &
+          curl --fail --silent --show-error --head --retry 30 --retry-connrefused --retry-delay 1 --max-time 2 http://localhost:8000/
           CHROME_BIN="$(command -v google-chrome)" python tools/test-online-browser.py
