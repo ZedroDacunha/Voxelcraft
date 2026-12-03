@@ -15,3 +15,7 @@ O teste em `tests/held-torch.test.mjs` constrói o modelo com o Three.js do jogo
 ## Como medir
 
 Equipe a tocha, caminhe e alterne entre primeira e terceira pessoa. Observe a faixa de carvão visível entre as duas voltas de tecido e a base do fogo durante a oscilação. Para comparar o custo de renderização, repita o mesmo percurso com a tocha equipada e confira o FPS médio, o p95 e os quadros acima de 50 ms no painel F3.
+
+## Revisão do alinhamento
+
+A pedido do autor, a revisão recupera o modelo anterior ao PR #227. As duas alturas das faixas são as únicas diferenças no módulo da tocha em relação àquela versão. A faixa horizontal fica em 0,64 e a inclinada em 0,76. Os efeitos de cada faixa já usam essa mesma altura. O teste atualizado verifica o encaixe do tecido e dos nós na altura do carvão, a presença do fogo nas faixas e o ciclo de apagar e reacender.
