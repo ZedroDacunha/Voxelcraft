@@ -154,8 +154,11 @@ test('a tabela de faces é única e usada pelo jogo', () => {
 
 test('o jogo usa o modelo 3D na mão, antes do ícone extrudado', () => {
     const jogo = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const mesher = readFileSync(new URL('../src/world/world-mesher.js', import.meta.url), 'utf8');
     assert.match(jogo, /import \{ HELD_BED, bedHandGeometry \} from '\.\.\/\.\.\/world-bed-hand\.js';/);
-    assert.match(jogo, /function buildHeldBedGeo\(color\)/);
+    // buildHeldBedGeo vive no mesher (src/world/world-mesher.js); game.js o desempenha.
+    assert.match(mesher, /function buildHeldBedGeo\(color\)/);
+    assert.match(jogo, /buildHeldBedGeo\b/);
     // O ramo da cama tem de vir **antes** do teste de sprite: senão a cama cai
     // no ícone chato e o modelo nunca aparece.
     const ramo = jogo.indexOf("if (item.sprite?.kind === 'bed') {");
