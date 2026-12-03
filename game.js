@@ -65,6 +65,7 @@ import { collidesInWorld, movePlayerAxis, playerIntersectsBlock, unstickInWorld 
 import { canJumpFrom, createJumpState, updateJumpWindow } from './player-jump.js';
 import { createFirstPersonArms } from './player-first-person-arms.js';
 import { createPlayerModel } from './player-model.js';
+import { createZombieVisibility } from './world-zombie-visibility.js';
 import { createZombieModel } from './world-zombie-model.js';
 import { createZombieTest } from './world-zombie-test.js';
 import { createZombiePopulation, zombieSpawnAllowed, zombieFullBlockSupport } from './world-zombie-spawn.js';
@@ -342,6 +343,9 @@ const TORCH_PARTS = [
     { min: [0.45, 0.02, 0.45], max: [0.55, 0.70, 0.55], tiles: { top: TILE.WOOD_END, side: TILE.WOOD, bottom: TILE.WOOD_END } },
 ];
 
+const NO_SHAPES = Object.freeze([null]);
+const NO_ORIENTATION = Object.freeze([0, 0]);
+
 // A porta ocupa o voxel inteiro em altura, mas é fina no eixo perpendicular
 // à frente. O formato é gerado por world-door.js e reaproveita o caminho de
 // geometria não cúbica já usado pela tocha.
@@ -389,11 +393,14 @@ class World {
         this.decorationsByChunk = new Map();
         this.generator = new TerrainGenerator(seed, TERRAIN_CONFIG);
         this.chunks = new Map();
+        this.lastChunk = null;
+        this.sightRevision = 0;
         // Arrays reaproveitados entre malhas de chunks (ver world-mesh-buffers.js).
         this.meshScratch = {};
         this.edits = new Map();
         this.blockFacings = new BlockFacingStore();
         this.dirty = new Set();
+        this.blockedDirtySize = -1;
         this.lightDirty = new Set();
         this.lightSourceChunks = new Set();
         this.lastLightMs = 0;
@@ -635,7 +642,13 @@ class World {
             this.failTerrainWorker(error);
         }
     }
-    getChunk(cx, cz) { return this.chunks.get(chunkKey(cx, cz)); }
+    getChunk(cx, cz) {
+        const last = this.lastChunk;
+        if (last && last.cx === cx && last.cz === cz) return last;
+        const chunk = this.chunks.get(chunkKey(cx, cz));
+        if (chunk) this.lastChunk = chunk;
+        return chunk;
+    }
 
     refreshLightSourceChunk(cx, cz, chunk = this.getChunk(cx, cz)) {
         const key = chunkKey(cx, cz);
@@ -724,6 +737,11 @@ class World {
         const oldType = chunk.data[i];
         if (oldType === ID.SAND && type !== ID.SAND) this.cancelFallingSand(x, y, z);
         chunk.data[i] = type;
+        if (oldType !== type) {
+            this.sightRevision++;
+            if (type === ID.TALL_GRASS) chunk.tallGrassCount++;
+            else if (oldType === ID.TALL_GRASS) chunk.tallGrassCount--;
+        }
         // Blocos com frente **e** a cama guardam a direção: a cama não tem face
         // frontal, mas gira inteira — sem isto as duas metades voltavam para o
         // sul (e o travesseiro ia parar no lado errado).
@@ -909,7 +927,15 @@ class World {
                 }
             }
         }
+        // Vale também para o worker: conta uma vez, já com as edições do save.
+        chunk.tallGrassCount = 0;
+        for (let i = chunk.data.indexOf(ID.TALL_GRASS); i !== -1; i = chunk.data.indexOf(ID.TALL_GRASS, i + 1)) {
+            chunk.tallGrassCount++;
+        }
+        this.blockedDirtySize = -1;
         this.chunks.set(key, chunk);
+        this.sightRevision++;
+        this.lastChunk = chunk;
         if (hasEditedLightSource) this.refreshLightSourceChunk(chunk.cx, chunk.cz, chunk);
         this.lightDirty.add(chunk);
         for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
@@ -918,6 +944,7 @@ class World {
     }
 
     meshChunk(chunk) {
+        this.blockedDirtySize = -1;
         this.dirty.delete(chunk);
         this.refreshChunkDecorations(chunk);
         if (chunk.flameMesh) { this.scene.remove(chunk.flameMesh); chunk.flameMesh.geometry.dispose(); chunk.flameMesh = null; }
@@ -993,9 +1020,7 @@ class World {
             return sampleLight('blockLight', lx, y, lz, 0);
         };
         const isLayeredLeafFace = dir => dir[0] > 0 || dir[1] > 0 || dir[2] > 0;
-        const solid = (lx, y, lz, currentType, dir, shape = null) => {
-            const nx = lx + dir[0], ny = y + dir[1], nz = lz + dir[2];
-            const nType = blockAt(nx, ny, nz);
+        const solid = (nType, currentType, dir, shape) => {
             const currentRender = BLOCKS[currentType]?.render;
             const neighborRender = BLOCKS[nType]?.render;
             if (currentRender === 'torch') return false;
@@ -1023,6 +1048,7 @@ class World {
             const render = BLOCKS[type]?.render;
             return render === 'cutout' || render === 'door' || render === 'bed' ? 0.35 : 1;
         };
+        const shade = new Float32Array(4);
         const ambientOcclusionAt = (lx, y, lz, face, corner, includeAO = true) => {
             let axisA, axisB;
             if (face.dir[0] !== 0) { axisA = 1; axisB = 2; }
@@ -1043,17 +1069,18 @@ class World {
             const level = includeAO
                 ? (sideA === 1 && sideB === 1 ? 0 : Math.max(0, 3 - sideA - sideB - cornerOcclusion))
                 : 3;
-            const sampleSky = (x, yy, z) => skyLightAt(x, yy, z);
-            const sampleBlock = (x, yy, z) => blockLightAt(x, yy, z);
-            const sky = (sampleSky(baseX, baseY, baseZ) + sampleSky(baseX + ax, baseY + ay, baseZ + az) +
-                sampleSky(baseX + bx, baseY + by, baseZ + bz) + sampleSky(baseX + ax + bx, baseY + ay + by, baseZ + az + bz)) / 60;
-            const local = (sampleBlock(baseX, baseY, baseZ) + sampleBlock(baseX + ax, baseY + ay, baseZ + az) +
-                sampleBlock(baseX + bx, baseY + by, baseZ + bz) + sampleBlock(baseX + ax + bx, baseY + ay + by, baseZ + az + bz)) / 60;
+            const sky = (skyLightAt(baseX, baseY, baseZ) + skyLightAt(baseX + ax, baseY + ay, baseZ + az) +
+                skyLightAt(baseX + bx, baseY + by, baseZ + bz) + skyLightAt(baseX + ax + bx, baseY + ay + by, baseZ + az + bz)) / 60;
+            const local = (blockLightAt(baseX, baseY, baseZ) + blockLightAt(baseX + ax, baseY + ay, baseZ + az) +
+                blockLightAt(baseX + bx, baseY + by, baseZ + bz) + blockLightAt(baseX + ax + bx, baseY + ay + by, baseZ + az + bz)) / 60;
             const localIllumination = Math.min(BLOCK_LIGHT_MAX, local * BLOCK_LIGHT_GAIN);
             const illumination = Math.max(0.18 + sky * 0.82, 0.18 + localIllumination * 0.82);
             const base = (0.58 + level * 0.14) * illumination;
             const warmth = Math.min(0.3, local * 0.32);
-            return [base * (1 + warmth), base, base * (1 - warmth * 0.85), local];
+            shade[0] = base * (1 + warmth);
+            shade[1] = base;
+            shade[2] = base * (1 - warmth * 0.85);
+            shade[3] = local;
         };
 
         // Buffers de rascunho reaproveitados entre chunks: `growTypedArray` pode
@@ -1081,7 +1108,7 @@ class World {
                 for (let lx = 0; lx < CS; lx++) {
                     const t = data[lx + lz * CS + y * CS2];
                     if (t === 0) continue;
-                    if (t === ID.SAND && this.animatedSandTargets.has(`${chunk.cx * CS + lx},${y},${chunk.cz * CS + lz}`)) continue;
+                    if (t === ID.SAND && this.animatedSandTargets.size > 0 && this.animatedSandTargets.has(`${chunk.cx * CS + lx},${y},${chunk.cz * CS + lz}`)) continue;
                     const block = BLOCKS[t];
                     if (block.render === 'instanced') continue;
                     const tiles = block.tiles;
@@ -1096,9 +1123,9 @@ class World {
                     // aba e travesseiro) — o mesmo laço que já servia à tocha.
                     const shapes = renderMode === 'bed' ? bedShapes(bedPart(t), facing, bedColor(t))
                         : renderMode === 'torch' ? TORCH_PARTS
-                        : renderMode === 'door' ? [doorShape] : [null];
+                        : renderMode === 'door' ? [doorShape] : NO_SHAPES;
                     const shapeCount = shapes.length;
-                    const orientation = block.orientation || [0, 0];
+                    const orientation = block.orientation || NO_ORIENTATION;
                     if (renderMode === 'torch') {
                         const lean = block.orientation ? (0.82 * 0.35 - 0.38) : 0;
                         const phase = Math.abs(Math.sin(wx * 12.9898 + wz * 78.233) * 43758.5453) % (Math.PI * 2);
@@ -1110,7 +1137,7 @@ class World {
                         const neighborX = lx + f.dir[0], neighborY = y + f.dir[1], neighborZ = lz + f.dir[2];
                         const neighborType = blockAt(neighborX, neighborY, neighborZ);
                         const leafLayerFace = renderMode === 'cutout' && BLOCKS[neighborType]?.render === 'cutout' && isLayeredLeafFace(f.dir);
-                        if (renderMode !== 'torch' && solid(lx, y, lz, t, f.dir, shape)) continue;
+                        if (renderMode !== 'torch' && solid(neighborType, t, f.dir, shape)) continue;
                         const frontFace = tiles.front !== undefined && isFrontFace(f.dir, facing);
                         let faceTile = tileForBlockFace(tiles, f.kind, f.dir, facing);
                         const furnaceFlameFace = frontFace && t === ID.FURNACE && furnaces.get(`${wx},${y},${wz}`)?.burn > 0;
@@ -1173,7 +1200,7 @@ class World {
                                 uvs[uv] = tileUV.u0 + c.uv[0] * tileUV.uWidth;
                                 uvs[uv + 1] = tileUV.v0 + c.uv[1] * tileUV.vHeight;
                             }
-                            const shade = ambientOcclusionAt(lx, y, lz, f, c, renderMode !== 'liquid');
+                            ambientOcclusionAt(lx, y, lz, f, c, renderMode !== 'liquid');
                             colors[p] = shade[0]; colors[p + 1] = shade[1]; colors[p + 2] = shade[2];
                             torchInfluence[vertex] = shade[3];
                             furnaceFlame[vertex] = furnaceFlameFace ? 1 : 0;
@@ -1224,14 +1251,17 @@ class World {
     refreshChunkDecorations(chunk) {
         if (!this.decorations) return;
         const key = chunkKey(chunk.cx, chunk.cz);
-        for (const { type, id } of this.decorationsByChunk.get(key) ?? []) {
+        const previous = this.decorationsByChunk.get(key);
+        if (chunk.tallGrassCount === 0 && !previous?.length) return;
+        for (const { type, id } of previous ?? []) {
             this.decorations.removeInstance(type, id);
         }
 
         const instanceIds = [];
         const batchX = floorDiv(chunk.cx, 4), batchZ = floorDiv(chunk.cz, 4);
         const ox = chunk.cx * CHUNK_SIZE, oz = chunk.cz * CHUNK_SIZE;
-        for (let y = 0; y <= chunk.maxY; y++) {
+        const scanTop = chunk.tallGrassCount === 0 ? -1 : chunk.maxY;
+        for (let y = 0; y <= scanTop; y++) {
             for (let lz = 0; lz < CHUNK_SIZE; lz++) {
                 for (let lx = 0; lx < CHUNK_SIZE; lx++) {
                     if (chunk.data[idx(lx, y, lz)] !== ID.TALL_GRASS) continue;
@@ -1270,7 +1300,7 @@ class World {
             }
         }
         const batchTypes = new Set(instanceIds.map(({ type }) => type));
-        for (const { type } of this.decorationsByChunk.get(key) ?? []) batchTypes.add(type);
+        for (const { type } of previous ?? []) batchTypes.add(type);
         for (const type of batchTypes) {
             if (this.decorations.hasType(type)) this.decorations.computeBounds(type);
         }
@@ -1308,10 +1338,13 @@ class World {
                     if (this.decorations?.getCount(type) === 0) this.decorations.unregisterType(type);
                 }
                 this.decorationsByChunk.delete(key);
+                this.blockedDirtySize = -1;
                 this.dirty.delete(c);
                 this.lightDirty.delete(c);
                 this.lightSourceChunks.delete(key);
+                if (this.lastChunk === c) this.lastChunk = null;
                 this.chunks.delete(key);
+                this.sightRevision++;
                 for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
                     if (dx === 0 && dz === 0) continue;
                     const neighbor = this.getChunk(c.cx + dx, c.cz + dz);
@@ -1341,6 +1374,7 @@ class World {
 
         if (pcx !== this.lastPcx || pcz !== this.lastPcz) {
             this.lastPcx = pcx; this.lastPcz = pcz;
+            this.blockedDirtySize = -1;
             this.rebuildGenQueue(pcx, pcz);
             this.unloadFar(pcx, pcz);
         }
@@ -1362,14 +1396,17 @@ class World {
             if (++lightCount >= 1 && !unlimited) break;
         }
 
-        if (this.dirty.size) {
+        // Só dorme quando a busca completa não encontrou trabalho. Inserções
+        // aumentam o tamanho; remoções, troca de centro e geração invalidam.
+        if (this.dirty.size && this.dirty.size !== this.blockedDirtySize) {
             const cand = [];
             for (const c of this.dirty) {
                 const d = Math.max(Math.abs(c.cx - pcx), Math.abs(c.cz - pcz));
                 if (d > RENDER_DISTANCE || !this.hasAllNeighbors(c)) continue;
                 cand.push({ c, d: (c.cx - pcx) ** 2 + (c.cz - pcz) ** 2 });
             }
-            cand.sort((a, b) => a.d - b.d);
+            this.blockedDirtySize = cand.length ? -1 : this.dirty.size;
+            if (cand.length > 1) cand.sort((a, b) => a.d - b.d);
             let n = 0;
             this.lastMeshMs = 0;
             for (; n < cand.length && (unlimited || performance.now() < meshDeadline); n++) {
@@ -1788,6 +1825,12 @@ const spriteMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
 const ITEM_SIZE = 0.28;
 const itemEntities = [];
 const itemGeometryCache = {};
+const zombieEyeTarget = new THREE.Vector3();
+const zombieCanSee = createZombieVisibility(THREE, {
+    getBlock: (x, y, z) => world.getBlock(x, y, z),
+    isIgnoredBlock: (type, x, y, z) => !world.isSolidForPhysics(x, y, z, type),
+});
+
 const _pickupCenter = new THREE.Vector3();
 const _pickupRay = new THREE.Vector3();
 
@@ -6231,17 +6274,15 @@ function animate() {
             { day: worldSky.day });
         if (zombiePopulation) {
             zombiePopulation.update(dt, player.pos, worldSky.day, { spawn: urlParams.get('zumbiTeste') !== '1' });
+            // A morte concluída em update() remove o próprio zumbi da população.
             for (const zombie of [...zombiePopulation.entities]) {
-                const origin = new THREE.Vector3(zombie.state.x, zombie.state.y + 1.55, zombie.state.z);
-                const target = new THREE.Vector3(player.pos.x, player.pos.y + player.eye, player.pos.z);
-                const direction = target.clone().sub(origin), distance = direction.length();
-                const visible = distance <= 16 && (distance < 0.001 || !raycastVoxels(origin,
-                    direction.multiplyScalar(1 / distance), Math.max(0, distance - 0.01), {
-                        getBlock: (x, y, z) => world.getBlock(x, y, z),
-                        isIgnoredBlock: (type, x, y, z) => !world.isSolidForPhysics(x, y, z, type),
-                    }));
+                const target = zombieEyeTarget.set(player.pos.x, player.pos.y + player.eye, player.pos.z);
+                const creative = isCreative();
+                const { dying, jump, knock } = zombie.state;
+                const visible = !dead && !creative && !dying && !jump && !knock &&
+                    zombieCanSee(zombie, target, now, world.sightRevision);
                 zombie.update(dt, { x: target.x, y: target.y, z: target.z,
-                    hasLineOfSight: visible, creative: isCreative(), dead,
+                    hasLineOfSight: visible, creative, dead,
                     box: { min: { x: player.pos.x - PLAYER_RADIUS, y: player.pos.y, z: player.pos.z - PLAYER_RADIUS },
                         max: { x: player.pos.x + PLAYER_RADIUS, y: player.pos.y + player.height, z: player.pos.z + PLAYER_RADIUS } } });
             }
