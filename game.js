@@ -438,9 +438,11 @@ class World {
         this.torchFlameMaterial = new THREE.MeshBasicMaterial({ map: createTorchFlameTexture(), transparent: false, alphaTest: 0.5, depthWrite: true, side: THREE.DoubleSide });
         this.furnaceSmoke = new FurnaceSmokeSystem(THREE, scene);
         configureTorchFlameAnimation(this.torchFlameMaterial);
-        configureTorchFlicker(this.chunkMaterial);
-        configureTorchFlicker(this.cutoutMaterial);
         this.water = new WaterSystem(atlas);
+        // A água e o terreno recebem a mesma direção solar e o mesmo ciclo do céu.
+        const skyUniforms = this.water.surfaceMaterial.uniforms;
+        configureTorchFlicker(this.chunkMaterial, skyUniforms);
+        configureTorchFlicker(this.cutoutMaterial, skyUniforms);
     }
     rebuildSkyLightColumn(chunk, lx, lz) {
         let light = 15;
