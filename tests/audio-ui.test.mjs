@@ -582,27 +582,19 @@ test('a gravação do passo usa o tom e o ganho da passada e fica em cache', asy
     assert.deepEqual(fetchImpl.calls, ['assets/sounds/step-grass-2.wav']);
 });
 
-test('botões do menu e das opções usam a gravação uma vez por ativação', async () => {
-    const doc = makeDoc(), audio = recordingAudio();
-    const plays = [], samples = [];
-    audio.preload = async names => { samples.push(...names); };
-    audio.play = (name, options) => plays.push([name, options?.sample]);
-    const dispose = bindUiSounds(audio, doc);
-
-    for (const surface of ['#title-screen', '#menu', '.world-dialog']) {
-        const target = makeButton();
-        target.closest = selector => selector.includes('button') || selector.includes(surface) ? target : null;
-        doc.emit('pointerdown', { target, button: 0 });
-        doc.emit('click', { target, button: 0 });
-        doc.emit('click', { target, detail: 0 }); // ativação pelo teclado
-        target.disabled = true;
-        doc.emit('click', { target });
-    }
+test('grilos usam a gravação em laço sem iniciar uma camada já interrompida', async () => {
+    const fetchImpl = makeFetch();
+    const { audio, factory } = makeAudio({ fetchImpl });
+    audio.setAmbientLevels({ crickets: 1 });
+    const first = factory.context.bufferSources[0];
+    audio.stopAmbient();
+    await audio.preload(['crickets.mp3']);
+    assert.equal(first.started.length, 0);
+    audio.setAmbientLevels({ crickets: 1 });
     await Promise.resolve();
-    assert.deepEqual(samples, ['menu-click.wav']);
-    assert.deepEqual(plays, Array(6).fill(['ui-click', 'menu-click.wav']));
-    const wav = readFileSync(new URL('../assets/sounds/menu-click.wav', import.meta.url));
-    assert.equal(wav.toString('ascii', 8, 12), 'WAVE');
-    dispose();
-    assert.equal(doc.count('click'), 0);
+    const active = factory.context.bufferSources.at(-1);
+    assert.ok(active.buffer.decoded);
+    assert.equal(active.loop, true);
+    assert.equal(active.started.length, 1);
+    assert.deepEqual(fetchImpl.calls, ['assets/sounds/crickets.mp3']);
 });

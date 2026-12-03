@@ -232,7 +232,7 @@ export const WATERFALL_RECIPE = Object.freeze({
 export const WATERFALL_FADE_SECONDS = 1.1;
 
 export function soundAssetCandidates(name) {
-    if (name.endsWith('.wav')) return [`${SOUND_ASSET_DIR}/${name}`];
+    if (name.endsWith('.wav') || name === 'crickets.mp3') return [`${SOUND_ASSET_DIR}/${name}`];
     return SOUND_ASSET_EXTENSIONS.map(ext => `${SOUND_ASSET_DIR}/${name}.${ext}`);
 }
 
@@ -491,7 +491,6 @@ export function createAudioSystem({
         if (!context || !recipe) return null;
         const when = context.currentTime ?? 0;
         const source = context.createBufferSource();
-        source.buffer = ambientBufferFor(context, name);
         source.loop = true;
         const filter = context.createBiquadFilter();
         filter.type = 'lowpass';
@@ -499,12 +498,21 @@ export function createAudioSystem({
         filter.Q?.setValueAtTime?.(recipe.q, when);
         const gain = context.createGain();
         gain.gain.value = 0;
-        source.connect(filter);
         filter.connect(gain);
         gain.connect(state.master);
-        source.start(when);
         const layer = { source, filter, gain };
         ambientNodes.set(name, layer);
+        const start = recording => {
+            if (ambientNodes.get(name) !== layer) return;
+            source.buffer = recording ?? ambientBufferFor(context, name);
+            source.connect(recording ? gain : filter);
+            source.start();
+        };
+        if (name === 'crickets' && fetchImpl) {
+            loadAsset('crickets.mp3').then(start);
+        } else {
+            start(null);
+        }
         return layer;
     }
 
