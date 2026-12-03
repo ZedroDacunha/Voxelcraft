@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
-import { createPlayerModel, PLAYER_MODEL_HEIGHT } from '../player-model.js';
-import { createPlayerArmor } from '../player-armor.js';
-import { createFirstPersonBody } from '../player-first-person-body.js';
+import { createPlayerModel, PLAYER_MODEL_HEIGHT } from '../src/player/player-model.js';
+import { createPlayerArmor } from '../src/player/player-armor.js';
+import { createFirstPersonBody } from '../src/player/player-first-person-body.js';
 import { ID } from '../world-catalog.js';
 
 test('trocar a câmera preserva o equipamento e desenha a ferramenta só na mão certa', () => {

@@ -303,7 +303,7 @@ test('as lascas do golpe usam a cor do bicho e um punhado pequeno', () => {
 // ------------------------------------------------ a ligação no jogo
 
 test('game.js bate nos dois bichos com som, lascas e o item da morte', () => {
-    const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
 
     assert.match(source, /const golpe = sheepSystem\.hitAt\(camera\.position, creatureAim, \{ \.\.\.aim, damage: hitDamage \}\)/);
     assert.match(source, /const mofim = creatureSystem\.hitFrom\(camera\.position, creatureAim, \{ \.\.\.aim, damage: hitDamage \}\)/);

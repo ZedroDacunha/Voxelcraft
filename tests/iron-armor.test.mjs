@@ -5,15 +5,15 @@ import { ID, ITEMS, RECIPES, matchRecipe } from '../world-catalog.js';
 import { ironArmorSprite } from '../world-iron-armor-icons.js';
 import { copperArmorSprite } from '../world-copper-armor-icons.js';
 import { createTextureTools } from '../world-textures.js';
-import { Inventory } from '../inventory-model.js';
-import { craftConsume, invFillRecipe } from '../inventory-logic.js';
+import { Inventory } from '../src/inventory/inventory-model.js';
+import { craftConsume, invFillRecipe } from '../src/inventory/inventory-logic.js';
 import { armorPoints, damageAfterArmor } from '../world-armor-protection.js';
 import { damageEquippedArmor } from '../world-armor-durability.js';
-import { canEquipArmor } from '../inventory-armor.js';
+import { canEquipArmor } from '../src/inventory/inventory-armor.js';
 import { createWorldSaveCodec } from '../world-save-codec.js';
 import { PLAYER_INVENTORY_SIZE } from '../world-save-settings.js';
-import { createPlayerModel, PLAYER_MODEL_HEIGHT } from '../player-model.js';
-import { createPlayerArmor } from '../player-armor.js';
+import { createPlayerModel, PLAYER_MODEL_HEIGHT } from '../src/player/player-model.js';
+import { createPlayerArmor } from '../src/player/player-armor.js';
 
 const I = ID.IRON_INGOT, X = null;
 const pieces = [
@@ -99,7 +99,7 @@ test('troca entre cobre e ferro preserva peças, cabelo e roupa no modelo', () =
 test('comandos, criativo e modelo do inventário expõem as peças de ferro', async () => {
     const { resolveItem } = await import('../world-chat-commands.js');
     const { creativeItems } = await import('../world-creative.js');
-    const { renderInventoryPlayer } = await import('../inventory-player-preview.js');
+    const { renderInventoryPlayer } = await import('../src/inventory/inventory-player-preview.js');
     for (const [id] of pieces) {
         assert(creativeItems().includes(id));
         assert.equal(resolveItem(Object.keys(ID).find(key => ID[key] === id).toLowerCase(), { ID, ITEMS }).id, id);

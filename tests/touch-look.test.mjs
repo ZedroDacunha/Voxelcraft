@@ -10,7 +10,7 @@ import {
 import { TOUCH_OPTION_CONTROLS } from '../world-options-view.js';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const game = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
 const dialog = html.slice(html.indexOf('<dialog id="options-dialog"'), html.indexOf('id="world-dialog"'));
 
 // Corpo de uma função do game.js (do `function nome(` até a próxima `function`).
@@ -124,7 +124,7 @@ test('formatar a opção na tela usa o formato do campo', () => {
 // --- fiação no jogo ----------------------------------------------------
 
 test('o jogo guarda o giro do dedo e relê a cada mudança de opção', () => {
-    assert.match(game, /import \{[\s\S]{0,400}?touchLookSensitivity,[\s\S]{0,80}?\} from '\.\/world-touch-controls\.js';/);
+    assert.match(game, /import \{[\s\S]{0,400}?touchLookSensitivity,[\s\S]{0,80}?\} from '\.\.\/\.\.\/world-touch-controls\.js';/);
     assert.match(game, /let touchLookScale = touchLookSensitivity\(GAME_SETTINGS\);/);
     assert.match(sliceFn(game, 'applyTouchLayout'), /touchLookScale = touchLookSensitivity\(settings\);/);
     // applyTouchLayout roda dentro de applyGameSettings, que roda no começo e a cada mudança

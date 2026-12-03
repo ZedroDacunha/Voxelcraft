@@ -22,7 +22,7 @@ import { readFileSync } from 'node:fs';
 import { BLOCKS, ID } from '../world-catalog.js';
 import { bedCellsFrom, bedHoldsCell, supportsBed } from '../world-bed.js';
 
-const jogo = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+const jogo = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
 
 test('supportsBed: chão sólido segura a cama', () => {
     for (const bloco of [ID.GRASS, ID.DIRT, ID.STONE, ID.COBBLE, ID.PLANKS, ID.LOG, ID.SAND]) {

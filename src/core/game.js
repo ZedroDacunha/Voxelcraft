@@ -1,97 +1,97 @@
-import { createFirstPersonBody } from './player-first-person-body.js';
+import { createFirstPersonBody } from '../player/player-first-person-body.js';
 
-import { openDatabase as dbOpen, storeRequest as dbRun } from './world-storage.js';
-import { clamp01, hash2, mulberry32, Noise2D, smoothstep } from './world-math.js';
+import { openDatabase as dbOpen, storeRequest as dbRun } from '../../world-storage.js';
+import { clamp01, hash2, mulberry32, Noise2D, smoothstep } from '../../world-math.js';
 import {
     ATLAS_UV_PAD_PX, BLOCKS, FUEL, ID, ITEMS, atlasUV, atlasUVInto, matchRecipe, RECIPES, SMELT, TILE, TILE_PX,
-} from './world-catalog.js';
-import { findSpawn, TerrainGenerator } from './world-terrain.js';
-import { createTerrainWorkerSource } from './world-terrain-worker.js';
-import { createWaterSystemClass } from './world-water.js';
-import { Inventory } from './inventory-model.js';
-import { armorClick, canEquipArmor } from './inventory-armor.js';
-import { CREATIVE, SURVIVAL, parseGameMode, creativeItems, creativeStack, flightTap } from './world-creative.js';
-import { damageEquippedArmor } from './world-armor-durability.js';
-import { armorPoints, armorToughness, damageAfterArmor } from './world-armor-protection.js';
-import { createPlayerArmor } from './player-armor.js';
-import { craftConsume, invCollectSame, invFillRecipe, invLeftClick, invQuickMove, invQuickMoveToCraft, invRightClick, invTouchRightClick, invSwapHotbar, stackable } from './inventory-logic.js';
-import { craftSlotsAlongSegment, createCraftRightDrag } from './inventory-craft-drag.js';
-import { stackHtml, updateSlotElement } from './inventory-view.js';
-import { createRecipeBook } from './inventory-recipe-book.js';
-import { craftGridTemplateColumns } from './inventory-layout.js';
-import { keyToSlotAction, nextSlotIndex, slotLabel, statusLabels } from './inventory-a11y.js';
+} from '../../world-catalog.js';
+import { findSpawn, TerrainGenerator } from '../../world-terrain.js';
+import { createTerrainWorkerSource } from '../../world-terrain-worker.js';
+import { createWaterSystemClass } from '../../world-water.js';
+import { Inventory } from '../inventory/inventory-model.js';
+import { armorClick, canEquipArmor } from '../inventory/inventory-armor.js';
+import { CREATIVE, SURVIVAL, parseGameMode, creativeItems, creativeStack, flightTap } from '../../world-creative.js';
+import { damageEquippedArmor } from '../../world-armor-durability.js';
+import { armorPoints, armorToughness, damageAfterArmor } from '../../world-armor-protection.js';
+import { createPlayerArmor } from '../player/player-armor.js';
+import { craftConsume, invCollectSame, invFillRecipe, invLeftClick, invQuickMove, invQuickMoveToCraft, invRightClick, invTouchRightClick, invSwapHotbar, stackable } from '../inventory/inventory-logic.js';
+import { craftSlotsAlongSegment, createCraftRightDrag } from '../inventory/inventory-craft-drag.js';
+import { stackHtml, updateSlotElement } from '../inventory/inventory-view.js';
+import { createRecipeBook } from '../inventory/inventory-recipe-book.js';
+import { craftGridTemplateColumns } from '../inventory/inventory-layout.js';
+import { keyToSlotAction, nextSlotIndex, slotLabel, statusLabels } from '../inventory/inventory-a11y.js';
 import { pauseMenuDisplay, shouldShowPauseMenu } from './game-pause-menu.js';
 import { createPointerLockRequester } from './game-pointer-lock.js';
-import { createInventoryAssets } from './inventory-assets.js';
-import { renderInventoryPlayer } from './inventory-player-preview.js';
-import { createInventoryPlayerRotation } from './inventory-player-rotation.js';
-import { createTextureTools } from './world-textures.js';
-import { itemRenderMode } from './world-block-icons.js';
-import { FACES, faceNaBordaDaCelula } from './world-faces.js';
-import { HELD_BED, bedHandGeometry } from './world-bed-hand.js';
-import { createWorldSaveCodec, WORLD_SAVE_VERSION } from './world-save-codec.js';
-import { createWorldSaveLoader } from './world-save-loader.js';
-import { createWorldSaveManager } from './world-save-manager.js';
-import { markWorldSaved } from './world-list-store.js';
-import { furnaceChunk, stepFurnace } from './world-furnace-rules.js';
-import { furnaceDistance, furnaceSoundFor } from './world-furnace-sounds.js';
-import { acquireMeshScratch, exactMeshBuffer, storeMeshScratch } from './world-mesh-buffers.js';
-import { createWorldSaveIndicator } from './world-save-indicator.js';
-import { createWorldClock } from './world-clock.js';
-import { createWorldClouds, WORLD_CLOUD_CONFIG } from './world-clouds.js';
-import { createWorldSkySystem } from './world-sky.js';
-import { createWorldGraphicsQuality } from './world-graphics-quality.js';
-import { createFrameSamples } from './world-performance-samples.js';
-import { raycastVoxels } from './world-raycast.js';
-import { createBreakParticleSystem } from './world-break-particles.js';
-import { createFallingLeaves } from './world-falling-leaves.js';
-import { InstancedBlockManager, testInstancedMesh } from './world-instanced-manager.js';
-import { chunkKey, floorDiv, idx } from './world-grid.js';
-import { buildLightRegions } from './world-light-region.js';
+import { createInventoryAssets } from '../inventory/inventory-assets.js';
+import { renderInventoryPlayer } from '../inventory/inventory-player-preview.js';
+import { createInventoryPlayerRotation } from '../inventory/inventory-player-rotation.js';
+import { createTextureTools } from '../../world-textures.js';
+import { itemRenderMode } from '../../world-block-icons.js';
+import { FACES, faceNaBordaDaCelula } from '../../world-faces.js';
+import { HELD_BED, bedHandGeometry } from '../../world-bed-hand.js';
+import { createWorldSaveCodec, WORLD_SAVE_VERSION } from '../../world-save-codec.js';
+import { createWorldSaveLoader } from '../../world-save-loader.js';
+import { createWorldSaveManager } from '../../world-save-manager.js';
+import { markWorldSaved } from '../../world-list-store.js';
+import { furnaceChunk, stepFurnace } from '../../world-furnace-rules.js';
+import { furnaceDistance, furnaceSoundFor } from '../../world-furnace-sounds.js';
+import { acquireMeshScratch, exactMeshBuffer, storeMeshScratch } from '../../world-mesh-buffers.js';
+import { createWorldSaveIndicator } from '../../world-save-indicator.js';
+import { createWorldClock } from '../../world-clock.js';
+import { createWorldClouds, WORLD_CLOUD_CONFIG } from '../../world-clouds.js';
+import { createWorldSkySystem } from '../../world-sky.js';
+import { createWorldGraphicsQuality } from '../../world-graphics-quality.js';
+import { createFrameSamples } from '../../world-performance-samples.js';
+import { raycastVoxels } from '../../world-raycast.js';
+import { createBreakParticleSystem } from '../../world-break-particles.js';
+import { createFallingLeaves } from '../../world-falling-leaves.js';
+import { InstancedBlockManager, testInstancedMesh } from '../../world-instanced-manager.js';
+import { chunkKey, floorDiv, idx } from '../../world-grid.js';
+import { buildLightRegions } from '../../world-light-region.js';
 import {
     CHUNK_SIZE, DEATH_DROP_TTL, MAX_BREATH, MAX_HEALTH, MAX_HUNGER,
     PLAYER_INVENTORY_SIZE, START_TIME, WORLD_HEIGHT,
-} from './world-save-settings.js';
-import { configureBlockSelection, updateBlockSelection } from './world-block-selection.js';
-import { configureTorchFlicker, configureTorchFlameAnimation, updateWorldLightingEffects } from './world-lighting-effects.js';
-import { FurnaceSmokeSystem } from './world-furnace-effects.js';
-import { canHarvest, damageTool as damageToolStack, getBreakTime } from './world-tool-rules.js';
-import { boxOverlapsXZ, woodDoorCollision, woodDoorPart, woodDoorShape, woodDoorType } from './world-door.js';
+} from '../../world-save-settings.js';
+import { configureBlockSelection, updateBlockSelection } from '../../world-block-selection.js';
+import { configureTorchFlicker, configureTorchFlameAnimation, updateWorldLightingEffects } from '../../world-lighting-effects.js';
+import { FurnaceSmokeSystem } from '../../world-furnace-effects.js';
+import { canHarvest, damageTool as damageToolStack, getBreakTime } from '../../world-tool-rules.js';
+import { boxOverlapsXZ, woodDoorCollision, woodDoorPart, woodDoorShape, woodDoorType } from '../../world-door.js';
 import {
     bedCells, bedCellsFrom, bedColor, bedHoldsCell, bedOtherCell, bedPart, bedShapes, bedTypeForPart,
     isBedBlock, isBedFoot, supportsBed,
-} from './world-bed.js';
-import { DAWN_TIME, bedRespawnPoint, canSleepAt, sleepPhaseAt } from './world-sleep.js';
-import { collidesInWorld, movePlayerAxis, playerIntersectsBlock, unstickInWorld } from './player-physics.js';
-import { canJumpFrom, createJumpState, updateJumpWindow } from './player-jump.js';
-import { createFirstPersonArms } from './player-first-person-arms.js';
-import { createPlayerModel } from './player-model.js';
-import { createZombieVisibility } from './world-zombie-visibility.js';
-import { createZombieModel } from './world-zombie-model.js';
-import { createZombieTest } from './world-zombie-test.js';
-import { createZombiePopulation, zombieSpawnAllowed, zombieFullBlockSupport } from './world-zombie-spawn.js';
-import { PLAYER_MODEL_HEIGHT } from './player-model.js';
-import { advanceSwim, createSwimState, swimFirstPersonPose, swimPose } from './player-swim-animation.js';
-import { advanceLocomotion, applyGroundPose, createLocomotion, groundCameraPose, groundPose, rigLocomotion } from './player-locomotion.js';
-import { createPlayerHeldItem, applyThirdPersonHeldArmPose } from './player-held-item.js';
-import { THIRD_PERSON_BODY_MIN_DISTANCE, THIRD_PERSON_DISTANCE, cameraOffsetSign, nextCameraView, thirdPersonDistance } from './player-third-person.js';
-import { ATTACK_COOLDOWN, attackReady, createCreatureSystemClass } from './world-creature.js';
-import { createContactShadowSystem } from './world-contact-shadows.js';
-import { creatureInReach } from './world-mob-hit.js';
-import { SHEEP_BLEAT_RANGE, SHEEP_WOOL_ITEMS, createSheepSystemClass } from './world-sheep.js';
-import { createChatState } from './world-chat.js';
-import { COMMAND_PREFIX, runChatCommand } from './world-chat-commands.js';
-import { createChatCompleter, visibleSuggestions } from './world-chat-completion.js';
-import { DUST_COLOR, dustScaleFor } from './world-creature-dust.js';
-import { configureWindSway, updateWindSway, windDirectionFor, windStep, windTargetFor } from './world-wind.js';
-import { advanceHandAnimation, countStrikes, createHandAnimation, handSwingAmount, startPunch } from './world-hand-animation.js';
-import { pickaxeMiningPose } from './world-pickaxe-animation.js';
-import { FIRST_TOOL_POSE, applyFirstPersonToolPose } from './world-first-person-tool.js';
-import { createHeldTorch, updateHeldTorch } from './world-held-torch.js';
-import { createSwordSwing, beginSwordSwing, swordPose, applyFirstPersonSwordPose, applyThirdPersonSwordPose } from './player-sword-animation.js';
-import { createSwordModel } from './world-sword-model.js';
-import { DROP_APPLE_SCALE, createAppleModel, createProgressiveAppleModel, setAppleBiteStage } from './world-apple-model.js';
-import { DROP_MUTTON_SCALE, createMuttonModel, createProgressiveMuttonModel, setMuttonBiteStage } from './world-mutton-model.js';
+} from '../../world-bed.js';
+import { DAWN_TIME, bedRespawnPoint, canSleepAt, sleepPhaseAt } from '../../world-sleep.js';
+import { collidesInWorld, movePlayerAxis, playerIntersectsBlock, unstickInWorld } from '../player/player-physics.js';
+import { canJumpFrom, createJumpState, updateJumpWindow } from '../player/player-jump.js';
+import { createFirstPersonArms } from '../player/player-first-person-arms.js';
+import { createPlayerModel } from '../player/player-model.js';
+import { createZombieVisibility } from '../../world-zombie-visibility.js';
+import { createZombieModel } from '../../world-zombie-model.js';
+import { createZombieTest } from '../../world-zombie-test.js';
+import { createZombiePopulation, zombieSpawnAllowed, zombieFullBlockSupport } from '../../world-zombie-spawn.js';
+import { PLAYER_MODEL_HEIGHT } from '../player/player-model.js';
+import { advanceSwim, createSwimState, swimFirstPersonPose, swimPose } from '../player/player-swim-animation.js';
+import { advanceLocomotion, applyGroundPose, createLocomotion, groundCameraPose, groundPose, rigLocomotion } from '../player/player-locomotion.js';
+import { createPlayerHeldItem, applyThirdPersonHeldArmPose } from '../player/player-held-item.js';
+import { THIRD_PERSON_BODY_MIN_DISTANCE, THIRD_PERSON_DISTANCE, cameraOffsetSign, nextCameraView, thirdPersonDistance } from '../player/player-third-person.js';
+import { ATTACK_COOLDOWN, attackReady, createCreatureSystemClass } from '../../world-creature.js';
+import { createContactShadowSystem } from '../../world-contact-shadows.js';
+import { creatureInReach } from '../../world-mob-hit.js';
+import { SHEEP_BLEAT_RANGE, SHEEP_WOOL_ITEMS, createSheepSystemClass } from '../../world-sheep.js';
+import { createChatState } from '../../world-chat.js';
+import { COMMAND_PREFIX, runChatCommand } from '../../world-chat-commands.js';
+import { createChatCompleter, visibleSuggestions } from '../../world-chat-completion.js';
+import { DUST_COLOR, dustScaleFor } from '../../world-creature-dust.js';
+import { configureWindSway, updateWindSway, windDirectionFor, windStep, windTargetFor } from '../../world-wind.js';
+import { advanceHandAnimation, countStrikes, createHandAnimation, handSwingAmount, startPunch } from '../../world-hand-animation.js';
+import { pickaxeMiningPose } from '../../world-pickaxe-animation.js';
+import { FIRST_TOOL_POSE, applyFirstPersonToolPose } from '../../world-first-person-tool.js';
+import { createHeldTorch, updateHeldTorch } from '../../world-held-torch.js';
+import { createSwordSwing, beginSwordSwing, swordPose, applyFirstPersonSwordPose, applyThirdPersonSwordPose } from '../player/player-sword-animation.js';
+import { createSwordModel } from '../../world-sword-model.js';
+import { DROP_APPLE_SCALE, createAppleModel, createProgressiveAppleModel, setAppleBiteStage } from '../../world-apple-model.js';
+import { DROP_MUTTON_SCALE, createMuttonModel, createProgressiveMuttonModel, setMuttonBiteStage } from '../../world-mutton-model.js';
 import {
     EAT_DURATION,
     sampleEatAnimation,
@@ -103,19 +103,19 @@ import {
     applyThirdPersonMuttonGrip,
     applyThirdPersonEatPose,
     createAppleCrumbSystem,
-} from './player-eat-animation.js';
-import { GRASS_STEP_SAMPLES, createGrassStepPicker, STEP_MAX_MOVED, stepDistanceThisFrame, stepPitch, stepSoundFor } from './world-step-sounds.js';
-import { advanceGait, createGait, gaitPose } from './world-gait.js';
-import { materialSoundName } from './world-block-materials.js';
-import { createWaterAudioState, waterSoundFor } from './world-water-sounds.js';
+} from '../player/player-eat-animation.js';
+import { GRASS_STEP_SAMPLES, createGrassStepPicker, STEP_MAX_MOVED, stepDistanceThisFrame, stepPitch, stepSoundFor } from '../../world-step-sounds.js';
+import { advanceGait, createGait, gaitPose } from '../../world-gait.js';
+import { materialSoundName } from '../../world-block-materials.js';
+import { createWaterAudioState, waterSoundFor } from '../../world-water-sounds.js';
 import {
     LIGHT_POOL_RANGE, LIGHT_POOL_SIZE, MOFIM_PULSE_GAIN, creatureEmitterCandidates,
     creatureLightPoint, creatureLightsAllowed, emitterIntensity, heldLightFor, heldLightIntensity,
     pickEmitters,
-} from './world-point-lights.js';
-import { damageSoundFor } from './world-damage-sounds.js';
-import { ambientAvailability, createAmbientState, stepAmbient } from './world-ambient-sounds.js';
-import { createWaterfallSoundState, scanWaterfall, updateWaterfallSound, waterfallGain } from './world-waterfall.js';
+} from '../../world-point-lights.js';
+import { damageSoundFor } from '../../world-damage-sounds.js';
+import { ambientAvailability, createAmbientState, stepAmbient } from '../../world-ambient-sounds.js';
+import { createWaterfallSoundState, scanWaterfall, updateWaterfallSound, waterfallGain } from '../../world-waterfall.js';
 import {
     TOUCH_HOLD_MS,
     isTouchDevice,
@@ -124,34 +124,34 @@ import {
     stickVector,
     touchGesture,
     touchLookSensitivity,
-} from './world-touch-controls.js';
-import { createInventoryTouchGesture } from './inventory-touch-gesture.js';
-import { attackHeld, performTouchTapAttack } from './world-touch-tap-attack.js';
-import { fingerAimDirection } from './world-touch-aim.js';
-import { getSharedAudio } from './world-audio.js';
-import { touchLayoutState, touchStickRadius } from './world-touch-layout.js';
-import { compactTouchHotbar } from './world-touch-hotbar.js';
-import { findFreeTouchRect, overlappingTouchPieces, touchMoveAllowed } from './world-touch-collision.js';
-import { createTouchImmersive, isPortraitViewport } from './world-touch-immersive.js';
-import { canVibrate, createHapticState, hapticPattern, vibrationEnabled } from './world-haptics.js';
+} from '../../world-touch-controls.js';
+import { createInventoryTouchGesture } from '../inventory/inventory-touch-gesture.js';
+import { attackHeld, performTouchTapAttack } from '../../world-touch-tap-attack.js';
+import { fingerAimDirection } from '../../world-touch-aim.js';
+import { getSharedAudio } from '../../world-audio.js';
+import { touchLayoutState, touchStickRadius } from '../../world-touch-layout.js';
+import { compactTouchHotbar } from '../../world-touch-hotbar.js';
+import { findFreeTouchRect, overlappingTouchPieces, touchMoveAllowed } from '../../world-touch-collision.js';
+import { createTouchImmersive, isPortraitViewport } from '../../world-touch-immersive.js';
+import { canVibrate, createHapticState, hapticPattern, vibrationEnabled } from '../../world-haptics.js';
 import {
     TOUCH_EDIT_EVENT, TOUCH_EDIT_MARGIN, TOUCH_PIECES, TOUCH_RESET_EVENT,
     clampOffsetPx, emptyTouchPositions, loadTouchPositions, offsetPercent, offsetPixels,
     saveTouchPositions,
-} from './world-touch-positions.js';
-import { renderAspect, renderTarget, resolutionLabel, resolutionSize } from './world-render-resolution.js';
-import { rightClickIntent } from './world-interaction-rules.js';
-import { applyUiScale, loadGameSettings, onGameSettingsChange } from './world-game-settings.js';
-import { DEFAULT_INPUT_BINDINGS, loadInputBindings, onInputBindingsChange } from './world-input-bindings.js';
-import { advanceStarvation, deathTitle, HUNGER_WARNINGS, hungerStage } from './world-survival-rules.js';
+} from '../../world-touch-positions.js';
+import { renderAspect, renderTarget, resolutionLabel, resolutionSize } from '../../world-render-resolution.js';
+import { rightClickIntent } from '../../world-interaction-rules.js';
+import { applyUiScale, loadGameSettings, onGameSettingsChange } from '../../world-game-settings.js';
+import { DEFAULT_INPUT_BINDINGS, loadInputBindings, onInputBindingsChange } from '../../world-input-bindings.js';
+import { advanceStarvation, deathTitle, HUNGER_WARNINGS, hungerStage } from '../../world-survival-rules.js';
 import {
     BlockFacingStore, DEFAULT_BLOCK_FACING, facingTowardPlayer, isFrontFace, isHorizontalFacing,
     tileForBlockFace,
-} from './world-block-orientation.js';
+} from '../../world-block-orientation.js';
 import {
     TALL_GRASS_VARIANTS, createTallGrassGeometry, createTallGrassMaterial, tallGrassTextureUrl,
-} from './world-tall-grass.js';
-import { gammaForBrightness, installBrightnessToneMapping } from './world-brightness.js';
+} from '../../world-tall-grass.js';
+import { gammaForBrightness, installBrightnessToneMapping } from '../../world-brightness.js';
 
 async function loadThreeModules() {
     // A cópia em vendor/ evita depender de CDN (funciona offline e garante a

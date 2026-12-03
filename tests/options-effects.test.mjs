@@ -11,7 +11,7 @@ import { EFFECTS_OPTION_CONTROLS, OPTION_SCREENS } from '../world-options-view.j
 
 const root = file => path.join(import.meta.dirname, '..', file);
 const html = readFileSync(root('index.html'), 'utf8');
-const game = readFileSync(root('game.js'), 'utf8');
+const game = readFileSync(root('src/core/game.js'), 'utf8');
 
 const KEYS = ['particles', 'clouds', 'leaves', 'cameraBob', 'hurtFlash'];
 

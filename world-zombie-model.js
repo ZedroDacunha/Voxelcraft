@@ -1,5 +1,5 @@
-import { createPlayerModel } from './player-model.js';
-import { hairSurface } from './player-hair.js';
+import { createPlayerModel } from './src/player/player-model.js';
+import { hairSurface } from './src/player/player-hair.js';
 
 // Modelo experimental extraído das prévias aprovadas; independente do jogador.
 export function createZombieModel(THREE) {

@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { craftGridTemplateColumns } from '../inventory-layout.js';
+import { craftGridTemplateColumns } from '../src/inventory/inventory-layout.js';
 
 const styles = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
 const inventoryCss = readFileSync(new URL('../inventory.css', import.meta.url), 'utf8');
-const gameSource = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+const gameSource = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
 
 test('grade de criação usa a variável responsável de slot', () => {
     assert.equal(craftGridTemplateColumns(2), 'repeat(2, var(--inv-slot-size))');

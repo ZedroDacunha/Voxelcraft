@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { pauseMenuDisplay, shouldShowPauseMenu } from '../game-pause-menu.js';
-import { createPointerLockRequester } from '../game-pointer-lock.js';
+import { pauseMenuDisplay, shouldShowPauseMenu } from '../src/core/game-pause-menu.js';
+import { createPointerLockRequester } from '../src/core/game-pointer-lock.js';
 
 function makeDoc() {
     const listeners = new Map();
@@ -180,7 +180,7 @@ test('API ausente resolve false sem lançar', async () => {
 });
 
 test('game.js usa política modular e não esconde o menu antes de confirmar lock', () => {
-    const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(source, /pauseMenuDisplay/);
     assert.match(source, /createPointerLockRequester/);
     assert.match(source, /function syncPauseMenu/);

@@ -81,7 +81,7 @@ test('receitas do forno: crepitar longo, sopro curto, "pronto" quase metálico',
 });
 
 test('o jogo só pede som quando o passo trouxe evento', () => {
-    const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     const fn = source.slice(source.indexOf('function updateFurnaces('));
     const body = fn.slice(0, fn.indexOf('\n}'));
 

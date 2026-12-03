@@ -191,8 +191,8 @@ test('quanto balança em cada situação: chão, corrida, água e agachado', () 
 // ------------------------------------------------ a ligação no jogo
 
 test('game.js lê a passada para o balanço, o braço e o som', () => {
-    const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
-    assert.match(source, /import \{ advanceGait, createGait, gaitPose \} from '\.\/world-gait\.js'/);
+    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    assert.match(source, /import \{ advanceGait, createGait, gaitPose \} from '\.\.\/\.\.\/world-gait\.js'/);
     assert.match(source, /const gait = createGait\(\)/);
     assert.doesNotMatch(source, /bobTimer/, 'o cronômetro paralelo do braço saiu de cena');
 

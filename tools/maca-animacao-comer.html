@@ -317,9 +317,9 @@
 
   <script type="module">
     import * as THREE from '../vendor/three/three.module.js';
-    import { createPlayerModel } from '../player-model.js';
-    import { createLocomotion, advanceLocomotion, groundPose, rigLocomotion, applyGroundPose } from '../player-locomotion.js';
-    import { createPlayerHeldItem, applyThirdPersonHeldArmPose } from '../player-held-item.js';
+    import { createPlayerModel } from '../src/player/player-model.js';
+    import { createLocomotion, advanceLocomotion, groundPose, rigLocomotion, applyGroundPose } from '../src/player/player-locomotion.js';
+    import { createPlayerHeldItem, applyThirdPersonHeldArmPose } from '../src/player/player-held-item.js';
     import { createProgressiveAppleModel, setAppleBiteStage } from '../world-apple-model.js';
     import { createAudioSystem } from '../world-audio.js';
     import {
@@ -329,7 +329,7 @@
       applyThirdPersonAppleGrip,
       applyThirdPersonEatPose,
       createAppleCrumbSystem,
-    } from '../player-eat-animation.js';
+    } from '../src/player/player-eat-animation.js';
 
     const previewAudio = createAudioSystem();
     let soundEnabled = true;

@@ -49,7 +49,7 @@ test('morte é mais longa e desce mais que o ferimento', () => {
 });
 
 test('o dano toca em takeDamage, depois do dano aplicado e só uma vez', () => {
-    const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     const fn = source.slice(source.indexOf('function takeDamage('));
     const body = fn.slice(0, fn.indexOf('\n}'));
 

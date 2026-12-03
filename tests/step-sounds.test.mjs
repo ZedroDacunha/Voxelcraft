@@ -99,7 +99,7 @@ test('o tom de cada passo varia dentro de uma faixa curta', () => {
 });
 
 test('game.js toca o passo do bloco sob os pés com o áudio compartilhado', () => {
-    const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(source, /const audio = getSharedAudio\(\)/, 'reaproveita o AudioContext do menu');
     assert.match(source, /const raw = Math\.hypot\(p\.x - footPos\.x, p\.z - footPos\.z\)/);
     assert.match(source, /stepDistanceThisFrame\(\{ moved, dt, onGround: player\.onGround, inWater \}\)/);

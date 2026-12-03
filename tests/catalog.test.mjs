@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { BLOCKS, ITEMS, RECIPES, ID, TILE, ATLAS_COLUMNS, ATLAS_ROWS, matchRecipe } from '../world-catalog.js';
 import { woodDoorPart, woodDoorType, woodDoorShape } from '../world-door.js';
-import { Inventory } from '../inventory-model.js';
+import { Inventory } from '../src/inventory/inventory-model.js';
 
 test('itens e blocos não compartilham IDs, exceto o diamante', () => {
     // ID.DIAMOND_ORE é reutilizado de propósito como item "Diamante" para

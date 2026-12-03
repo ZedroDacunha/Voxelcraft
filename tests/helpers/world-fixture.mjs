@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { chunkKey, floorDiv, idx } from '../../world-grid.js';
 import { CHUNK_SIZE, WORLD_HEIGHT } from '../../world-save-settings.js';
 
-const source = readFileSync(new URL('../../game.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../../src/core/game.js', import.meta.url), 'utf8');
 export function section(from, until) {
     const start = source.indexOf(from);
     const end = source.indexOf(until, start + from.length);

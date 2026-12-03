@@ -7,7 +7,7 @@ import { renderTarget } from '../world-render-resolution.js';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
-const game = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
 const view = readFileSync(new URL('../world-options-view.js', import.meta.url), 'utf8');
 const dialog = html.slice(html.indexOf('<dialog id="options-dialog"'), html.indexOf('id="world-dialog"'));
 

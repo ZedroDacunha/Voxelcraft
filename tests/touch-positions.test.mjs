@@ -11,7 +11,7 @@ import {
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
-const game = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
 const view = readFileSync(new URL('../world-options-view.js', import.meta.url), 'utf8');
 const dialog = html.slice(html.indexOf('<dialog id="options-dialog"'), html.indexOf('id="world-dialog"'));
 
@@ -169,7 +169,7 @@ test('Restaurar padrões também devolve os controles ao lugar', () => {
 });
 
 test('o jogo aplica o deslocamento como variável, somada ao layout', () => {
-    assert.match(game, /import \{\n {4}TOUCH_EDIT_EVENT, TOUCH_EDIT_MARGIN, TOUCH_PIECES, TOUCH_RESET_EVENT,\n {4}clampOffsetPx, emptyTouchPositions, loadTouchPositions, offsetPercent, offsetPixels,\n {4}saveTouchPositions,\n\} from '\.\/world-touch-positions\.js';/);
+    assert.match(game, /import \{\n {4}TOUCH_EDIT_EVENT, TOUCH_EDIT_MARGIN, TOUCH_PIECES, TOUCH_RESET_EVENT,\n {4}clampOffsetPx, emptyTouchPositions, loadTouchPositions, offsetPercent, offsetPixels,\n {4}saveTouchPositions,\n\} from '\.\.\/\.\.\/world-touch-positions\.js';/);
     const apply = sliceFn(game, 'applyTouchPositions');
     assert.match(apply, /el\.style\.setProperty\('--touch-dx', `\$\{offset\.x\.toFixed\(1\)\}px`\);/);
     assert.match(apply, /el\.style\.setProperty\('--touch-dy', `\$\{offset\.y\.toFixed\(1\)\}px`\);/);

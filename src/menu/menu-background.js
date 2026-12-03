@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { createWaterSurfaceMaterial } from './world-water-material.js';
-import { clamp01, mulberry32, Noise2D, smoothstep } from './world-math.js';
-import { createTextureTools } from './world-textures.js';
-import { createWorldClouds, WORLD_CLOUD_CONFIG } from './world-clouds.js';
+import { createWaterSurfaceMaterial } from '../../world-water-material.js';
+import { clamp01, mulberry32, Noise2D, smoothstep } from '../../world-math.js';
+import { createTextureTools } from '../../world-textures.js';
+import { createWorldClouds, WORLD_CLOUD_CONFIG } from '../../world-clouds.js';
 import { buildMenuHorizon } from './menu-horizon.js';
-import { TILE, atlasTileRect } from './world-catalog.js';
-import { FACES } from './world-faces.js';
-import { createWorldSkySystem } from './world-sky.js';
+import { TILE, atlasTileRect } from '../../world-catalog.js';
+import { FACES } from '../../world-faces.js';
+import { createWorldSkySystem } from '../../world-sky.js';
 import { MENU_CAMERA, MENU_SUN_TIME, menuCameraPosition } from './menu-framing.js';
 import { buildMenuPanorama, panoramaGeometry } from './menu-panorama.js';
 

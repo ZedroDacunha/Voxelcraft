@@ -251,7 +251,7 @@ test('stopAmbient para as fontes e limpa o estado', () => {
 // --- fiação no jogo ------------------------------------------------------
 
 test('o jogo cala o ambiente fora do jogo e não reescreve o áudio à toa', () => {
-    const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     const fn = source.slice(source.indexOf('function updateAmbient('));
     const body = fn.slice(0, fn.indexOf('\n}', fn.indexOf('applyAmbientLevels')));
 

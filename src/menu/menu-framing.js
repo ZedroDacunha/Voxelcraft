@@ -19,7 +19,7 @@
  * Tudo puro: dá para testar em Node sem WebGL e sem `document`.
  */
 
-import { sunDirectionAt } from './world-sky.js';
+import { sunDirectionAt } from '../../world-sky.js';
 
 /** Hora do menu: fim de tarde. O sol fica a ~5° do horizonte. */
 export const MENU_SUN_TIME = 0.015;

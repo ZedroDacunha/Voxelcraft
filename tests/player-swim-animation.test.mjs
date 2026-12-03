@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
-import { createPlayerModel } from '../player-model.js';
-import { advanceSwim, createSwimState, swimPose } from '../player-swim-animation.js';
+import { createPlayerModel } from '../src/player/player-model.js';
+import { advanceSwim, createSwimState, swimPose } from '../src/player/player-swim-animation.js';
 
 function step(state, input, n = 60) { for (let i = 0; i < n; i++) advanceSwim(state, { dt: 1 / 60, ...input }); }
 
@@ -61,7 +61,7 @@ test('o tempo inválido ou negativo não faz a animação retroceder', () => {
 });
 
 test('braçada em primeira pessoa acompanha fase e desaparece ao parar', async () => {
-    const { swimFirstPersonPose } = await import('../player-swim-animation.js');
+    const { swimFirstPersonPose } = await import('../src/player/player-swim-animation.js');
     const idle = swimFirstPersonPose({ blend: 0, phase: Math.PI / 2 });
     assert.equal(idle.handX, 0); assert.equal(idle.handY, 0);
     assert.equal(idle.handZ, 0); assert.equal(idle.handPitch, 0);
@@ -82,7 +82,7 @@ test('braçada em primeira pessoa acompanha fase e desaparece ao parar', async (
 
 test('a câmera visual é separada da câmera usada para interação', async () => {
     const { readFileSync } = await import('node:fs');
-    const game = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(game, /swimCamera = camera\.clone\(false\)/);
     assert.match(game, /swimCamera\.copy\(camera, false\)/);
     assert.match(game, /swimCamera\.position\.y \+= swimFirstPersonPose\(swimState\)\.cameraY/);

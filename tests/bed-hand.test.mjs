@@ -147,14 +147,14 @@ test('a tabela de faces é única e usada pelo jogo', () => {
         assert.ok(['side', 'top', 'bottom'].includes(face.kind));
     }
     // E o `game.js` não tem mais uma cópia da tabela.
-    const jogo = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const jogo = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.equal(/^const FACES = \[/m.test(jogo), false, 'game.js voltou a definir FACES');
-    assert.match(jogo, /import \{ FACES, faceNaBordaDaCelula \} from '\.\/world-faces\.js';/);
+    assert.match(jogo, /import \{ FACES, faceNaBordaDaCelula \} from '\.\.\/\.\.\/world-faces\.js';/);
 });
 
 test('o jogo usa o modelo 3D na mão, antes do ícone extrudado', () => {
-    const jogo = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
-    assert.match(jogo, /import \{ HELD_BED, bedHandGeometry \} from '\.\/world-bed-hand\.js';/);
+    const jogo = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    assert.match(jogo, /import \{ HELD_BED, bedHandGeometry \} from '\.\.\/\.\.\/world-bed-hand\.js';/);
     assert.match(jogo, /function buildHeldBedGeo\(color\)/);
     // O ramo da cama tem de vir **antes** do teste de sprite: senão a cama cai
     // no ícone chato e o modelo nunca aparece.

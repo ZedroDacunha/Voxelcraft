@@ -50,7 +50,7 @@ test('reorganização em sequência evita sobreposição após giro quando há e
 });
 
 test('integração protege posição salva, área segura e mostra aviso ao bloquear', () => {
-    const game = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
     const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
     const solve = game.slice(game.indexOf('function resolveTouchPositions()'), game.indexOf('function applyTouchPositions()'));

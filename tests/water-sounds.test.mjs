@@ -72,7 +72,7 @@ test('as receitas de água existem e soam como água', () => {
 });
 
 test('game.js usa a transição na física e a braçada ao empurrar a água', () => {
-    const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(source, /const waterSound = waterSoundFor\(waterAudio, \{/);
     assert.match(source, /fallSpeed: player\.vel\.y/);
     assert.match(source, /if \(waterSound\) audio\.play\(waterSound\.name, \{ gainScale: waterSound\.gainScale/);

@@ -5,9 +5,9 @@ import { ID, ITEMS } from '../world-catalog.js';
 import { armorPoints, damageAfterArmor, armorProtectsFrom } from '../world-armor-protection.js';
 import { damageEquippedArmor } from '../world-armor-durability.js';
 import { createWorldSaveCodec } from '../world-save-codec.js';
-import { Inventory } from '../inventory-model.js';
+import { Inventory } from '../src/inventory/inventory-model.js';
 import { PLAYER_INVENTORY_SIZE } from '../world-save-settings.js';
-import { statusLabels } from '../inventory-a11y.js';
+import { statusLabels } from '../src/inventory/inventory-a11y.js';
 const piece=id=>({id,count:1});
 const full=[ID.COPPER_HELMET,ID.COPPER_CHESTPLATE,ID.COPPER_LEGGINGS,ID.COPPER_BOOTS].map(piece);
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,`${a} != ${b}`);
@@ -41,7 +41,7 @@ test('vida fracionária sobrevive ao salvamento e não é anunciada como zero', 
 });
 
 test('barra usa a opção B, suporta estados e é atualizada nas transições', () => {
-    const html=readFileSync('index.html','utf8'),css=readFileSync('styles.css','utf8'),game=readFileSync('game.js','utf8');
+    const html=readFileSync('index.html','utf8'),css=readFileSync('styles.css','utf8'),game=readFileSync('src/core/game.js','utf8');
     assert.match(html,/id="armor-bar" role="img" aria-label="Armadura: 0 de 20" hidden/);
     assert.match(css,/#armor-bar\[hidden\] \{ display: none; \}/);
     for(const cls of ['.armor-stat {','.armor-stat.half {','.armor-stat.empty-stat {'])assert(css.includes(cls));

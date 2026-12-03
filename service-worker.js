@@ -44,7 +44,7 @@ const MINIMUM_SHELL = [
     './icons/apple-touch-icon-180.png',
     './menu-panorama.webp',
     './world-menu.js',
-    './game.js',
+    './src/core/game.js',
 ];
 
 // Imagens que o jogo carrega já dentro do mundo (não aparecem no index.html).

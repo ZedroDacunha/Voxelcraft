@@ -5,8 +5,8 @@
 <canvas id="view"></canvas><button id="swim">Nadar</button><button id="idle">Parar na água</button><button id="land">Sair da água</button></main>
 <script type="module">
 import * as THREE from '../vendor/three/three.module.js';
-import {createPlayerModel} from '../player-model.js';
-import {createSwimState,advanceSwim,swimPose} from '../player-swim-animation.js';
+import {createPlayerModel} from '../src/player/player-model.js';
+import {createSwimState,advanceSwim,swimPose} from '../src/player/player-swim-animation.js';
 const canvas=document.querySelector('#view'),renderer=new THREE.WebGLRenderer({canvas,antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x315b66);const camera=new THREE.PerspectiveCamera(32,1,.1,30);camera.position.set(0,1.3,5.8);camera.lookAt(0,.9,0);
 scene.add(new THREE.HemisphereLight(0xe7ffff,0x304751,2));const light=new THREE.DirectionalLight(0xffffff,1.4);light.position.set(3,5,4);scene.add(light);

@@ -153,7 +153,7 @@ test('history bloqueado impede reset no carregamento e em novas tentativas', asy
 });
 
 test('game.js usa o loader modular e não lê mais reset diretamente da URL', () => {
-    const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(source, /createWorldSaveLoader/);
     assert.doesNotMatch(source, /has\(['"]reset['"]\)/);
 });

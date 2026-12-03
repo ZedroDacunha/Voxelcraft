@@ -6,7 +6,7 @@ import {
     acquireMeshScratch, exactMeshBuffer, meshVertexBufferLength, storeMeshScratch,
 } from '../world-mesh-buffers.js';
 
-const gameSource = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+const gameSource = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
 
 const VERTICES = 256;
 const INDEXES = 512;

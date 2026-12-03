@@ -76,7 +76,7 @@ test('a batida de cada golpe é mais curta e discreta que a quebra', () => {
 });
 
 test('game.js toca a batida no ritmo do braço e ignora a grama alta', () => {
-    const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(source, /const phaseBefore = handAnim\.phase/);
     assert.match(source, /if \(miningNow\) playMiningHits\(countStrikes\(phaseBefore, handAnim\.phase\)\)/);
 
@@ -88,7 +88,7 @@ test('game.js toca a batida no ritmo do braço e ignora a grama alta', () => {
 });
 
 test('game.js toca quebrar e colocar no material certo, uma vez só', () => {
-    const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
 
     const breakBlock = source.slice(source.indexOf('function breakBlock('));
     const breakBody = breakBlock.slice(0, breakBlock.indexOf('\n}'));
@@ -98,5 +98,5 @@ test('game.js toca quebrar e colocar no material certo, uma vez só', () => {
     assert.match(source, /const placeSound = materialSoundName\(placedType, 'place'\)/);
     assert.match(source, /if \(placed\) \{[\s\S]{0,300}?audio\.play\(placeSound/,
         'o som de colocar só sai depois que o bloco entrou de fato');
-    assert.match(source, /import \{ materialSoundName \} from '\.\/world-block-materials\.js'/);
+    assert.match(source, /import \{ materialSoundName \} from '\.\.\/\.\.\/world-block-materials\.js'/);
 });

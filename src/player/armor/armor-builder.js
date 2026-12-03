@@ -13,7 +13,7 @@
 //   [4] bright — brilho/reflexo (light, glint, bright)
 //
 // A aparência 3D resultante é exatamente a mesma dos arquivos individuais.
-import { pixelFabric, fabricBox } from '../../../player-outfit-tecido-textura-preview.js';
+import { pixelFabric, fabricBox } from '../player-outfit-tecido-textura-preview.js';
 
 /** Paletas de cores por material (as 5 tons usadas pelas peças). */
 export const ARMOR_PALETTES = Object.freeze({

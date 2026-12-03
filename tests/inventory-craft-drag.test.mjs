@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Inventory } from '../inventory-model.js';
+import { Inventory } from '../src/inventory/inventory-model.js';
 import { ID, ITEMS } from '../world-catalog.js';
-import { invRightClick } from '../inventory-logic.js';
-import { craftSlotsAlongSegment, createCraftRightDrag } from '../inventory-craft-drag.js';
+import { invRightClick } from '../src/inventory/inventory-logic.js';
+import { craftSlotsAlongSegment, createCraftRightDrag } from '../src/inventory/inventory-craft-drag.js';
 
 function setup(size = 2, count = 12) {
     const craftInv = new Inventory(9);
@@ -101,7 +101,7 @@ test('sem pilha no cursor, clique direito normal continua pegando metade', () =>
 });
 
 test('fiação encerra gestos fora do inventário e mantém o caminho de clique normal', () => {
-    const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(source, /document\.addEventListener\('mousemove', onCraftDragMove\)/);
     assert.match(source, /document\.addEventListener\('mouseup', event => \{ if \(event\.button === 2\) cancelCraftRightDrag\(\)/);
     assert.match(source, /window\.addEventListener\('blur', cancelCraftRightDrag\)/);

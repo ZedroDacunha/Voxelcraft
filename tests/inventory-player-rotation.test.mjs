@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createInventoryPlayerRotation } from '../inventory-player-rotation.js';
-import { INVENTORY_PLAYER_INITIAL_ANGLE } from '../inventory-player-preview.js';
+import { createInventoryPlayerRotation } from '../src/inventory/inventory-player-rotation.js';
+import { INVENTORY_PLAYER_INITIAL_ANGLE } from '../src/inventory/inventory-player-preview.js';
 
 function setup() {
     const handlers = {}, frames = new Map(), renders = []; let id = 0, capture = null;

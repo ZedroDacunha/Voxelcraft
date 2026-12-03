@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
-import { hairCells, hairSurface, hairShade } from '../player-hair.js';
-import { createPlayerModel, PLAYER_MODEL_HEIGHT } from '../player-model.js';
+import { hairCells, hairSurface, hairShade } from '../src/player/player-hair.js';
+import { createPlayerModel, PLAYER_MODEL_HEIGHT } from '../src/player/player-model.js';
 
 const neighbors = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
 test('peça de cabelo é contínua e gera só as faces sem vizinho', () => {

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
-import { buildMenuPanorama, panoramaGeometry } from '../menu-panorama.js';
-import { buildMenuHorizon } from '../menu-horizon.js';
-import { MENU_CAMERA, MENU_TURN_SPEED, menuCameraPosition } from '../menu-framing.js';
+import { buildMenuPanorama, panoramaGeometry } from '../src/menu/menu-panorama.js';
+import { buildMenuHorizon } from '../src/menu/menu-horizon.js';
+import { MENU_CAMERA, MENU_TURN_SPEED, menuCameraPosition } from '../src/menu/menu-framing.js';
 
 test('o chão cobre os cantos e o rodapé do menu durante toda a órbita', () => {
     const panorama = buildMenuPanorama();

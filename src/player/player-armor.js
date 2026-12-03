@@ -1,4 +1,4 @@
-import { ID } from './world-catalog.js';
+import { ID } from '../../world-catalog.js';
 import {
     ARMOR_PALETTES,
     buildHelmet,
@@ -6,7 +6,7 @@ import {
     buildLeggings,
     buildBoots,
     addArmorDetails,
-} from './src/player/armor/armor-builder.js';
+} from './armor/armor-builder.js';
 
 /** Peças visuais separadas e articuladas, inclusive conjuntos mistos.
  *  A geometria das peças é idêntica entre os materiais; apenas a paleta de

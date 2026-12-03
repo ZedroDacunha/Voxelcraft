@@ -1,8 +1,8 @@
-import { FACES } from './world-faces.js';
-import { TreeShapes } from './world-tree-shapes.js';
-import { ATLAS_UV_PAD_PX, BLOCKS, ID, TILE, atlasUV } from './world-catalog.js';
-import { hash2 } from './world-math.js';
-import { tileForBlockFace } from './world-block-orientation.js';
+import { FACES } from '../../world-faces.js';
+import { TreeShapes } from '../../world-tree-shapes.js';
+import { ATLAS_UV_PAD_PX, BLOCKS, ID, TILE, atlasUV } from '../../world-catalog.js';
+import { hash2 } from '../../world-math.js';
+import { tileForBlockFace } from '../../world-block-orientation.js';
 
 /** Meia-largura da ilha, em blocos (é quadrada: de -raio a +raio). */
 export const MENU_PANORAMA_RADIUS = 24;

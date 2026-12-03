@@ -14,7 +14,7 @@ import { INSTALL_UNAVAILABLE_HINT, createInstallPrompt } from './world-install-p
 // o jogo e abrir sem rede depois da primeira visita.
 registerServiceWorker().catch(() => {});
 
-import('./menu-background.js').catch(error => {
+import('./src/menu/menu-background.js').catch(error => {
     console.warn('Panorama animado indisponível; usando o cenário estático.', error);
 });
 
@@ -110,7 +110,7 @@ async function launchWorld(world, online = null) {
     const loading = document.getElementById('world-loading');
     loading.hidden = false;
     try {
-        await import('./game.js');
+        await import('./src/core/game.js');
     } catch (error) {
         console.error('Não foi possível iniciar o jogo:', error);
         menu.hidden = false;

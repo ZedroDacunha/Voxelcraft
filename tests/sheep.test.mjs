@@ -1210,7 +1210,7 @@ test('de vez em quando ela bale sozinha, mesmo com o jogador longe', () => {
 });
 
 test('game.js toca os dois balidos com o volume caindo pela distância', () => {
-    const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(source, /onBleat: \(\{ reason, distance \}\) => \{/);
     assert.match(source, /const falloff = clamp01\(1 - distance \/ SHEEP_BLEAT_RANGE\)/);
     assert.match(source, /audio\.play\(near \? 'sheep-bleat-near' : 'sheep-bleat'/);
@@ -1386,7 +1386,7 @@ test('o rebanho não passa de seis no mundo, com o tempo passando', () => {
 });
 
 test('game.js dá velocidade e agachamento à ovelha e liga o golpe nela', () => {
-    const source = readFileSync(new URL('../game.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(source, /sheepSystem\.update\(dt, \{ pos: player\.pos, vel: player\.vel, crouching: isCrouching \}/,
         'o susto precisa saber a velocidade e se o jogador está agachado');
     assert.match(source, /const golpe = sheepSystem\.hitAt\(camera\.position, creatureAim, \{ \.\.\.aim, damage: hitDamage \}\)/,

@@ -1,4 +1,4 @@
-import { ITEMS } from './world-catalog.js';
+import { ITEMS } from '../../world-catalog.js';
 export const ARMOR_SLOTS = Object.freeze(['helmet', 'chest', 'legs', 'feet']);
 export function canEquipArmor(index, stack) {
     return Number.isInteger(index) && index >= 0 && index < ARMOR_SLOTS.length &&
