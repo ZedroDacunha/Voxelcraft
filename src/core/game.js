@@ -43,7 +43,7 @@ import { createHaptics } from '../audio/haptics.js';
 import { createCreatureSystem } from '../entities/creature-entity.js';
 import { createSheepSystem } from '../entities/sheep-entity.js';
 import { createZombieVisibilitySystem, createZombiePopulationSystem, updateZombiePopulation } from '../entities/zombie-entity.js';
-import { createMesher } from '../world/world-mesher.js';
+import { createMesher, sandConnectionMaskAt, configureSandConnection } from '../world/world-mesher.js';
 import { rebuildSkyLightColumn } from '../world/world-lighting.js';
 import { createFallingBlocksSystem } from '../world/world-falling-blocks.js';
 import { isGravityBlock } from '../world/world-catalog.js';
@@ -326,6 +326,7 @@ class World {
         this.sightRevision = 0;
         // Arrays reaproveitados entre malhas de chunks (ver world-mesh-buffers.js).
         this.meshScratch = {};
+        this.sandConnectionMaskAt = sandConnectionMaskAt;
         this.edits = new Map();
         this.blockFacings = new BlockFacingStore();
         this.dirty = new Set();
@@ -385,6 +386,7 @@ class World {
         configureTorchFlicker(this.chunkMaterial, skyUniforms);
         configureTorchFlicker(this.cutoutMaterial, skyUniforms);
         configureBlockSelection(this.chunkMaterial, selectionCenter);
+        configureSandConnection(THREE,this.chunkMaterial);
         configureBlockSelection(this.cutoutMaterial, selectionCenter);
     }
     rebuildSkyLightColumn(chunk, lx, lz) {
@@ -714,6 +716,9 @@ class World {
         if (edgeX) this.remeshIfReady(cx + edgeX, cz);
         if (edgeZ) this.remeshIfReady(cx, cz + edgeZ);
         if (edgeX && edgeZ) this.remeshIfReady(cx + edgeX, cz + edgeZ);
+        // A alteração de areia é visualmente atômica também nas diagonais.
+        // A queda usa a mesma rotina; chunks já atualizados saem de dirty.
+        if(this.sandConnectionMaskAt && oldType!==type && (oldType===ID.SAND||type===ID.SAND)) this.remeshGranular(x,z);
         return true;
     }
 
@@ -733,12 +738,12 @@ class World {
         const cx = floorDiv(x, CHUNK_SIZE), cz = floorDiv(z, CHUNK_SIZE);
         const lx = x - cx * CHUNK_SIZE, lz = z - cz * CHUNK_SIZE;
         const chunk = this.getChunk(cx, cz);
-        if (chunk?.mesh) this.meshChunk(chunk);
+        if (chunk?.mesh && this.dirty.has(chunk)) this.meshChunk(chunk);
         const dx = lx === 0 ? -1 : lx === CHUNK_SIZE - 1 ? 1 : 0;
         const dz = lz === 0 ? -1 : lz === CHUNK_SIZE - 1 ? 1 : 0;
-        if (dx) { const c = this.getChunk(cx + dx, cz); if (c?.mesh) this.meshChunk(c); }
-        if (dz) { const c = this.getChunk(cx, cz + dz); if (c?.mesh) this.meshChunk(c); }
-        if (dx && dz) { const c = this.getChunk(cx + dx, cz + dz); if (c?.mesh) this.meshChunk(c); }
+        if (dx) { const c = this.getChunk(cx + dx, cz); if (c?.mesh && this.dirty.has(c)) this.meshChunk(c); }
+        if (dz) { const c = this.getChunk(cx, cz + dz); if (c?.mesh && this.dirty.has(c)) this.meshChunk(c); }
+        if (dx && dz) { const c = this.getChunk(cx + dx, cz + dz); if (c?.mesh && this.dirty.has(c)) this.meshChunk(c); }
     }
 
     pushEntitiesOutOf(x, y, z) {
@@ -966,10 +971,10 @@ class World {
         // Buffers de rascunho reaproveitados entre chunks: `growTypedArray` pode
         // trocar as arrays no meio do caminho, e `storeScratch()` devolve a versão
         // final para a próxima malha usar.
-        let { positions, normals, uvs, colors, torchInfluence, furnaceFlame, indices, cutoutIndices, waterIndices } =
+        let { positions, normals, uvs, colors, torchInfluence, furnaceFlame, sandConnection, indices, cutoutIndices, waterIndices } =
             acquireMeshScratch(this.meshScratch, CS * CS * 8, CS * CS * 12);
         const storeScratch = () => storeMeshScratch(this.meshScratch, {
-            positions, normals, uvs, colors, torchInfluence, furnaceFlame, indices, cutoutIndices, waterIndices,
+            positions, normals, uvs, colors, torchInfluence, furnaceFlame, sandConnection, indices, cutoutIndices, waterIndices,
         });
         let vertexCount = 0, indexCount = 0, cutoutIndexCount = 0, waterIndexCount = 0;
         const growTypedArray = (array, required) => {
@@ -1036,6 +1041,9 @@ class World {
                         colors = growTypedArray(colors, (vertexCount + 4) * 3);
                         torchInfluence = growTypedArray(torchInfluence, vertexCount + 4);
                         furnaceFlame = growTypedArray(furnaceFlame, vertexCount + 4);
+                        sandConnection = growTypedArray(sandConnection, vertexCount + 4);
+                        const sandMask = !shape && f.kind==='top' && this.sandConnectionMaskAt
+                            ? this.sandConnectionMaskAt(blockAt,lx,y,lz,t) : 0;
                         let target, targetOffset;
                         if (renderMode === 'cutout' || renderMode === 'door' || renderMode === 'bed') {
                             cutoutIndices = growTypedArray(cutoutIndices, cutoutIndexCount + 6);
@@ -1078,6 +1086,7 @@ class World {
                             colors[p] = shade[0]; colors[p + 1] = shade[1]; colors[p + 2] = shade[2];
                             torchInfluence[vertex] = shade[3];
                             furnaceFlame[vertex] = furnaceFlameFace ? 1 : 0;
+                            sandConnection[vertex] = sandMask;
                         }
                         vertexCount += 4;
                         target[targetOffset] = ndx; target[targetOffset + 1] = ndx + 1;
@@ -1101,6 +1110,7 @@ class World {
         geo.setAttribute('color', new THREE.BufferAttribute(exactMeshBuffer(colors, vertexCount * 3), 3));
         geo.setAttribute('torchInfluence', new THREE.BufferAttribute(exactMeshBuffer(torchInfluence, vertexCount), 1));
         geo.setAttribute('furnaceFlame', new THREE.BufferAttribute(exactMeshBuffer(furnaceFlame, vertexCount), 1));
+        geo.setAttribute('sandConnection', new THREE.BufferAttribute(exactMeshBuffer(sandConnection, vertexCount),1));
 
         const totalIndexCount = indexCount + cutoutIndexCount + waterIndexCount;
         const mergedIndices = vertexCount > 65535 ? new Uint32Array(totalIndexCount) : new Uint16Array(totalIndexCount);

@@ -11,13 +11,13 @@
 // - cada atributo da GPU fica do tamanho que precisa, em vez de segurar o buffer
 //   grande inteiro só porque os primeiros vértices foram usados.
 
-const VERTEX_KEYS = ['positions', 'normals', 'uvs', 'colors', 'torchInfluence', 'furnaceFlame'];
+const VERTEX_KEYS = ['positions', 'normals', 'uvs', 'colors', 'torchInfluence', 'furnaceFlame', 'sandConnection'];
 const INDEX_KEYS = ['indices', 'cutoutIndices', 'waterIndices'];
 
 /** Quantos floats cada buffer de vértice ocupa para `capacity` vértices. */
 export function meshVertexBufferLength(key, capacity) {
     if (key === 'uvs') return capacity * 2;
-    if (key === 'torchInfluence' || key === 'furnaceFlame') return capacity;
+    if (key === 'torchInfluence' || key === 'furnaceFlame' || key === 'sandConnection') return capacity;
     return capacity * 3;
 }
 
@@ -32,7 +32,7 @@ export function acquireMeshScratch(scratch, vertexCapacity, indexCapacity) {
     const indexes = positive(indexCapacity);
     for (const key of VERTEX_KEYS) {
         const length = meshVertexBufferLength(key, vertices);
-        if (!scratch[key] || scratch[key].length < length) scratch[key] = new Float32Array(length);
+        if (!scratch[key] || scratch[key].length < length) scratch[key] = key==='sandConnection'?new Uint16Array(length):new Float32Array(length);
     }
     for (const key of INDEX_KEYS) {
         if (!scratch[key] || scratch[key].length < indexes) scratch[key] = new Uint32Array(indexes);
@@ -44,6 +44,7 @@ export function acquireMeshScratch(scratch, vertexCapacity, indexCapacity) {
         colors: scratch.colors,
         torchInfluence: scratch.torchInfluence,
         furnaceFlame: scratch.furnaceFlame,
+        sandConnection: scratch.sandConnection,
         indices: scratch.indices,
         cutoutIndices: scratch.cutoutIndices,
         waterIndices: scratch.waterIndices,

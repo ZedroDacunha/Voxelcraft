@@ -13,3 +13,6 @@
 // Não duplica a rotina de desenho: apenas re-exporta a factory canônica.
 
 export { createTextureTools } from '../../world-textures.js';
+
+// Máscara procedural auxiliar: a arte de areia continua no atlas principal.
+export { getSandMaskTexture } from './block-textures.js';
