@@ -145,9 +145,9 @@ function makeAudio({ volume, ...overrides } = {}) {
 test('todas as receitas são válidas e os nomes de arquivo são previsíveis', () => {
     assert.deepEqual(SOUND_NAMES, [
         'ui-click', 'ui-hover',
-        'step-grass', 'step-dirt', 'step-stone', 'step-wood', 'step-sand', 'step-wool',
-        'break-grass', 'break-dirt', 'break-stone', 'break-wood', 'break-sand', 'break-wool',
-        'hit-grass', 'hit-dirt', 'hit-stone', 'hit-wood', 'hit-sand', 'hit-wool',
+        'step-grass', 'step-dirt', 'step-stone', 'step-wood', 'step-sand', 'step-gravel', 'step-wool',
+        'break-grass', 'break-dirt', 'break-stone', 'break-wood', 'break-sand', 'break-gravel', 'break-wool',
+        'hit-grass', 'hit-dirt', 'hit-stone', 'hit-wood', 'hit-sand', 'hit-gravel', 'hit-wool',
         'furnace-light', 'furnace-out', 'furnace-done',
         'mob-hit', 'hurt', 'death',
         'mofim-chirp',
@@ -156,7 +156,7 @@ test('todas as receitas são válidas e os nomes de arquivo são previsíveis', 
         'sheep-bleat', 'sheep-bleat-near',
         'shear',
         'door-open', 'door-close',
-        'place-grass', 'place-dirt', 'place-stone', 'place-wood', 'place-sand',
+        'place-grass', 'place-dirt', 'place-stone', 'place-wood', 'place-sand', 'place-gravel',
         'eat-crunch', 'eat-chew', 'eat-swallow',
     ]);
     for (const name of SOUND_NAMES) {

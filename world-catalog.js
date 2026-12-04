@@ -17,7 +17,10 @@ export const TILE = { GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, WOOD: 4, C
                // Colchão por cor de lã: a branca usa os tiles sem sufixo (é a
                // cama "de sempre"), e cinza e preta ganham os seus. O
                // travesseiro é branco em todas e por isso tem tile só.
-               BED_TOP_GRAY: 42, BED_SIDE_GRAY: 43, BED_TOP_BLACK: 44, BED_SIDE_BLACK: 45 };
+               BED_TOP_GRAY: 42, BED_SIDE_GRAY: 43, BED_TOP_BLACK: 44, BED_SIDE_BLACK: 45,
+               // Cascalho: granulado mineral (seixos + grãos), desenhado em
+               // src/textures/block-textures.js. O tile 46 é o primeiro livre.
+               GRAVEL: 46 };
 export const TILE_PX = 32;
 
 const allFaces = (t) => ({ top: t, side: t, bottom: t });
@@ -31,7 +34,11 @@ export const ID = { GRASS: 1, STONE: 2, LOG: 3, DIRT: 4, COBBLE: 5, PLANKS: 6, L
              RAW_COPPER: MINERAL_IDS.RAW_COPPER, RAW_IRON: MINERAL_IDS.RAW_IRON,
              RAW_GOLD: MINERAL_IDS.RAW_GOLD,
              WHEAT_SEEDS: 85,
-             SAND: 15, WATER: 16, WATER_FLOW_1: 40, WATER_FLOW_2: 41, WATER_FLOW_3: 42,
+             SAND: 15, WATER: 16,
+             // Cascalho: granulado mineral das margens de água e dos bolsões
+             // subterrâneos. O ID 18 é livre (17 é o minério de cobre).
+             GRAVEL: 18,
+             WATER_FLOW_1: 40, WATER_FLOW_2: 41, WATER_FLOW_3: 42,
              WATER_FLOW_4: 43, WATER_FLOW_5: 44, WATER_FLOW_6: 45, WATER_FLOW_7: 46, WATER_FALL: 47,
              TALL_GRASS: 84,
              STICK: 20, TORCH: 60, TORCH_WALL_XP: 61, TORCH_WALL_XN: 62, TORCH_WALL_ZP: 63, TORCH_WALL_ZN: 64, APPLE: 30, CHARCOAL: 31,
@@ -125,6 +132,9 @@ export const BLOCKS = {
     },
     ...createMineralBlocks(ID, TILE),
     [ID.SAND]: { name: 'Areia', hardness: 0.5, drop: ID.SAND, tool: 'shovel', tiles: allFaces(TILE.SAND) },
+    // Cascalho: granulado mineral. Mais duro que a areia, mas ainda cavável
+    // com a pá e quebrável à mão (como a areia e a terra) — não pede ferramenta.
+    [ID.GRAVEL]: { name: 'Cascalho', hardness: 0.6, drop: ID.GRAVEL, tool: 'shovel', tiles: allFaces(TILE.GRAVEL) },
     [ID.TALL_GRASS]: { name: 'Grama alta', hardness: 0, drop: null, collectible: false, tool: null,
         render: 'instanced', solid: false, opaque: false, tiles: allFaces(TILE.GRASS_TOP) },
     [ID.TORCH]: { name: 'Tocha', hardness: 0.3, drop: ID.TORCH, tool: null, light: 14, render: 'torch', solid: false, tiles: allFaces(TILE.TORCH_FLAME) },

@@ -238,6 +238,24 @@ export class TerrainGenerator {
         const distance = Math.abs(this.rivers.noise(wx * 0.015, wz * 0.015));
         return 1 - smoothstep(0.018, 0.04, distance);
     }
+    /**
+     * Material da margem/leito raso de água: alterna **areia e cascalho** em
+     * mosaicos determinísticos. O hash da célula 2×2 decide (sem `Math.random`),
+     * e a mesma decisão vale para a superfície e as camadas logo abaixo — a
+     * margem fica coerente coluna a coluna.
+     */
+    shoreType(wx, wz) {
+        const cell = hash2(Math.floor(wx / 2), Math.floor(wz / 2), this.seed + 7301);
+        return cell < 0.32 ? this.config.ID.GRAVEL : this.config.ID.SAND;
+    }
+    /**
+     * Pequenos bolsões subterrâneos de cascalho nas camadas de terra logo abaixo
+     * da superfície. Variação 3D determinística (sem `Math.random`), rara — é o
+     * cascalho que aparece escavando, não uma camada contínua.
+     */
+    gravelPocket(wx, y, wz) {
+        return hash2(wx, y * 7 + wz, this.seed + 8301) < 0.09;
+    }
     heightFrom(baseHeight, riverStrength) {
         const { WORLD_HEIGHT, WATER_LEVEL } = this.config;
         const naturalTop = Math.floor(baseHeight);
@@ -270,11 +288,12 @@ export class TerrainGenerator {
                     let type;
                     if (y === 0) type = ID.STONE;
                     else if (y === h) {
-                        type = (h <= WATER_LEVEL + 1 || biome === BIOME.DESERT) ? ID.SAND :
+                        type = (h <= WATER_LEVEL + 1 || biome === BIOME.DESERT) ? this.shoreType(wx, wz) :
                             (biome === BIOME.ROCKY ? ID.STONE : ID.GRASS);
                     } else if (y >= h - 3) {
-                        type = (h <= WATER_LEVEL + 1 || biome === BIOME.DESERT) ? ID.SAND :
-                            (biome === BIOME.ROCKY ? ID.STONE : ID.DIRT);
+                        if (h <= WATER_LEVEL + 1 || biome === BIOME.DESERT) type = this.shoreType(wx, wz);
+                        else if (biome === BIOME.ROCKY) type = ID.STONE;
+                        else type = this.gravelPocket(wx, y, wz) ? ID.GRAVEL : ID.DIRT;
                     } else {
                         type = ID.STONE;
                         const oreType = this.oreGenerator.getOreType(wx, y, wz, coalVeins[this.index(lx, y, lz)]);
