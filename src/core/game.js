@@ -684,7 +684,7 @@ class World {
         if ((BLOCKS[oldType]?.light ?? 0) !== (BLOCKS[type]?.light ?? 0) || oldType === ID.FURNACE || type === ID.FURNACE) {
             this.refreshLightSourceChunk(cx, cz, chunk);
         }
-        if (!onlineGuest && oldType !== type) {
+        if (this.gravity && !onlineGuest && oldType !== type) {
             if (isGravityBlock(type)) this.gravity.scheduleGravityCheck(this, x, y, z);
             if (!this.gravity.isSolidSupport(type)) this.gravity.scheduleGravityCheck(this, x, y + 1, z);
             if (type === 0 || !this.gravity.isSolidSupport(type)) {
@@ -738,6 +738,7 @@ class World {
         const dz = lz === 0 ? -1 : lz === CHUNK_SIZE - 1 ? 1 : 0;
         if (dx) { const c = this.getChunk(cx + dx, cz); if (c?.mesh) this.meshChunk(c); }
         if (dz) { const c = this.getChunk(cx, cz + dz); if (c?.mesh) this.meshChunk(c); }
+        if (dx && dz) { const c = this.getChunk(cx + dx, cz + dz); if (c?.mesh) this.meshChunk(c); }
     }
 
     pushEntitiesOutOf(x, y, z) {
@@ -807,7 +808,7 @@ class World {
         this.blockedDirtySize = -1;
         this.chunks.set(key, chunk);
         // Apenas edições persistidas, nunca voxels naturais gerados pelo worker.
-        if (ed && !onlineGuest) for (const [i, t] of ed) {
+        if (this.gravity && ed && !onlineGuest) for (const [i, t] of ed) {
             const y = Math.floor(i / (CHUNK_SIZE * CHUNK_SIZE));
             const x = chunk.cx * CHUNK_SIZE + i % CHUNK_SIZE;
             const z = chunk.cz * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE) % CHUNK_SIZE;
@@ -1193,7 +1194,7 @@ class World {
     unloadFar(pcx, pcz) {
         for (const [key, c] of this.chunks) {
             if (Math.max(Math.abs(c.cx - pcx), Math.abs(c.cz - pcz)) > RENDER_DISTANCE + 2) {
-                if (this.gravity._falling.some(b => floorDiv(b.x, CHUNK_SIZE) === c.cx && floorDiv(b.z, CHUNK_SIZE) === c.cz)) this.gravity.settleForSave(this);
+                if (this.gravity?._falling.some(b => floorDiv(b.x, CHUNK_SIZE) === c.cx && floorDiv(b.z, CHUNK_SIZE) === c.cz)) this.gravity.settleForSave(this);
                 if (c.torchModels) this.placedTorches.remove(c);
                 if (c.mesh) {
                     this.scene.remove(c.mesh);
@@ -1230,7 +1231,7 @@ class World {
     }
 
     update(px, pz, budgets = {}, dt = 0) {
-        if (!onlineGuest) this.gravity.update(this, dt);
+        if (this.gravity && !onlineGuest) this.gravity.update(this, dt);
         const unlimited = budgets.gen === Infinity;
         const t0 = performance.now();
         const genDeadline = t0 + FRAME_BUDGET_MS * 0.45;

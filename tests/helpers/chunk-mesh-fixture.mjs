@@ -30,7 +30,7 @@ export function meshBytes(seed) {
     const world = worldFixture(bindings, declarations);
     const cx = seed === 42 ? -1 : 2, cz = -1;
     Object.assign(world, { scene: new THREE.Scene(), meshScratch: {}, water: new WaterSystem(null),
-        animatedSandTargets: new Set(), blockFacings: new orientation.BlockFacingStore() });
+        blockFacings: new orientation.BlockFacingStore() });
     const { Chunk, generator } = new Function('TerrainGenerator', 'CHUNK_SIZE', 'WORLD_HEIGHT', 'WATER_LEVEL', 'ID', 'seed', 'BIOME', 'TREE_CHANCE_FOREST', 'TREE_CHANCE_PLAINS',
         section('const TERRAIN_CONFIG', 'const worldClouds') + '\nreturn { Chunk, generator: new TerrainGenerator(seed, TERRAIN_CONFIG) };'
     )(TerrainGenerator, CHUNK_SIZE, WORLD_HEIGHT, 26, ID, seed, BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS);
@@ -56,7 +56,8 @@ export function meshBytes(seed) {
     const key = x => `${cx * CHUNK_SIZE + x},${y},${cz * CHUNK_SIZE + 6}`;
     furnaces.set(key(12), { burn: 15 });
     openChests.add(key(13));
-    if (seed !== 42) world.animatedSandTargets.add(key(11));
+    // Entidade cadente ocupa o lugar visual; a célula estática de origem é ar.
+    if (seed !== 42) set(11, 0, 6, 0);
     chunk.maxY = Math.max(chunk.maxY, y + 1);
     let torchCells;
     world.placedTorches = { sync(c, cells) { assert.equal(c, chunk); torchCells = cells; } };

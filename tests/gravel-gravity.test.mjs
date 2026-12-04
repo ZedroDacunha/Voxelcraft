@@ -167,8 +167,8 @@ test('assentamento antes do save solidifica os blocos ainda caindo', () => {
 
     const { gravity, step } = createGravity(world);
     gravity.scheduleGravityCheck(world, 0, 30, 0);
-    // Simula um frame: a queda já começou (bloco removido do grid).
-    step(0.05);
+    // Após a hesitação, a entidade substitui o voxel estático.
+    step(0.06);
     assert.equal(gravity.activeCount, 1, 'a queda está em progresso');
     assert.equal(world.getBlock(0, 30, 0), 0, 'o voxel não está mais estático');
 
@@ -179,11 +179,11 @@ test('assentamento antes do save solidifica os blocos ainda caindo', () => {
 
 test('assentamento sem suporte vira item (não se perde no save)', () => {
     const world = fakeWorld();
-    world.setBlock(0, 0, 0, ID.GRAVEL); // nada abaixo
+    world.setBlock(0, 10, 0, ID.GRAVEL); // nada abaixo
 
     const drops = [];
     const { gravity, step } = createGravity(world, { spawnDrop: (x, y, z) => drops.push([x, y, z]) });
-    gravity.scheduleGravityCheck(world, 0, 0, 0);
+    gravity.scheduleGravityCheck(world, 0, 10, 0);
     step(0.06);
     assert.equal(gravity.activeCount, 1);
 
@@ -195,17 +195,19 @@ test('assentamento sem suporte vira item (não se perde no save)', () => {
 test('gravidade acelera até a velocidade terminal (não ultrapassa o limite)', () => {
     const world = fakeWorld();
     const { gravity, step } = createGravity(world);
-    world.setBlock(0, 0, 0, ID.GRAVEL);
-    gravity.scheduleGravityCheck(world, 0, 0, 0);
-    step(0.06); // inicia a queda
-    const b = gravity._falling[0];
-    assert.ok(b, 'a entidade da queda foi criada');
-    // Aplica física pura para ver a velocidade.
-    b.vy = 0;
-    for (let i = 0; i < 200; i++) {
-        b.vy = Math.max(TERMINAL_VELOCITY, b.vy - FALLING_BLOCK_GRAVITY * 0.05);
+    world.setBlock(0, 60, 0, ID.GRAVEL);
+    gravity.scheduleGravityCheck(world, 0, 60, 0);
+    step(0.06);
+    assert.equal(gravity.activeCount, 1);
+    let observed = 0;
+    for (let i = 0; i < 30; i++) {
+        step(0.05);
+        const b = gravity._falling[0];
+        assert.ok(b);
+        assert.ok(b.vy >= TERMINAL_VELOCITY);
+        observed = Math.min(observed, b.vy);
     }
-    assert.equal(b.vy, TERMINAL_VELOCITY, 'a velocidade chega e fica no terminal');
+    assert.equal(observed, TERMINAL_VELOCITY);
 });
 
 test('pilha mista preserva cada material e cai de baixo para cima', () => {
@@ -244,4 +246,45 @@ test('salvamento também assenta a fila antes do desprendimento', () => {
     gravity.settleForSave(world);
     assert.equal(world.getBlock(0, 11, 0), ID.SAND);
     assert.equal(gravity.pendingCount, 0);
+});
+
+test('suporte opaco e completo aceita areia; móveis e formas especiais não', () => {
+    const { gravity } = createGravity(fakeWorld());
+    for (const id of [ID.STONE, ID.DIRT, ID.GRASS, ID.SAND, ID.GRAVEL]) assert.equal(gravity.isSolidSupport(id), true);
+    for (const id of [0, ID.WATER, ID.TALL_GRASS, ID.BED_FOOT, ID.WOOD_DOOR_TOP, ID.FURNACE, ID.CHEST]) assert.equal(gravity.isSolidSupport(id), false);
+});
+
+test('queda na água desacelera e sinaliza a entrada apenas uma vez', () => {
+    const world = fakeWorld();
+    let time = 0, entries = 0;
+    const gravity = createFallingBlocksSystem({ BLOCKS, ID, WORLD_HEIGHT, now: () => time,
+        onWaterEntry: () => entries++ });
+    world.setBlock(0, 0, 0, ID.STONE);
+    for (let y = 1; y <= 25; y++) world.setBlock(0, y, 0, ID.WATER);
+    world.setBlock(0, 35, 0, ID.SAND);
+    gravity.scheduleGravityCheck(world, 0, 35, 0);
+    const step = () => { time += 50; gravity.update(world, 0.05); };
+    for (let i = 0; i < 400 && gravity.activeCount + gravity.pendingCount; i++) step();
+    assert.equal(entries, 1);
+    assert.equal(world.getBlock(0, 1, 0), ID.SAND);
+});
+
+test('assentamento aguarda 105 ms e remalha após gravar o voxel', () => {
+    const world = fakeWorld(), events = [];
+    let time = 0;
+    const gravity = createFallingBlocksSystem({ BLOCKS, ID, WORLD_HEIGHT, now: () => time,
+        onImpact: () => events.push('impact'),
+        remesh: (w, x, y, z) => events.push(w.getBlock(x, y, z)) });
+    world.setBlock(0, 5, 0, ID.STONE);
+    world.setBlock(0, 8, 0, ID.SAND);
+    gravity.scheduleGravityCheck(world, 0, 8, 0);
+    const step = () => { time += 10; gravity.update(world, 0.01); };
+    for (let i = 0; i < 200 && !events.includes('impact'); i++) step();
+    assert.ok(events.includes('impact'));
+    assert.equal(world.getBlock(0, 6, 0), 0);
+    for (let i = 0; i < 7; i++) step();
+    assert.equal(world.getBlock(0, 6, 0), 0);
+    for (let i = 0; i < 10; i++) step();
+    assert.equal(world.getBlock(0, 6, 0), ID.SAND);
+    assert.deepEqual(events, [0, 'impact', ID.SAND]);
 });

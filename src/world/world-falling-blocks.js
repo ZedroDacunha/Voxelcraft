@@ -19,13 +19,18 @@ export function createFallingBlocksSystem({
     const canFallThrough = type => type === 0 || BLOCKS[type]?.render === 'liquid';
     function isSolidSupport(type) {
         const b = BLOCKS[type];
-        return !!b && b.solid !== false && !b.render && type !== ID.FURNACE;
+        return !!b && b.solid !== false && (b.render === 'opaque' || b.render == null) && type !== ID.FURNACE && type !== ID.CHEST;
     }
     const isSupported = (world, x, y, z) => y > 0 && isSolidSupport(world.getBlock(x, y - 1, z));
     function scheduleGravityCheck(world, x, y, z, delay = DETACH_MS) {
         if (y < 0 || y >= WORLD_HEIGHT || !isGravityBlock(world.getBlock(x, y, z)) || isSupported(world, x, y, z)) return;
         const key = `${x},${y},${z}`;
-        if (queued.has(key)) return;
+        if (queued.has(key)) {
+            // setBlock agenda a mesma célula; a cascata pode antecipar o prazo.
+            const existing = queue.find(c => c.key === key);
+            if (existing) existing.due = Math.min(existing.due, now() + delay);
+            return;
+        }
         queued.add(key);
         queue.push({ x, y, z, key, due: now() + delay });
     }
