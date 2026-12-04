@@ -3953,6 +3953,7 @@ function applyGameSettings(settings, { quiet = false } = {}) {
     // cada quadro; as nuvens levam a notícia na hora (a malha pode já estar na
     // cena, e o valor persiste para quando o próximo mundo carregar).
     GAME_SETTINGS.particles = settings.particles;
+    if (settings.particles === 'off') world?.rain?.splashes.clear();
     GAME_SETTINGS.clouds = settings.clouds;
     GAME_SETTINGS.leaves = settings.leaves;
     GAME_SETTINGS.cameraBob = settings.cameraBob;
@@ -5122,7 +5123,7 @@ async function init() {
     window.testInstancedMesh = () => testInstancedMesh(THREE, renderer);
 
     world = new World(scene, SEED, decorations, grassGeometries, tallGrassMaterials);
-    world.rain = createWorldRain({ scene, seed: SEED, readCeiling: (x, z) => readRainCeiling(world, x, z) });
+    world.rain = createWorldRain({ scene, seed: SEED, readCeiling: (x, z, kinds, slot) => readRainCeiling(world, x, z, kinds, slot) });
     fallingLeaves = createFallingLeaves({
         THREE, scene,
         // getBlock trata chunk ausente como ar; partículas não podem atravessá-lo.

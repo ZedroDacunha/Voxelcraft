@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three/three.module.js';
-import { getRainDropTexture, getRainDropVariantUV, RAIN_MATERIAL_PRESET } from '../src/textures/rain-textures.js';
+import { getRainDropTexture, getRainDropVariantUV, getRainSplashTexture, RAIN_MATERIAL_PRESET } from '../src/textures/rain-textures.js';
 import { mulberry32 } from '../world-math.js';
 
 const texture = getRainDropTexture();
@@ -90,6 +90,24 @@ new ResizeObserver(() => {
     renderer.setSize(sky.clientWidth, sky.clientHeight, false);
     aspect.value = sky.clientWidth / sky.clientHeight;
 }).observe(sky);
+const impactAtlas = getRainSplashTexture().image;
+const groundImpact = document.querySelector('#ground-impact').getContext('2d');
+const waterImpact = document.querySelector('#water-impact').getContext('2d');
+function previewImpact(ctx, water, seconds) {
+    ctx.clearRect(0, 0, 320, 160);
+    for (let i = 0; i < 5; i++) {
+        const life = water ? .32 : .18;
+        const age = (seconds + i * .137) % .74;
+        if (age >= life) continue;
+        const p = age / life, ease = 1 - (1 - p) ** 2;
+        const w = water ? 28 + ease * 88 : 36 + ease * 44;
+        const h = water ? w : 35 + ease * 33;
+        const x = 36 + i * 62, y = 80 + (i % 2) * 24;
+        ctx.globalAlpha = Math.min(1, .45 + p * 5) * (1 - p) ** 1.6 * climates[climate.value][1];
+        ctx.drawImage(impactAtlas, water ? 64 : 0, 0, 64, 64, x - w / 2, water ? y - h / 2 : y - h, w, h);
+    }
+    ctx.globalAlpha = 1;
+}
 let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
 function showPause() { pause.textContent = paused ? 'Continuar' : 'Pausar'; }
 pause.onclick = () => { paused = !paused; showPause(); };
@@ -99,6 +117,8 @@ renderer.setAnimationLoop(now => {
     const dt = previous === undefined ? 0 : now - previous;
     previous = now;
     if (!paused) time.value += Math.min(dt, 100) / 1000;
+    previewImpact(groundImpact, false, time.value);
+    previewImpact(waterImpact, true, time.value);
     renderer.render(scene, camera);
     elapsed += dt;
     frames++;

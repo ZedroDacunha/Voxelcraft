@@ -15,6 +15,7 @@ select,button {font:inherit;color:inherit;background:#2b3c42;border:1px solid #7
 #sky[data-sky="cloud"] {background:linear-gradient(#546777,#9da9ae)} #sky[data-sky="night"] {background:linear-gradient(#131c31,#334763)}
 #sky::before {content:'';position:absolute;inset:50% 0 0;background:#324748;opacity:.72;clip-path:polygon(0 45%,12% 45%,12% 32%,25% 32%,25% 54%,46% 54%,46% 67%,57% 67%,57% 48%,75% 48%,75% 36%,87% 36%,87% 47%,100% 47%,100% 100%,0 100%)}
 #sky canvas {position:relative;display:block;width:100%;height:100%} output {display:block;font-variant-numeric:tabular-nums;margin-top:8px}
+#impacts {display:grid;grid-template-columns:1fr 1fr;gap:8px} #impacts canvas {width:100%;height:auto;display:block;background:#4d5b56;border-radius:4px} #impacts figure:last-child canvas {background:#315a71}
 </style>
 <main><h1>Gotas de chuva</h1><section aria-label="Variantes ampliadas" id="samples"></section>
 <h2>Chuva em movimento</h2><div class="controls">
@@ -22,6 +23,6 @@ select,button {font:inherit;color:inherit;background:#2b3c42;border:1px solid #7
 <label>Gotas <select id="density"><option>0</option><option>128</option><option selected>512</option><option>2048</option></select></label>
 <button id="pause" type="button">Pausar</button></div>
 <div id="sky"><canvas id="rain" aria-label="Simulação de chuva"></canvas></div>
-<output id="stats" aria-live="off">Medindo quadros…</output></main>
+<output id="stats" aria-live="off">Medindo quadros…</output><h2>Impactos na superfície</h2><section id="impacts" aria-label="Animação de impactos"><figure><canvas id="ground-impact" width="320" height="160"></canvas><figcaption>Solo · micro-respingo vertical</figcaption></figure><figure><canvas id="water-impact" width="320" height="160"></canvas><figcaption>Água · anel horizontal (vista superior)</figcaption></figure></section></main>
 <script type="module" src="./chuva-textura-preview.js"></script>
 </html>

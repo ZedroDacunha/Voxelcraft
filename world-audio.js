@@ -446,14 +446,18 @@ export function createAudioSystem({
         if (name === 'rain') {
             // Bandas de ruído correlacionadas: corpo grave e chiado fino das gotas.
             // A continuação do sinal se mistura ao início para fechar o laço.
-            let brown = 0, mid = 0, fine = 0;
+            let brown = 0, mid = 0, fine = 0, drop = 0, tick = 0;
             const blend = Math.min(length, Math.max(1, Math.round(sampleRate * 0.04)));
             for (let i = 0; i < length + blend; i++) {
                 const white = Math.random() * 2 - 1;
                 brown += 0.018 * (white - brown);
                 mid += 0.14 * (white - mid);
                 fine += 0.58 * (white - fine);
-                const sample = 1.6 * brown + 0.78 * mid + 0.36 * fine;
+                // Microgotas no próprio buffer já existente: nenhum nó por impacto.
+                if (Math.random() < 80 / sampleRate) drop = .12 + Math.random() * .17;
+                tick += .32 * (white - tick);
+                const sample = 1.6 * brown + 0.78 * mid + 0.36 * fine + drop * tick;
+                drop *= Math.exp(-1 / (sampleRate * .006));
                 if (i < length) data[i] = sample;
                 else {
                     const j = i - length, t = j / blend;

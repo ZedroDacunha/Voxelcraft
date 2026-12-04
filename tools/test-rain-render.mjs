@@ -27,6 +27,7 @@ export function testRainRender() {
         camera.position.x = 100; // entra numa área nova, totalmente coberta
         return { open, low, minimum, cave: frame(2) };
     } finally {
+        rain.splashes.dispose();
         rain.mesh.geometry.dispose();
         rain.mesh.material.dispose();
         target.dispose();
