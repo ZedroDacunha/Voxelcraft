@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
 import { createZombieModel } from '../world-zombie-model.js';
-import { createZombieTest } from '../world-zombie-test.js';
+import { createZombieTest, zombieWrapAngle, zombieDampAngle, zombieTurnSpeedScale, ZOMBIE_HEAD_LIMIT, ZOMBIE_BANK_LIMIT } from '../world-zombie-test.js';
 
 test('modelo experimental é construído e anima sem alterar a posição no mundo', () => {
     const previous = globalThis.document;
@@ -77,4 +77,46 @@ test('marcha de alerta movimenta braços e tronco com mochila presa', () => {
         assert.notEqual(model.root.children[0].rotation.z, pose[2]);
         model.dispose();
     } finally { globalThis.document = previous; }
+});
+
+test('giro usa menor arco e amortecimento exponencial independente da frequência', () => {
+    const from = Math.PI - .1, to = -Math.PI + .1;
+    const one = zombieDampAngle(from, to, 5, .1);
+    let many = from;
+    for (let i = 0; i < 10; i++) many = zombieDampAngle(many, to, 5, .01);
+    assert.ok(Math.abs(zombieWrapAngle(one - many)) < 1e-9);
+    assert.ok(Math.abs(zombieWrapAngle(one - from)) < .2);
+    assert.ok(zombieTurnSpeedScale(Math.PI) < zombieTurnSpeedScale(Math.PI / 2));
+});
+
+test('patrulha não vira 90 graus em um frame e cabeça/banking têm limites', () => {
+    const model = { root: new THREE.Group(), animate() {} };
+    const z = createZombieTest({ model, position: { x: 0, y: 0, z: 0 }, canStand: () => true });
+    z.state.turnTime = .01;
+    let previous = z.state.heading;
+    z.update(.05);
+    assert.ok(Math.abs(zombieWrapAngle(z.state.heading - previous)) < .4);
+    assert.notEqual(z.state.heading, previous);
+    assert.ok(Math.abs(z.state.headYaw) > 0);
+    for (let i = 0; i < 100; i++) {
+        previous = z.state.heading;
+        z.update(.05);
+        assert.ok(Math.abs(zombieWrapAngle(z.state.heading - previous)) < .5);
+        assert.ok(Math.abs(z.state.headYaw) <= ZOMBIE_HEAD_LIMIT);
+        assert.ok(Math.abs(z.state.bank) <= ZOMBIE_BANK_LIMIT);
+    }
+});
+
+test('fase avança pela distância e amplitude desacelera ao bloquear', () => {
+    let allowed = true;
+    const model = { root: new THREE.Group(), animate() {} };
+    const z = createZombieTest({ model, position: { x: 0, y: 0, z: 0 }, canStand: () => allowed });
+    for (let i = 0; i < 20; i++) z.update(.05);
+    const phase = z.state.gaitPhase, amplitude = z.state.gaitAmplitude;
+    assert.ok(phase > 0 && amplitude > 0);
+    allowed = false;
+    for (let i = 0; i < 20; i++) z.update(.05);
+    assert.equal(z.state.gaitPhase, phase);
+    assert.ok(z.state.gaitAmplitude < amplitude * .01);
+    assert.equal(z.state.visualY, z.state.y);
 });
