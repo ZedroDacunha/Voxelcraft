@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three/three.module.js';
-import {createSheepSystemClass,applyLambGrowth,lambBounce,legPose,strideAdvance,applySheepFacePose} from '../world-sheep.js';
+import {createSheepSystemClass,applyLambGrowth,lambBounce,applySheepLegPose,strideAdvance,applySheepFacePose} from '../world-sheep.js';
 import {ID,BLOCKS} from '../world-catalog.js';
 const canvas=document.querySelector('#view'),renderer=new THREE.WebGLRenderer({canvas,antialias:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio,2));
@@ -25,7 +25,7 @@ renderer.setAnimationLoop(ms=>{
     const speed=pace.value==='run'?1.55:pace.value==='walk'?.55:0;phase=strideAdvance(phase,speed*dt);
     for(const m of [adult,lamb]){
         m.group.rotation.y=.65+time*.25;
-        const gait=legPose(phase/(m.sizeScale??1));m.legs.forEach((leg,i)=>leg.rotation.x=speed?gait[i]:0);
+        const bob=applySheepLegPose(m,phase/(m.sizeScale??1),speed,speed?1:0);m.body.position.y=m.bodyY+bob;
         m.group.position.y=m.isBaby?lambBounce(phase,1,speed,p):0;
         applySheepFacePose(m,time,dt,.2,false);
     }

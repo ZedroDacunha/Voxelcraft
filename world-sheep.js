@@ -194,7 +194,13 @@ export function applyLambGrowth(model, progress) {
     for(let i=0;i<model.legs.length;i++){
         const leg=model.legs[i],spot=SHEEP_LEG_SPOTS[i],length=1+.10*young;
         leg.position.set(spot.x*(1-.10*young),SHEEP_LEG_HEIGHT*length,spot.z*(1-.10*young));
-        leg.scale.set(.90+.10*p,length,.90+.10*p);
+        // Escala uniforme do rig mantém a solução planar exata. A largura
+        // juvenil anterior é mantida nas malhas, não no pivô.
+        leg.scale.setScalar(length);
+        const width=(.90+.10*p)/length;
+        model.upperLegs[i].scale.x=model.upperLegs[i].scale.z=SHEEP_LEG_WIDTH*width;
+        model.lowerLegs[i].scale.x=model.lowerLegs[i].scale.z=SHEEP_LEG_WIDTH*width;
+        model.hooves[i].scale.x=model.hooves[i].scale.z=(SHEEP_LEG_WIDTH+.01)*width;
     }
     model.bodyOffset=SHEEP_BODY_OFFSET*size;
     // Envelope local do corpo, orelhas e cabeça. O kit usa sua projeção AABB
@@ -449,6 +455,10 @@ export const SHEEP_WOOL_ITEMS = Object.freeze({
  */
 export const SHEEP_LEG_HEIGHT = 0.4;
 export const SHEEP_HOOF_HEIGHT = 0.08;
+export const SHEEP_KNEE_HEIGHT = SHEEP_LEG_HEIGHT / 2;
+const SHEEP_UPPER_LINK = SHEEP_LEG_HEIGHT / 2;
+const SHEEP_LOWER_LINK = SHEEP_KNEE_HEIGHT - SHEEP_HOOF_HEIGHT / 2;
+const SHEEP_JOINT_NAMES = Object.freeze(['frontLeft','frontRight','backLeft','backRight']);
 const SHEEP_LEG_WIDTH = 0.16;
 
 /** Os quatro cantos onde ficam as patas (frente-esquerda, frente-direita, trás…). */
@@ -547,6 +557,65 @@ export function wanderTargetFor({
  * quadrúpede anda, e é o que faz quatro patas parecerem um passo em vez de um
  * trem. Ordem: frente-esquerda, frente-direita, trás-esquerda, trás-direita.
  */
+/**
+ * Cinemática planar de dois elos. Fase 0 é contato da diagonal FL/BR;
+ * fase π é contato FR/BL, exatamente como sheepFootstepMask.
+ * Na fase de apoio o alvo longitudinal recua pela distância andada.
+ * A altura do quadril é resolvida pela extensão real da cadeia, de modo
+ * que a sola horizontal permanece no plano y=0, mesmo com microflexão.
+ * Durante o balanço a flexão encurta a cadeia e levanta a sola.
+ * out pode ser reutilizado pelo chamador, sem alocação no loop.
+ */
+export function sheepJointPose(phase,index,speed,walking=1,pasto=0,step=0,length=1,out={}) {
+    const tau=2*Math.PI,rad=Math.PI/180;
+    const wave=((phase+(index===0||index===3?0:Math.PI))%tau+tau)%tau;
+    const stance=wave<Math.PI;
+    const t=stance?wave/Math.PI:(wave-Math.PI)/Math.PI;
+    const w=Math.max(0,Math.min(1,walking)),run=Math.max(0,Math.min(1,(speed-SHEEP_WANDER_SPEED)/(SHEEP_FLEE_SPEED-SHEEP_WANDER_SPEED)));
+    // A diferença traseira vive dentro da fase aérea: contato diagonal
+    // permanece exato, sem alterar o relógio da poeira.
+    const organic=t+(index>=2?.075:0)*Math.sin(Math.PI*t);
+    const smooth=organic*organic*(3-2*organic);
+    const travel=Math.PI/(2*SHEEP_STRIDE_PER_BLOCK)*w;
+    const z=travel*(stance?1-2*t:-1+2*smooth);
+    const support=stance?2.5+3.5*(1-t)**4+1.5*t**4:4+2*t;
+    const grazing=index<2?4*Math.max(0,Math.min(1,pasto))*(1-w):0;
+    const baseline=(support*w+grazing)*rad;
+    const peak=(28+22*run)*(index>=2?.94:1);
+    const swing=stance?0:Math.max(0,peak-support)*Math.sin(Math.PI*organic)**1.35*w;
+    const climb=index<2?16*Math.max(0,Math.min(1,step)):0;
+    const knee=Math.min(65*rad,baseline+(swing+climb)*rad);
+    const a=SHEEP_UPPER_LINK*length,b=SHEEP_LOWER_LINK*length;
+    const r=Math.hypot(a+b*Math.cos(knee),b*Math.sin(knee));
+    const rBase=Math.hypot(a+b*Math.cos(baseline),b*Math.sin(baseline));
+    const targetZ=Math.max(-r+.00001,Math.min(r-.00001,z));
+    const hip=Math.asin(-targetZ/r)-Math.atan2(b*Math.sin(knee),a+b*Math.cos(knee));
+    const centerY=Math.sqrt(Math.max(0,rBase*rBase-targetZ*targetZ));
+    out.hipAngle=hip;out.kneeAngle=knee;
+    out.hipY=SHEEP_HOOF_HEIGHT*length/2+centerY;
+    out.soleZ=targetZ;
+    out.soleY=centerY-Math.sqrt(Math.max(0,r*r-targetZ*targetZ));
+    out.stance=stance;
+    return out;
+}
+
+/** Aplica a cadeia e devolve o balanço do tronco no mesmo referencial local. */
+export function applySheepLegPose(model,phase,speed,walking,pasto=0,step=0) {
+    let bob=0;
+    for(let i=0;i<model.legs.length;i++){
+        const hip=model.legs[i],knee=model.knees[i],hoof=model.hooves[i];
+        const length=hip.scale.y;
+        const pose=sheepJointPose(phase,i,speed,walking,pasto,step,length,hip.userData.jointPose);
+        hip.rotation.x=pose.hipAngle;hip.position.y=pose.hipY;
+        knee.rotation.x=pose.kneeAngle;
+        // Sola nivelada: cancela o ângulo acumulado dos dois elos.
+        hoof.rotation.x=-pose.hipAngle-pose.kneeAngle;
+        bob+=pose.hipY-SHEEP_LEG_HEIGHT*length;
+    }
+    return bob/model.legs.length;
+}
+
+// Contrato histórico da função pura: mantido para consumidores/testes antigos.
 export function legPose(stride) {
     const swing = Math.sin(stride) * SHEEP_LEG_SWING;
     return [swing, -swing, -swing, swing];
@@ -1048,6 +1117,12 @@ export function createSheepSystemClass({
                 shinUV.setXY(i,shinUV.getX(i)/1.65,shinUV.getY(i)/1.65);
             }
             this.shinGeometry.computeBoundingBox();this.shinGeometry.computeBoundingSphere();
+            // O mesmo mapa de pelo percorre os dois elos: punho em cima,
+            // joelho na emenda, região escura do tornozelo abaixo.
+            this.upperLegGeometry=this.clippedVolume.clone();
+            const upperUV=this.upperLegGeometry.attributes.uv;
+            for(let i=0;i<upperUV.count;i++)upperUV.setXY(i,upperUV.getX(i)/1.65,.5+upperUV.getY(i)/3.3);
+            for(let i=0;i<shinUV.count;i++)shinUV.setY(i,shinUV.getY(i)*.5);
             // O focinho tem narinas somente na frente (+Z); laterais usam
             // uma amostra de pele sem marcas, evitando narinas repetidas.
             this.muzzleVolume = this.clippedVolume.clone();
@@ -1211,19 +1286,24 @@ export function createSheepSystemClass({
                 return ear;
             });
 
-            const legs = SHEEP_LEG_SPOTS.map(spot => {
+            const knees=[],upperLegs=[],lowerLegs=[],hooves=[];
+            const legs = SHEEP_LEG_SPOTS.map((spot,i) => {
                 const hip = new THREE.Group();
-                hip.name = 'leg';
-                hip.position.set(spot.x, SHEEP_LEG_HEIGHT, spot.z);
-                const shin = this.addPart(hip, face.leg, 0, -SHEEP_LEG_HEIGHT / 2, 0,
-                    SHEEP_LEG_WIDTH, SHEEP_LEG_HEIGHT, SHEEP_LEG_WIDTH);
-                shin.name = 'shin';shin.geometry=this.shinGeometry;
-                const hoof = this.addPart(hip, face.hoof, 0,
-                    -SHEEP_LEG_HEIGHT + SHEEP_HOOF_HEIGHT / 2, 0,
-                    SHEEP_LEG_WIDTH + 0.01, SHEEP_HOOF_HEIGHT, SHEEP_LEG_WIDTH + 0.01);
-                hoof.name = 'hoof';hoof.geometry=this.hoofGeometry;
-                group.add(hip);
-                return hip;
+                hip.name = 'leg';hip.userData.joint=SHEEP_JOINT_NAMES[i];
+                hip.userData.jointPose={};
+                hip.position.set(spot.x,SHEEP_LEG_HEIGHT,spot.z);
+                const upper=this.addPart(hip,face.leg,0,-SHEEP_UPPER_LINK/2,0,
+                    SHEEP_LEG_WIDTH,SHEEP_UPPER_LINK+.025,SHEEP_LEG_WIDTH);
+                upper.name='upperLeg';upper.geometry=this.upperLegGeometry;
+                const knee=new THREE.Group();knee.name='knee';knee.position.y=-SHEEP_UPPER_LINK;hip.add(knee);
+                const shin=this.addPart(knee,face.leg,0,-SHEEP_LOWER_LINK/2,0,
+                    SHEEP_LEG_WIDTH,SHEEP_LOWER_LINK,SHEEP_LEG_WIDTH);
+                shin.name='shin';shin.geometry=this.shinGeometry;
+                const hoof=this.addPart(knee,face.hoof,0,-SHEEP_LOWER_LINK,0,
+                    SHEEP_LEG_WIDTH+.01,SHEEP_HOOF_HEIGHT,SHEEP_LEG_WIDTH+.01);
+                hoof.name='hoof';hoof.geometry=this.hoofGeometry;
+                knees.push(knee);upperLegs.push(upper);lowerLegs.push(shin);hooves.push(hoof);
+                group.add(hip);return hip;
             });
 
             const tailY = sheared ? 0.74 : 0.78;
@@ -1232,7 +1312,8 @@ export function createSheepSystemClass({
                 : part(0, tailY, -0.49, 0.17, 0.18, 0.18, wool, 'tail');
 
             const model = {
-                group, head, neck, ruff, tufts, eyes, glints, pupils, lids, ears, legs, tail, muzzle, jaw, faceMaterials: face,
+                group, head, neck, ruff, tufts, eyes, glints, pupils, lids, ears, legs, knees, upperLegs, lowerLegs, hooves, tail, muzzle, jaw, faceMaterials: face,
+                contactPose:{},
                 // Base da respiração: a lã sobe e desce em cima destes valores.
                 body: torso, bodyY: body.y, tailY,
                 coat: coatKey, sheared, woolMaterial: wool,
@@ -1876,10 +1957,8 @@ export function createSheepSystemClass({
                 e.stride = strideAdvance(e.stride, andou/(e.sizeScale??1));
                 const alvoAmplitude = andou ? 1 : 0;
                 e.walking += (alvoAmplitude - e.walking) * Math.min(1, 8 * dt);
-                const pose = legPose(e.stride);
-                for (let leg = 0; leg < e.legs.length; leg++) {
-                    e.legs[leg].rotation.x = pose[leg] * e.walking * (e.isBaby?1+.16*(1-e.growthProgress):1);
-                }
+                const stepFlex=e.hopT<SHEEP_HOP_TIME?Math.sin(Math.PI*e.hopT/SHEEP_HOP_TIME):0;
+                const bodyBobY=applySheepLegPose(e,e.stride,e.speed,e.walking,e.pastoAmount,stepFlex);
                 if(e.isBaby&&andou&&e.hopT>=SHEEP_HOP_TIME&&e.glideT>=SHEEP_GLIDE_TIME)
                     e.visualY+=lambBounce(e.stride,e.walking,e.speed,e.growthProgress);
                 const contacts=sheepGroundStepMask(previousStride,e.stride,andou,dt,fugindo,
@@ -1888,13 +1967,15 @@ export function createSheepSystemClass({
                     const c=Math.cos(e.heading),sn=Math.sin(e.heading);
                     const last=Math.floor(e.stride/Math.PI);
                     for(let i=0;i<SHEEP_LEG_SPOTS.length;i++)if(contacts&(1<<i)) {
-                        const spot=e.isBaby?e.legs[i].position:SHEEP_LEG_SPOTS[i];
+                        const spot=e.legs[i].position;
                         const size=e.sizeScale??1;
                         // Interpola a raiz até o instante de contato da diagonal.
                         const even=i===0||i===3, crossing=(last%2===0)===even?last:last-1;
                         const fraction=Math.max(0,Math.min(1,(crossing*Math.PI-previousStride)/(e.stride-previousStride)));
-                        const px=previousX+(e.x-previousX)*fraction+size*(spot.x*c+spot.z*sn);
-                        const pz=previousZ+(e.z-previousZ)*fraction+size*(-spot.x*sn+spot.z*c);
+                        const contact=sheepJointPose(crossing*Math.PI,i,e.speed,e.walking,0,0,e.legs[i].scale.y,e.contactPose);
+                        const footZ=spot.z+contact.soleZ;
+                        const px=previousX+(e.x-previousX)*fraction+size*(spot.x*c+footZ*sn);
+                        const pz=previousZ+(e.z-previousZ)*fraction+size*(-spot.x*sn+footZ*c);
                         const bx=Math.floor(px),bz=Math.floor(pz),by=Math.floor(e.y-.01);
                         const kind=groundDustKind(this.world.getBlock(bx,by,bz));
                         // Não emite em água, pedra, ar, ou sob bloco que cobre o casco.
@@ -1918,12 +1999,12 @@ export function createSheepSystemClass({
                 // mexe — as patas continuam plantadas no chão.
                 const vida = idlePoseFor(at, e.id, { pasto: e.pastoAmount });
                 const respiro = e.body ? vida.breath : 0;
-                if (e.body) e.body.position.y = e.bodyY + respiro;
+                if (e.body) e.body.position.y = e.bodyY + respiro + bodyBobY;
                 for (let tufo = 0; tufo < e.tufts.length; tufo++) {
-                    e.tufts[tufo].position.y = SHEEP_TUFTS[tufo].y + respiro;
+                    e.tufts[tufo].position.y = SHEEP_TUFTS[tufo].y + respiro + bodyBobY;
                 }
                 if (e.tail) {
-                    e.tail.position.y = e.tailY + respiro * 0.6;
+                    e.tail.position.y = e.tailY + respiro * 0.6 + bodyBobY;
                     e.tail.rotation.y = vida.tail;
                 }
                 const trancada = hurtFlashFor(e.hurtUntil, at, SHEEP_HURT_FLASH);
@@ -1962,6 +2043,7 @@ export function createSheepSystemClass({
                     // Parada, ela também espia em volta — mas o susto manda.
                     e.head.rotation.y = e.lookYaw + vida.look * (1 - e.lookAmount);
                     e.head.rotation.z = e.lookTilt;
+                    // A cabeça estabilizada preserva a altura de pasto e de alerta.
                     e.head.position.y = pose.y;
                     e.head.position.z = pose.z;
 

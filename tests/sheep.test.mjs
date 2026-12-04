@@ -599,7 +599,9 @@ test('o corpo é de caixas: miolo de lã com tufos, cara, orelhas, quatro patas 
     // Cada pata leva a canela e o casco dentro (e é isso que gira no passo).
     for (const leg of sheep.legs) {
         const dentro = leg.children.map(child => child.name).sort();
-        assert.deepEqual(dentro, ['hoof', 'shin'], 'pata = canela + casco');
+        assert.deepEqual(dentro, ['knee', 'upperLeg'], 'pata = segmento superior + joelho');
+        const knee=leg.getObjectByName('knee');
+        assert.deepEqual(knee.children.map(child=>child.name).sort(),['hoof','shin'],'joelho = canela + casco');
     }
 });
 
@@ -610,7 +612,7 @@ test('as orelhas são caídas, e os cascos são mais escuros que a lã', () => {
 
     for (const ear of sheep.ears) assert.ok(Math.abs(ear.rotation.z) > 0.2, 'orelha deitada, não em pé');
 
-    const hoof = sheep.legs[0].children.find(child => child.name === 'hoof');
+    const hoof = sheep.legs[0].getObjectByName('hoof');
     const coat = SHEEP_COATS.find(item => item.key === sheep.coat).wool;
     assert.notEqual(hoof.material.color.getHex(), coat, 'o casco não é da cor da lã');
 
@@ -641,8 +643,8 @@ test('a ovelha pisa no chão: o ponto mais baixo do corpo é o casco', () => {
     assert.ok(sheep.group.position.y >= GROUND, 'o grupo está na altura do chão');
     // O casco é quem encosta: se ele subisse junto com a lã, a ovelha flutuaria.
     for (const leg of sheep.legs) {
-        const hoof = leg.children.find(child => child.name === 'hoof');
-        const fundo = leg.position.y + hoof.position.y - hoof.scale.y / 2;
+        const hoof = leg.getObjectByName('hoof');
+        const fundo = leg.position.y + hoof.parent.position.y + hoof.position.y - hoof.scale.y / 2;
         assert.ok(Math.abs(fundo) < 1e-9, `casco a ${fundo} do chão`);
     }
     // Altura total de uma ovelha adulta de caixa: perto de um bloco (o topo do
@@ -994,7 +996,7 @@ test('tosquiada, ela fica com uma camada de lã baixa e lisa: sem tufos, sem top
     assert.equal(comLa.sheared, false);
 
     // O casco e o brilho do olho continuam: não são lã.
-    const casco = tosada.legs[0].children.find(child => child.name === 'hoof');
+    const casco = tosada.legs[0].getObjectByName('hoof');
     assert.ok(casco, 'o casco fica');
 });
 

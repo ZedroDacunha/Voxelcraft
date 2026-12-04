@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three/three.module.js';
-import { createSheepSystemClass, SHEEP_LEG_SPOTS, SHEEP_WANDER_SPEED, SHEEP_FLEE_SPEED, strideAdvance, legPose, sheepGroundStepMask, applySheepFaceFlash } from '../world-sheep.js';
+import { createSheepSystemClass, SHEEP_LEG_SPOTS, SHEEP_WANDER_SPEED, SHEEP_FLEE_SPEED, strideAdvance, applySheepLegPose, sheepJointPose, sheepGroundStepMask, applySheepFaceFlash } from '../world-sheep.js';
 import { createSheepLegCanvas } from '../src/textures/sheep-leg-textures.js';
 import { createCreatureDust, GROUND_DUST_COLORS } from '../world-creature-dust.js';
 import { BLOCKS, ID } from '../world-catalog.js';
@@ -12,7 +12,7 @@ const floor=new THREE.Mesh(new THREE.PlaneGeometry(8,8),new THREE.MeshLambertMat
 const Sheep=createSheepSystemClass({THREE,ID,BLOCKS,CHUNK_SIZE:16}),system=new Sheep({scene});
 const dust=createCreatureDust({THREE,getScene:()=>scene});
 const coat=document.querySelector('#coat'),pace=document.querySelector('#pace'),ground=document.querySelector('#ground'),effects=document.querySelector('#effects'),shorn=document.querySelector('#shorn'),samples=document.querySelector('#samples');
-let model,phase=0,amplitude=0,yaw=.85,last=0,time=0,hit=-10,drag=false;
+let model,phase=0,amplitude=0,yaw=Math.PI/2,last=0,time=0,hit=-10,drag=false;
 function rebuild(){
     if(model){scene.remove(model.group);for(const m of model.faceMaterials.all)m.dispose();model.woolMaterial.dispose();}
     model=system.createModel(coat.value,{sheared:shorn.checked,woolMaterial:system.woolMaterialFor(coat.value)});
@@ -29,12 +29,13 @@ document.querySelector('#hit').onclick=()=>{hit=time;};
 canvas.onpointerdown=e=>{drag=true;canvas.setPointerCapture(e.pointerId);};canvas.onpointerup=canvas.onpointercancel=()=>{drag=false;};canvas.onpointermove=e=>{if(drag)yaw+=e.movementX*.008;};
 new ResizeObserver(()=>{const w=canvas.clientWidth,h=canvas.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}).observe(canvas);
 renderer.setAnimationLoop(ms=>{
-    const dt=Math.min(.05,(ms-last)/1000);last=ms;time+=dt;
+    const dt=Math.min(.05,(ms-last)/1000)*Number(document.querySelector('#slow').value);last=ms;time+=dt;
     const running=pace.value==='run',speed=running?SHEEP_FLEE_SPEED:pace.value==='walk'?SHEEP_WANDER_SPEED:0,previous=phase;
     phase=strideAdvance(phase,speed*dt);amplitude+=((speed>0?1:0)-amplitude)*Math.min(1,8*dt);
-    const pose=legPose(phase);model.legs.forEach((leg,i)=>leg.rotation.x=pose[i]*amplitude);
+    const bob=applySheepLegPose(model,phase,speed,amplitude);
+    model.body.position.y=model.bodyY+bob;
     const mask=sheepGroundStepMask(previous,phase,speed*dt,dt,running,true,effects.checked?1:0);
-    for(let i=0;i<4;i++)if(mask&(1<<i)){const foot=SHEEP_LEG_SPOTS[i];dust.emitGround(foot.x,.018,foot.z,2,Number(ground.value));}
+    for(let i=0;i<4;i++)if(mask&(1<<i)){const foot=SHEEP_LEG_SPOTS[i],p=sheepJointPose(Math.floor(phase/Math.PI)*Math.PI,i,speed,amplitude);dust.emitGround(foot.x,.018,foot.z+p.soleZ,2,Number(ground.value));}
     dust.update(dt);applySheepFaceFlash(model,Math.max(0,1-(time-hit)/.22));
-    camera.position.set(Math.sin(yaw)*1.55,.49,Math.cos(yaw)*1.55);camera.lookAt(0,.29,0);renderer.render(scene,camera);
+    camera.position.set(Math.sin(yaw)*2.25,.75,Math.cos(yaw)*2.25);camera.lookAt(0,.52,0);renderer.render(scene,camera);
 });
