@@ -81,3 +81,29 @@ test('balido juvenil usa tom agudo e volta gradualmente ao adulto',()=>{
     assert.ok(lambPitchScale(baby)>1&&lambPitchScale(baby)<1.45);
     a.system.growLamb(baby,LAMB_GROWTH_SECONDS);assert.equal(lambPitchScale(baby),1);
 });
+
+test('integração do balido usa idade e preserva atenuação por distância',()=>{
+    const {world}=setup(),calls=[];
+    const Sheep=createSheepSystem({THREE,ID,BLOCKS,CHUNK_SIZE:16,
+        audio:{play:(name,opts)=>calls.push({name,...opts})},spawnItemEntity:()=>{}});
+    const system=new Sheep(world);system.nextSpawnAt=Infinity;
+    const spawn=(z,isBaby)=>system.spawnSheep({x:0,z},11,{at:0,seed:42,attempt:1,member:0,herd:1,leader:!isBaby,isBaby});
+    spawn(0,true);spawn(6,false);
+    for(const e of system.entities){e.grazeAt=Infinity;e.turnAt=Infinity;}
+    system.update(.016,{pos:{x:0,y:11,z:3},vel:{x:0,z:0},crouching:true},true,{day:1});
+    const bleats=calls.filter(c=>c.name==='sheep-bleat-near');
+    assert.equal(bleats.length,2);
+    assert.equal(bleats[0].gainScale,bleats[1].gainScale);
+    assert.equal(bleats[0].pitchScale,1);
+    assert.ok(bleats[1].pitchScale>1.44&&bleats[1].pitchScale<=1.45);
+});
+test('fuga leva cordeiro para o lado protegido da adulta e pausa não envelhece',()=>{
+    const a=setup(),mother=a.spawn(0,4),baby=a.spawn(0,3,true,{motherId:mother.id});
+    const before=baby.age;
+    a.system.update(100,a.player,false,{day:1});assert.equal(baby.age,before);
+    a.system.flee(mother,0,{x:0,z:8});
+    a.run(.5);
+    assert.ok(baby.fleeUntil>0);
+    assert.ok(baby.z<mother.z,'cordeiro no lado oposto à ameaça');
+    assert.ok(baby.age>before);
+});

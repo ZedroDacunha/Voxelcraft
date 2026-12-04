@@ -21,4 +21,4 @@ tags: [ovelha, cordeiro, rebanho]
 [[world-sheep]], [[world-mob-hit]], [[world-audio]], [[sheep-entity]], [[game]], [[service-worker]], index.html, tools/ovelha-cordeiro-preview.html e .js, tests/sheep-lamb.test.mjs e tests/sheep.test.mjs (assinatura do callback de áudio).
 
 ## Validação
-Testes de anatomia, nascimento, crescimento, referência adulta, degrau, mira, tosquia, drop e pitch. Cache v41 e hashes recalculados. Inspeção visual e medição de FPS ainda necessárias.
+Testes de anatomia, nascimento, crescimento, referência adulta, degrau, mira, tosquia, drop, fuga, pausa, atenuação e pitch na síntese e na amostra. Cache v41 e hashes recalculados. Inspeção visual e medição de FPS ainda necessárias.
