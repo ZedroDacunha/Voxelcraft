@@ -45,6 +45,7 @@ import { createSheepSystem } from '../entities/sheep-entity.js';
 import { createZombieVisibilitySystem, createZombiePopulationSystem, updateZombiePopulation } from '../entities/zombie-entity.js';
 import { createMesher } from '../world/world-mesher.js';
 import { rebuildSkyLightColumn } from '../world/world-lighting.js';
+import { createFallingBlocksSystem } from '../world/world-falling-blocks.js';
 import { itemRenderMode } from '../../world-block-icons.js';
 import { FACES, faceNaBordaDaCelula } from '../../world-faces.js';
 import { HELD_BED, bedHandGeometry } from '../../world-bed-hand.js';
@@ -359,6 +360,18 @@ class World {
         const atlas = createAtlasTexture();
         this.material = new THREE.MeshLambertMaterial({ map: atlas });
         this.sandFallGeometry = buildCubeGeo(BLOCKS[ID.SAND].tiles, 1);
+        // Física de gravidade do cascalho. Reutiliza a geometria e o material
+        // compartilhados (zero vazamento); o som, o item dropado e o empurrão
+        // de entidades são callbacks que conectam ao resto do jogo.
+        this.gravity = createFallingBlocksSystem({
+            THREE, BLOCKS, ID, WORLD_HEIGHT,
+            buildCubeGeo, material: this.material,
+            playSound: name => audio.play(name, { rate: stepPitch() }),
+            spawnDrop: (x, y, z) => spawnItemEntity(ID.GRAVEL, 1,
+                new THREE.Vector3(x + 0.5, y + 0.5, z + 0.5),
+                new THREE.Vector3(0, 0.12, 0), 0.35),
+            onLanded: (world, x, y, z) => this.pushEntitiesOutOf(x, y, z),
+        });
         this.chunkMaterial = new THREE.MeshLambertMaterial({ map: atlas, vertexColors: true });
         this.cutoutMaterial = new THREE.MeshLambertMaterial({
             map: atlas, alphaTest: 0.5, transparent: false, depthWrite: true, vertexColors: true, side: THREE.DoubleSide,
@@ -679,8 +692,12 @@ class World {
             this.refreshLightSourceChunk(cx, cz, chunk);
         }
         if (type === ID.SAND) this.queueFallingSand(x, y, z);
+        // Cascalho com gravidade: o bloco colocado no ar/água e a coluna acima
+        // (que perdeu o apoio ao ser quebrada/alterada) entram na fila escalonada.
+        if (type === ID.GRAVEL) this.gravity?.scheduleGravityCheck(this, x, y, z);
         if (type !== oldType && (type === 0 || BLOCKS[type]?.solid === false) && y + 1 < WORLD_HEIGHT) {
             this.queueFallingSand(x, y + 1, z);
+            this.gravity?.scheduleGravityCheck(this, x, y + 1, z);
             // Areia desce; cama **desaba**. A célula daqui pra cima perdeu o
             // apoio, e a cama não fica no ar: entra na fila para o laço do jogo
             // tirar as duas metades, soltar o item e esquecer o renascimento.
@@ -809,6 +826,32 @@ class World {
                 this.animatedSandByKey.set(key, animation);
             } else {
                 this.setBlock(cell.x, cell.y, cell.z, ID.SAND);
+            }
+        }
+    }
+
+    /**
+     * Quando um cascalho solidifica onde há um jogador ou criatura, empurra o
+     * sufocado para cima/lado em vez de travá-lo dentro do bloco. O cascalho
+     * não preenche a cela o suficiente para matar, mas aciona um pequeno
+     * pulo de descompressão (evitando o travamento AABB).
+     */
+    pushEntitiesOutOf(x, y, z) {
+        // Jogador dentro do voxel solidificado: sobe para o topo dele.
+        if (intersectsPlayer(x, y, z)) {
+            if (player.pos.y + player.height > y) {
+                player.pos.y = y + 0.01;
+                player.vel.y = Math.max(player.vel.y, 0);
+            }
+        }
+        // Criaturas (mobofins): knockback horizontal + sobe se preciso.
+        if (creatureSystem) {
+            for (const e of creatureSystem.entities) {
+                const rx = e.x - (x + 0.5), rz = e.z - (z + 0.5);
+                if (Math.abs(rx) < 0.9 && Math.abs(rz) < 0.9 && e.y < y + 1) {
+                    creatureSystem.pushAway(e, rx, rz, 1, 0.3);
+                    e.y = Math.max(e.y, y + 0.01);
+                }
             }
         }
     }
@@ -1290,8 +1333,11 @@ class World {
                this.getChunk(c.cx, c.cz + 1) && this.getChunk(c.cx, c.cz - 1);
     }
 
-    update(px, pz, budgets = {}) {
+    update(px, pz, budgets = {}, dt = 0) {
         this.updateFallingSand();
+        // Física de gravidade do cascalho (dt em segundos; 0 em chamadas sem
+        // simulação, onde a queda apenas não avança no tempo).
+        if (this.gravity) this.gravity.update(this, dt);
         const unlimited = budgets.gen === Infinity;
         const t0 = performance.now();
         const genDeadline = t0 + FRAME_BUDGET_MS * 0.45;
@@ -4693,6 +4739,10 @@ const SAVE_KEY = ACTIVE_WORLD.saveKey;
 const saveCodec = createWorldSaveCodec({ version: WORLD_SAVE_VERSION });
 
 function buildSave() {
+    // Blocos de cascalho ainda caindo são assentados no grid antes da
+    // serialização: o save persiste apenas `world.edits`, e o cascalho que
+    // não encaixou vira item dropado, sem se perder no meio da queda.
+    if (world.gravity) world.gravity.settleForSave(world);
     return saveCodec.build({
         seed: SEED,
         gameMode,
@@ -6090,7 +6140,7 @@ function animate() {
         hurtFlash = Math.max(0, hurtFlash - dt * 2);
         hurtEl.style.opacity = GAME_SETTINGS.hurtFlash === 'off' ? '0' : String(hurtFlash);
     }
-    world.update(player.pos.x, player.pos.z);
+    world.update(player.pos.x, player.pos.z, {}, dt);
     // Cama que perdeu o chão (o jogador cavou embaixo dela) desaba: as duas
     // metades somem, cai o item e o renascimento que ela guardava se perde.
     const camasSemApoio = world.takeUnsupportedBeds();
