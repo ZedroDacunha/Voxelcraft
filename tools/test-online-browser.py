@@ -75,7 +75,13 @@ async def main():
         assert light["sun"][2] < light["baseline"][2] < light["shade"][2], light
         assert light["neighbor"] == light["cleared"] == light["baseline"], light
         for base, selected in zip(light["baseline"][:3], light["selected"][:3]):
-            assert abs(selected - (base + (255 - base) * 0.16)) <= 1, light
+            assert abs(selected - (base + (255 - base) * 0.10)) <= 1, light
+        torch = await host.evaluate("""async () => {
+            const { testPlacedTorchRender } = await import('/tools/test-placed-torch-render.mjs');
+            return testPlacedTorchRender();
+        }""")
+        print("Tocha colocada comparada com a da mão:", torch)
+        assert torch["signal"] > 10000 and torch["difference"] < 0.08 and torch["empty"], torch
         rain = await host.evaluate("""async () => {
             const { testRainRender } = await import('/tools/test-rain-render.mjs');
             return testRainRender();
