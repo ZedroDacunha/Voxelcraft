@@ -32,6 +32,7 @@ import {
 import { floorDiv as defaultFloorDiv } from './world-grid.js';
 import { hash2 as defaultHash2 } from './world-math.js';
 import { getWoolTexture, WOOL_PALETTES } from './src/textures/wool-textures.js';
+import { getSheepFaceTexture } from './src/textures/sheep-face-textures.js';
 
 /** Quantas ovelhas cabem no mundo ao mesmo tempo. */
 export const SHEEP_LIMIT = 6;
@@ -817,6 +818,46 @@ export function createWoolVolumeGeometry(THREE, clipped = false) {
     return geometry;
 }
 
+// Piscadas de ~180 ms, com período e fase próprios de cada animal.
+// O relógio é absoluto: não depende do FPS nem gera objetos por quadro.
+export function sheepBlinkFor(at, id) {
+    const period=3.2+defaultHash2(id,17,741)*3.6;
+    const phase=defaultHash2(id,23,743)*period;
+    const t=Math.max(0,at)+phase;
+    const cycle=Math.floor(t/period), local=t-cycle*period;
+    const start=.18+defaultHash2(id,cycle,747)*(period-.55);
+    const p=(local-start)/.18;
+    return p>0&&p<1?Math.sin(Math.PI*p)**.7:0;
+}
+export function sheepGrazeBlink(progress) {
+    // Uma piscada na descida, outra na mordida; não fecha durante todo o pasto.
+    return Math.max(0,1-Math.abs(progress-.18)/.045,1-Math.abs(progress-.52)/.035);
+}
+export function applySheepFacePose(e, at, dt, curious=0, fleeing=false, grazeProgress=-1, hurt=0, forcedBlink=0) {
+    if (!e.lids) return;
+    const blink=Math.max(sheepBlinkFor(at,e.id??0),sheepGrazeBlink(grazeProgress),Math.min(1,hurt*2.4),forcedBlink);
+    for(let i=0;i<e.lids.length;i++) {
+        const lid=e.lids[i], eye=e.eyes[i], pupil=e.pupils[i], glint=e.glints[i];
+        lid.visible=blink>.015;
+        lid.scale.y=.052*Math.max(.001,blink);
+        // Pálpebra desce de cima; olhos permanecem no lugar e não encolhem.
+        lid.position.y=eye.position.y+.026-lid.scale.y*.5;
+        pupil.visible=blink<.65;glint.visible=blink<.32;
+    }
+    const target=fleeing||hurt>.1?-.30:.23*Math.max(0,Math.min(1,curious));
+    const blend=1-Math.exp(-9*Math.max(0,dt));
+    for(const ear of e.ears) {
+        const side=ear.userData.side;
+        ear.rotation.y+=(-side*target-ear.rotation.y)*blend;
+        ear.rotation.x+=((fleeing?.12:0)-ear.rotation.x)*blend;
+    }
+}
+export function applySheepFaceFlash(e, flash) {
+    e.woolMaterial?.emissive.setRGB(flash*.85,flash*.32,flash*.24);
+    if(e.faceMaterials) for(const mat of e.faceMaterials.all)
+        mat.emissive.setRGB(flash*.85,flash*.32,flash*.24);
+}
+
 export function createSheepSystemClass({
     THREE,
     ID,
@@ -856,6 +897,15 @@ export function createSheepSystemClass({
             };
             this.woolVolume = createWoolVolumeGeometry(THREE);
             this.clippedVolume = createWoolVolumeGeometry(THREE, true);
+            // O focinho tem narinas somente na frente (+Z); laterais usam
+            // uma amostra de pele sem marcas, evitando narinas repetidas.
+            this.muzzleVolume = this.clippedVolume.clone();
+            const uv=this.muzzleVolume.attributes.uv, normal=this.muzzleVolume.attributes.normal;
+            for(let i=0;i<uv.count;i++) {
+                const front=normal.getZ(i)>.55;
+                uv.setXY(i,front?uv.getX(i)/1.65:.12+uv.getX(i)*.06,
+                    front?uv.getY(i)/1.65:.85+uv.getY(i)*.05);
+            }
             this.coatMaterials = new Map(SHEEP_COATS.map(coat => [
                 coat.key, new THREE.MeshLambertMaterial({ color: coat.wool, map: getWoolTexture(THREE, coat.key) }),
             ]));
@@ -892,12 +942,32 @@ export function createSheepSystemClass({
          * casco andam juntos, como perna de verdade — antes a caixa girava no
          * próprio centro e o casco ficaria plantado no chão.
          */
-        createModel(coatKey = 'white', { sheared = false, woolMaterial = null } = {}) {
+        faceMaterialsFor(coatKey) {
+            const make=part=>new THREE.MeshLambertMaterial({color:0xffffff,map:getSheepFaceTexture(THREE,coatKey,part)});
+            const face=make('face'),muzzle=make('muzzle'),inner=make('ear');
+            const eye=new THREE.MeshLambertMaterial({color:0x4e4032});
+            const pupil=new THREE.MeshLambertMaterial({color:0x201c19});
+            const glint=new THREE.MeshLambertMaterial({color:0xece6d8});
+            return {face,muzzle,inner,eye,pupil,glint,all:[face,muzzle,inner,eye,pupil,glint]};
+        }
+
+        // Despawn/morte libera só materiais individuais; mapas e moldes
+        // são compartilhados e continuam válidos para o restante do rebanho.
+        removeEntity(entity) {
+            if(this.entities.includes(entity)) {
+                for(const mat of entity.faceMaterials?.all??[]) mat.dispose();
+                entity.woolMaterial?.dispose();
+            }
+            super.removeEntity(entity);
+        }
+
+        createModel(coatKey = 'white', { sheared = false, woolMaterial = null, faceMaterials = null } = {}) {
             const group = new THREE.Group();
             const wool = woolMaterial
                 ?? this.coatMaterials.get(coatKey)
                 ?? this.coatMaterials.get('white');
             const fleeceGeometry = sheared ? this.clippedVolume : this.woolVolume;
+            const face = faceMaterials ?? this.faceMaterialsFor(coatKey);
             const part = (x, y, z, sx, sy, sz, material, name) => {
                 const mesh = this.addPart(group, material, x, y, z, sx, sy, sz);
                 mesh.name = name;
@@ -952,28 +1022,37 @@ export function createSheepSystemClass({
                 return mesh;
             };
 
-            naCabeca(0, 0.8, 0.52, 0.36, 0.32, 0.32, wool, 'skull');
-            if (!sheared) naCabeca(-0.015, 0.982, 0.48, 0.29, 0.136, 0.24, wool, 'topknot');
-            naCabeca(0, 0.73, 0.7, 0.24, 0.16, 0.06, this.materials.skin, 'muzzle');
+            const skull=naCabeca(0,0.8,0.52,0.36,0.32,0.32,face.face,'skull');
+            skull.geometry=this.clippedVolume;
+            if (!sheared) naCabeca(-0.015,0.982,0.48,0.29,0.136,0.24,wool,'topknot');
+            // Centro histórico do focinho preservado para a mordida.
+            const muzzle=naCabeca(0,.73,.7,.25,.146,.105,face.muzzle,'muzzle');
+            muzzle.geometry=this.muzzleVolume;
+            const jaw=naCabeca(0,.665,.68,.212,.052,.113,face.face,'jaw');
+            jaw.geometry=this.clippedVolume;
 
-            const eyes = [];
-            const glints = [];
-            for (const side of [1, -1]) {
-                eyes.push(naCabeca(side * 0.11, 0.85, 0.69, 0.06, 0.06, 0.03, this.materials.eye, 'eye'));
-                // O brilho fica no canto de cima do olho, do mesmo lado.
-                glints.push(naCabeca(side * 0.095, 0.87, 0.705, 0.02, 0.02, 0.02, this.materials.glint, 'glint'));
+            const eyes=[],glints=[],pupils=[],lids=[];
+            for(const side of [1,-1]) {
+                const eye=naCabeca(side*.117,.85,.683,.074,.056,.026,face.eye,'eye');
+                const pupil=naCabeca(side*.117,.85,.698,.053,.021,.008,face.pupil,'pupil');
+                const glint=naCabeca(side*.105,.861,.704,.014,.012,.006,face.glint,'glint');
+                const lid=naCabeca(side*.117,.876,.708,.079,.052,.008,face.face,'eyelid');
+                lid.visible=false;
+                eyes.push(eye);pupils.push(pupil);glints.push(glint);lids.push(lid);
             }
 
-            // Orelhas: deitadas para os lados e caídas. É a diferença de leitura
-            // mais barata entre a ovelha e qualquer outro bicho de caixa.
-            const ears = [1, -1].map(side => {
-                const ear = naCabeca(side * 0.26, 0.8, 0.48, 0.28, 0.07, 0.12, wool, 'ear');
-                ear.rotation.z = -side * 0.34;
-                // A pose de repouso fica guardada: o tremor de orelha da vida
-                // parada soma em cima dela, sem perder a orelha caída. O lado
-                // também, para o golpe deitar as duas.
-                ear.userData.baseZ = ear.rotation.z;
-                ear.userData.side = side;
+            // Pivô na raiz da orelha: orelha inteira e forro giram juntos.
+            // Mantém o nome ear como filho direto da cabeça e baseZ do tremor.
+            const ears=[1,-1].map(side=>{
+                const ear=new THREE.Group();ear.name='ear';
+                ear.position.set(side*.135,.8-SHEEP_NECK_Y,.48-SHEEP_NECK_Z);
+                head.add(ear);
+                const outer=this.addPart(ear,wool,side*.125,0,0,.28,.075,.13);
+                outer.name='ear-shell';outer.geometry=this.clippedVolume;
+                const inner=this.addPart(ear,face.inner,side*.135,.002,.062,.21,.051,.016);
+                inner.name='ear-inner';inner.geometry=this.clippedVolume;
+                ear.rotation.z=-side*.34;
+                ear.userData.baseZ=ear.rotation.z;ear.userData.side=side;
                 return ear;
             });
 
@@ -998,7 +1077,7 @@ export function createSheepSystemClass({
                 : part(0, tailY, -0.49, 0.17, 0.18, 0.18, wool, 'tail');
 
             return {
-                group, head, neck, ruff, tufts, eyes, glints, ears, legs, tail,
+                group, head, neck, ruff, tufts, eyes, glints, pupils, lids, ears, legs, tail, muzzle, jaw, faceMaterials: face,
                 // Base da respiração: a lã sobe e desce em cima destes valores.
                 body: torso, bodyY: body.y, tailY,
                 coat: coatKey, sheared, woolMaterial: wool,
@@ -1076,7 +1155,7 @@ export function createSheepSystemClass({
         setSheared(entity, sheared, at) {
             const where = { x: entity.x, y: entity.visualY, z: entity.z, rot: entity.group.rotation.y };
             this.world.scene.remove(entity.group);
-            const model = this.createModel(entity.coat, { sheared, woolMaterial: entity.woolMaterial });
+            const model = this.createModel(entity.coat, { sheared, woolMaterial: entity.woolMaterial, faceMaterials: entity.faceMaterials });
             model.group.position.set(where.x, where.y, where.z);
             model.group.rotation.y = where.rot;
             this.world.scene.add(model.group);
@@ -1355,7 +1434,11 @@ export function createSheepSystemClass({
                 cooldown: SHEEP_HIT_COOLDOWN,
                 knockback: SHEEP_KNOCKBACK,
                 // Ovelha que leva golpe corre para longe levando o bando.
-                onHurt: entity => this.flee(entity, at, origin),
+                onHurt: entity => {
+                    this.flee(entity, at, origin);
+                    applySheepFaceFlash(entity,1);
+                    applySheepFacePose(entity,at,0,0,true,-1,1);
+                },
                 // Sem vida: solta o que tinha (lã, se ainda tiver velo, e carne).
                 dropsFor: entity => sheepDropsFor({
                     coat: entity.coat,
@@ -1401,9 +1484,10 @@ export function createSheepSystemClass({
                     e.group.position.set(e.x, e.visualY, e.z);
                     // O clarão do golpe continua apagando enquanto o corpo cai:
                     // congelado, ele deixaria o cadáver aceso por 0,8 s.
-                    if (e.woolMaterial) {
-                        const clarao = hurtFlashFor(e.hurtUntil, at, SHEEP_HURT_FLASH);
-                        e.woolMaterial.emissive.setRGB(clarao * 0.85, clarao * 0.32, clarao * 0.24);
+                    const clarao = hurtFlashFor(e.hurtUntil, at, SHEEP_HURT_FLASH);
+                    if(!pose.done) {
+                        applySheepFaceFlash(e,clarao);
+                        applySheepFacePose(e,at,dt,0,true,-1,clarao,1);
                     }
                     continue;
                 }
@@ -1629,9 +1713,9 @@ export function createSheepSystemClass({
                 // Clarão do golpe: a lã dela acende por um instante. Como o
                 // material é só dela, quem pisca é a ovelha que levou o golpe.
                 const clarao = hurtFlashFor(e.hurtUntil, at, SHEEP_HURT_FLASH);
-                if (e.woolMaterial) {
-                    e.woolMaterial.emissive.setRGB(clarao * 0.85, clarao * 0.32, clarao * 0.24);
-                }
+                applySheepFaceFlash(e,clarao);
+                applySheepFacePose(e,at,dt,e.lookAmount,fugindo,
+                    pastando?e.grazeT/e.grazeFor:-1,clarao);
 
                 e.group.position.set(e.x, e.visualY, e.z);
                 e.group.rotation.y = e.heading;
