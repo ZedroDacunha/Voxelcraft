@@ -46,6 +46,7 @@ import { createZombieVisibilitySystem, createZombiePopulationSystem, updateZombi
 import { createMesher } from '../world/world-mesher.js';
 import { rebuildSkyLightColumn } from '../world/world-lighting.js';
 import { createFallingBlocksSystem } from '../world/world-falling-blocks.js';
+import { isGravityBlock } from '../world/world-catalog.js';
 import { itemRenderMode } from '../../world-block-icons.js';
 import { FACES, faceNaBordaDaCelula } from '../../world-faces.js';
 import { HELD_BED, bedHandGeometry } from '../../world-bed-hand.js';
@@ -333,12 +334,6 @@ class World {
         this.lightSourceChunks = new Set();
         this.lastLightMs = 0;
         this.lastMeshMs = 0;
-        this.sandQueue = [];
-        this.queuedSand = new Set();
-        this.animatedSandTargets = new Set();
-        this.animatedSandByKey = new Map();
-        this.fallingSandAnimations = [];
-        this.nextSandStepAt = 0;
         // Camas que perderam o chão. O `setBlock` só anota; quem derruba a peça
         // (item, som, ponto de renascimento) é a camada de cima, no laço.
         this.unsupportedBeds = [];
@@ -354,18 +349,26 @@ class World {
         this.createTerrainWorker();
         const atlas = createAtlasTexture();
         this.material = new THREE.MeshLambertMaterial({ map: atlas });
-        this.sandFallGeometry = buildCubeGeo(BLOCKS[ID.SAND].tiles, 1);
-        // Física de gravidade do cascalho. Reutiliza a geometria e o material
-        // compartilhados (zero vazamento); o som, o item dropado e o empurrão
-        // de entidades são callbacks que conectam ao resto do jogo.
         this.gravity = createFallingBlocksSystem({
-            THREE, BLOCKS, ID, WORLD_HEIGHT,
-            buildCubeGeo, material: this.material,
-            playSound: name => audio.play(name, { rate: stepPitch() }),
-            spawnDrop: (x, y, z) => spawnItemEntity(ID.GRAVEL, 1,
+            THREE, BLOCKS, ID, WORLD_HEIGHT, buildCubeGeo, material: this.material,
+            playSound: (name, opts) => audio.play(name, opts),
+            spawnDrop: (x, y, z, type) => spawnItemEntity(type, 1,
                 new THREE.Vector3(x + 0.5, y + 0.5, z + 0.5),
                 new THREE.Vector3(0, 0.12, 0), 0.35),
-            onLanded: (world, x, y, z) => this.pushEntitiesOutOf(x, y, z),
+            onLanded: (w, x, y, z) => this.pushEntitiesOutOf(x, y, z),
+            onImpact: (w, x, y, z, type, strength) => breakParticles.spawn(x, y, z, type,
+                { count: 4 + Math.round(8 * strength), speed: 0.5 + strength, impact: true }),
+            onWaterEntry: (w, x, y, z) => breakParticles.spawn(x + 0.5, y, z + 0.5, null,
+                { color: 0x9bcbd8, count: 4, spread: 0.45, speed: 0.35 }),
+            remesh: (w, x, y, z) => this.remeshGranular(x, z),
+            sampleLight: (w, x, y, z, mesh) => {
+                const c = this.getChunk(floorDiv(x, CHUNK_SIZE), floorDiv(z, CHUNK_SIZE));
+                if (!c) return;
+                const i = idx(x - c.cx * CHUNK_SIZE, y, z - c.cz * CHUNK_SIZE);
+                const sky = c.skyLight[i] / 15, local = c.blockLight[i] / 15;
+                const shade = Math.max(0.18 + sky * 0.82, 0.18 + Math.min(BLOCK_LIGHT_MAX, local * BLOCK_LIGHT_GAIN) * 0.82);
+                mesh.material.color.setRGB(shade * (1 + local * 0.2), shade, shade * (1 - local * 0.15));
+            },
         });
         this.chunkMaterial = new THREE.MeshLambertMaterial({ map: atlas, vertexColors: true });
         this.cutoutMaterial = new THREE.MeshLambertMaterial({
@@ -664,7 +667,6 @@ class World {
         const lx = x - cx * CHUNK_SIZE, lz = z - cz * CHUNK_SIZE;
         const i = idx(lx, y, lz);
         const oldType = chunk.data[i];
-        if (oldType === ID.SAND && type !== ID.SAND) this.cancelFallingSand(x, y, z);
         chunk.data[i] = type;
         if (oldType !== type) {
             this.sightRevision++;
@@ -682,14 +684,18 @@ class World {
         if ((BLOCKS[oldType]?.light ?? 0) !== (BLOCKS[type]?.light ?? 0) || oldType === ID.FURNACE || type === ID.FURNACE) {
             this.refreshLightSourceChunk(cx, cz, chunk);
         }
-        if (type === ID.SAND) this.queueFallingSand(x, y, z);
-        // Cascalho com gravidade: o bloco colocado no ar/água e a coluna acima
-        // (que perdeu o apoio ao ser quebrada/alterada) entram na fila escalonada.
-        if (type === ID.GRAVEL) this.gravity?.scheduleGravityCheck(this, x, y, z);
+        if (this.gravity && !onlineGuest && oldType !== type) {
+            if (isGravityBlock(type)) this.gravity.scheduleGravityCheck(this, x, y, z);
+            if (!this.gravity.isSolidSupport(type)) this.gravity.scheduleGravityCheck(this, x, y + 1, z);
+            if (type === 0 || !this.gravity.isSolidSupport(type)) {
+                this.gravity.scheduleGravityCheck(this, x - 1, y, z);
+                this.gravity.scheduleGravityCheck(this, x + 1, y, z);
+                this.gravity.scheduleGravityCheck(this, x, y, z - 1);
+                this.gravity.scheduleGravityCheck(this, x, y, z + 1);
+            }
+        }
         if (type !== oldType && (type === 0 || BLOCKS[type]?.solid === false) && y + 1 < WORLD_HEIGHT) {
-            this.queueFallingSand(x, y + 1, z);
-            this.gravity?.scheduleGravityCheck(this, x, y + 1, z);
-            // Areia desce; cama **desaba**. A célula daqui pra cima perdeu o
+            // A cama **desaba**. A célula daqui pra cima perdeu o
             // apoio, e a cama não fica no ar: entra na fila para o laço do jogo
             // tirar as duas metades, soltar o item e esquecer o renascimento.
             const acima = this.getBlock(x, y + 1, z);
@@ -722,126 +728,35 @@ class World {
         return perdidas;
     }
 
-    queueFallingSand(x, y, z) {
-        if (y <= 0 || y >= WORLD_HEIGHT) return;
-        const key = `${x},${y},${z}`;
-        if (this.queuedSand.has(key)) return;
-        this.queuedSand.add(key);
-        this.sandQueue.push({ x, y, z, key });
+    // Reconstrói a malha visível no mesmo frame da troca entidade/voxel.
+    remeshGranular(x, z) {
+        const cx = floorDiv(x, CHUNK_SIZE), cz = floorDiv(z, CHUNK_SIZE);
+        const lx = x - cx * CHUNK_SIZE, lz = z - cz * CHUNK_SIZE;
+        const chunk = this.getChunk(cx, cz);
+        if (chunk?.mesh) this.meshChunk(chunk);
+        const dx = lx === 0 ? -1 : lx === CHUNK_SIZE - 1 ? 1 : 0;
+        const dz = lz === 0 ? -1 : lz === CHUNK_SIZE - 1 ? 1 : 0;
+        if (dx) { const c = this.getChunk(cx + dx, cz); if (c?.mesh) this.meshChunk(c); }
+        if (dz) { const c = this.getChunk(cx, cz + dz); if (c?.mesh) this.meshChunk(c); }
+        if (dx && dz) { const c = this.getChunk(cx + dx, cz + dz); if (c?.mesh) this.meshChunk(c); }
     }
 
-    cancelFallingSand(x, y, z) {
-        const key = `${x},${y},${z}`;
-        const animation = this.animatedSandByKey.get(key);
-        if (!animation) return;
-        this.animatedSandByKey.delete(key);
-        this.animatedSandTargets.delete(key);
-        this.scene.remove(animation.mesh);
-        const index = this.fallingSandAnimations.indexOf(animation);
-        if (index !== -1) this.fallingSandAnimations.splice(index, 1);
-        const chunk = this.getChunk(floorDiv(x, CHUNK_SIZE), floorDiv(z, CHUNK_SIZE));
-        if (chunk) this.dirty.add(chunk);
-    }
-
-    updateFallingSand() {
-        const now = performance.now();
-        for (let i = this.fallingSandAnimations.length - 1; i >= 0; i--) {
-            const animation = this.fallingSandAnimations[i];
-            const progress = Math.min(1, (now - animation.startedAt) / animation.duration);
-            const eased = progress * progress * (3 - 2 * progress);
-            animation.mesh.position.y = animation.startY + (animation.targetY - animation.startY) * eased;
-            if (progress < 1) continue;
-
-            this.scene.remove(animation.mesh);
-            this.fallingSandAnimations.splice(i, 1);
-            this.animatedSandByKey.delete(animation.key);
-            this.animatedSandTargets.delete(animation.key);
-            const chunk = this.getChunk(floorDiv(animation.x, CHUNK_SIZE), floorDiv(animation.z, CHUNK_SIZE));
-            if (chunk) this.dirty.add(chunk);
-            this.queueFallingSand(animation.x, animation.targetBlockY, animation.z);
-            this.queueFallingSand(animation.x, animation.sourceY + 1, animation.z);
-        }
-
-        if (now < this.nextSandStepAt) return;
-        this.nextSandStepAt = now + 80;
-        for (let starts = 0; starts < 2 && this.sandQueue.length; starts++) {
-            const cell = this.sandQueue.pop();
-            this.queuedSand.delete(cell.key);
-            if (this.getBlock(cell.x, cell.y, cell.z) !== ID.SAND) continue;
-            if (this.animatedSandTargets.has(cell.key)) continue;
-
-            const cx = floorDiv(cell.x, CHUNK_SIZE), cz = floorDiv(cell.z, CHUNK_SIZE);
-            if (!this.getChunk(cx, cz)) continue;
-            const passThrough = [];
-            let targetY = cell.y;
-            while (targetY > 1) {
-                const belowType = this.getBlock(cell.x, targetY - 1, cell.z);
-                if (belowType === 0) { targetY--; continue; }
-                const belowBlock = BLOCKS[belowType];
-                if (belowBlock?.solid === false) {
-                    passThrough.push({ y: targetY - 1, type: belowType });
-                    targetY--;
-                    continue;
-                }
-                break;
-            }
-            if (targetY === cell.y) continue;
-
-            if (!this.setBlock(cell.x, cell.y, cell.z, 0)) continue;
-            for (const displaced of passThrough) {
-                if (!this.setBlock(cell.x, displaced.y, cell.z, 0)) continue;
-                if (WaterSystem.isBlock(displaced.type)) {
-                    this.water.activate(this, cell.x, displaced.y, cell.z);
-                    continue;
-                }
-                const droppedId = BLOCKS[displaced.type]?.drop;
-                if (droppedId && ITEMS[droppedId]) {
-                    spawnItemEntity(droppedId, 1,
-                        new THREE.Vector3(cell.x + 0.5, displaced.y + 0.5, cell.z + 0.5),
-                        new THREE.Vector3(0, 0.12, 0), 0.35);
-                }
-            }
-            if (this.setBlock(cell.x, targetY, cell.z, ID.SAND)) {
-                const key = `${cell.x},${targetY},${cell.z}`;
-                const mesh = new THREE.Mesh(this.sandFallGeometry, this.material);
-                mesh.position.set(cell.x + 0.5, cell.y + 0.5, cell.z + 0.5);
-                this.scene.add(mesh);
-                const animation = {
-                    x: cell.x, z: cell.z, sourceY: cell.y, targetBlockY: targetY,
-                    key, mesh, startedAt: now,
-                    duration: Math.min(1.25, 0.42 + Math.sqrt(cell.y - targetY) * 0.13),
-                    startY: cell.y + 0.5, targetY: targetY + 0.5,
-                };
-                this.fallingSandAnimations.push(animation);
-                this.animatedSandTargets.add(key);
-                this.animatedSandByKey.set(key, animation);
-            } else {
-                this.setBlock(cell.x, cell.y, cell.z, ID.SAND);
-            }
-        }
-    }
-
-    /**
-     * Quando um cascalho solidifica onde há um jogador ou criatura, empurra o
-     * sufocado para cima/lado em vez de travá-lo dentro do bloco. O cascalho
-     * não preenche a cela o suficiente para matar, mas aciona um pequeno
-     * pulo de descompressão (evitando o travamento AABB).
-     */
     pushEntitiesOutOf(x, y, z) {
         // Jogador dentro do voxel solidificado: sobe para o topo dele.
         if (intersectsPlayer(x, y, z)) {
             if (player.pos.y + player.height > y) {
-                player.pos.y = y + 0.01;
+                unstickInWorld(this, player.pos, player.height, PLAYER_RADIUS);
                 player.vel.y = Math.max(player.vel.y, 0);
             }
         }
         // Criaturas (mobofins): knockback horizontal + sobe se preciso.
-        if (creatureSystem) {
-            for (const e of creatureSystem.entities) {
+        for (const system of [creatureSystem, sheepSystem]) {
+            if (!system) continue;
+            for (const e of system.entities) {
                 const rx = e.x - (x + 0.5), rz = e.z - (z + 0.5);
-                if (Math.abs(rx) < 0.9 && Math.abs(rz) < 0.9 && e.y < y + 1) {
-                    creatureSystem.pushAway(e, rx, rz, 1, 0.3);
-                    e.y = Math.max(e.y, y + 0.01);
+                if (Math.abs(rx) < 0.9 && Math.abs(rz) < 0.9 && e.y < y + 1 && e.y + 1.5 > y) {
+                    system.pushAway(e, rx || 0.1, rz, 0.6, 0.3);
+                    if (!this.isSolidForPhysics(x, y + 1, z)) e.y = Math.max(e.y, y + 1.01);
                 }
             }
         }
@@ -880,8 +795,6 @@ class World {
                 if (BLOCKS[t]?.light > 0 || (t === ID.FURNACE && furnaces.get(`${x},${y},${z}`)?.burn > 0)) {
                     hasEditedLightSource = true;
                 }
-                if (t === ID.SAND) this.queueFallingSand(x, y, z);
-                if (t === 0 && y + 1 < WORLD_HEIGHT) this.queueFallingSand(x, y + 1, z);
                 if (t !== 0) {
                     if (y > chunk.maxY) chunk.maxY = y;
                 }
@@ -894,6 +807,14 @@ class World {
         }
         this.blockedDirtySize = -1;
         this.chunks.set(key, chunk);
+        // Apenas edições persistidas, nunca voxels naturais gerados pelo worker.
+        if (this.gravity && ed && !onlineGuest) for (const [i, t] of ed) {
+            const y = Math.floor(i / (CHUNK_SIZE * CHUNK_SIZE));
+            const x = chunk.cx * CHUNK_SIZE + i % CHUNK_SIZE;
+            const z = chunk.cz * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE) % CHUNK_SIZE;
+            if (isGravityBlock(t)) this.gravity.scheduleGravityCheck(this, x, y, z);
+            if (!this.gravity.isSolidSupport(t)) this.gravity.scheduleGravityCheck(this, x, y + 1, z);
+        }
         this.rain?.ceilings.invalidateChunk(chunk.cx, chunk.cz);
         this.sightRevision++;
         this.lastChunk = chunk;
@@ -1067,7 +988,6 @@ class World {
                 for (let lx = 0; lx < CS; lx++) {
                     const t = data[lx + lz * CS + y * CS2];
                     if (t === 0) continue;
-                    if (t === ID.SAND && this.animatedSandTargets.size > 0 && this.animatedSandTargets.has(`${chunk.cx * CS + lx},${y},${chunk.cz * CS + lz}`)) continue;
                     const block = BLOCKS[t];
                     if (block.render === 'instanced') continue;
                     if (block.render === 'torch') {
@@ -1274,11 +1194,7 @@ class World {
     unloadFar(pcx, pcz) {
         for (const [key, c] of this.chunks) {
             if (Math.max(Math.abs(c.cx - pcx), Math.abs(c.cz - pcz)) > RENDER_DISTANCE + 2) {
-                for (const animation of [...this.fallingSandAnimations]) {
-                    if (floorDiv(animation.x, CHUNK_SIZE) === c.cx && floorDiv(animation.z, CHUNK_SIZE) === c.cz) {
-                        this.cancelFallingSand(animation.x, animation.targetBlockY, animation.z);
-                    }
-                }
+                if (this.gravity?._falling.some(b => floorDiv(b.x, CHUNK_SIZE) === c.cx && floorDiv(b.z, CHUNK_SIZE) === c.cz)) this.gravity.settleForSave(this);
                 if (c.torchModels) this.placedTorches.remove(c);
                 if (c.mesh) {
                     this.scene.remove(c.mesh);
@@ -1315,10 +1231,7 @@ class World {
     }
 
     update(px, pz, budgets = {}, dt = 0) {
-        this.updateFallingSand();
-        // Física de gravidade do cascalho (dt em segundos; 0 em chamadas sem
-        // simulação, onde a queda apenas não avança no tempo).
-        if (this.gravity) this.gravity.update(this, dt);
+        if (this.gravity && !onlineGuest) this.gravity.update(this, dt);
         const unlimited = budgets.gen === Infinity;
         const t0 = performance.now();
         const genDeadline = t0 + FRAME_BUDGET_MS * 0.45;
@@ -4721,9 +4634,7 @@ const SAVE_KEY = ACTIVE_WORLD.saveKey;
 const saveCodec = createWorldSaveCodec({ version: WORLD_SAVE_VERSION });
 
 function buildSave() {
-    // Blocos de cascalho ainda caindo são assentados no grid antes da
-    // serialização: o save persiste apenas `world.edits`, e o cascalho que
-    // não encaixou vira item dropado, sem se perder no meio da queda.
+    // Assenta os dois tipos granulares antes de serializar as edições.
     if (world.gravity) world.gravity.settleForSave(world);
     return saveCodec.build({
         seed: SEED,

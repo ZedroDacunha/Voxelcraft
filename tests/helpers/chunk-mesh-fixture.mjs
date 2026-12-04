@@ -30,7 +30,7 @@ export function meshBytes(seed) {
     const world = worldFixture(bindings, declarations);
     const cx = seed === 42 ? -1 : 2, cz = -1;
     Object.assign(world, { scene: new THREE.Scene(), meshScratch: {}, water: new WaterSystem(null),
-        animatedSandTargets: new Set(), blockFacings: new orientation.BlockFacingStore() });
+        blockFacings: new orientation.BlockFacingStore() });
     const { Chunk, generator } = new Function('TerrainGenerator', 'CHUNK_SIZE', 'WORLD_HEIGHT', 'WATER_LEVEL', 'ID', 'seed', 'BIOME', 'TREE_CHANCE_FOREST', 'TREE_CHANCE_PLAINS',
         section('const TERRAIN_CONFIG', 'const worldClouds') + '\nreturn { Chunk, generator: new TerrainGenerator(seed, TERRAIN_CONFIG) };'
     )(TerrainGenerator, CHUNK_SIZE, WORLD_HEIGHT, 26, ID, seed, BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS);
@@ -56,7 +56,8 @@ export function meshBytes(seed) {
     const key = x => `${cx * CHUNK_SIZE + x},${y},${cz * CHUNK_SIZE + 6}`;
     furnaces.set(key(12), { burn: 15 });
     openChests.add(key(13));
-    if (seed !== 42) world.animatedSandTargets.add(key(11));
+    // Entidade cadente ocupa o lugar visual; a célula estática de origem é ar.
+    if (seed !== 42) set(11, 0, 6, 0);
     chunk.maxY = Math.max(chunk.maxY, y + 1);
     let torchCells;
     world.placedTorches = { sync(c, cells) { assert.equal(c, chunk); torchCells = cells; } };
@@ -65,6 +66,14 @@ export function meshBytes(seed) {
 
     const bytes = [];
     const { geometry } = chunk.mesh;
+    // A face direita da areia restante deve existir quando a vizinha se desprende.
+    const pos = geometry.attributes.position, norm = geometry.attributes.normal;
+    let exposed = 0;
+    for (let i = 0; i < pos.count; i++) {
+        if (pos.getX(i) === 11 && pos.getY(i) >= y && pos.getY(i) <= y + 1 &&
+            pos.getZ(i) >= 6 && pos.getZ(i) <= 7 && norm.getX(i) === 1) exposed++;
+    }
+    assert.equal(exposed, seed === 137 ? 4 : 0, 'face de contato da areia após desprendimento');
     bytes.push(Buffer.from(JSON.stringify(geometry.groups) + '\n'));
     for (const [name, attr] of Object.entries({ ...geometry.attributes, index: geometry.index })) {
         const a = attr.array;
