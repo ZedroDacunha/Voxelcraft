@@ -14,4 +14,4 @@ O pool reaproveita meshes e geometrias por tipo e o teto de 96 impede que a fila
 
 ## Validação
 
-Testes de pilhas mistas, drops e save foram acrescentados em tests/gravel-gravity.test.mjs. Revisão visual e validação completa pela CI são necessárias antes do merge.
+Testes de pilhas mistas, drops, save, suporte opaco, velocidade terminal, entrada na água e assentamento foram acrescentados em tests/gravel-gravity.test.mjs. O teste de malha da semente 137 passou a representar a origem desocupada da areia, verifica a face vizinha exposta e usa um snapshot SHA-256; a semente 42 mantém a referência binária original. Revisão visual e validação completa pela CI são necessárias antes do merge.

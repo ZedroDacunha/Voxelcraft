@@ -199,6 +199,9 @@ test('gravidade acelera até a velocidade terminal (não ultrapassa o limite)', 
     gravity.scheduleGravityCheck(world, 0, 60, 0);
     step(0.06);
     assert.equal(gravity.activeCount, 1);
+    const initial = gravity._falling[0].vy;
+    step(0.05);
+    assert.ok(Math.abs(gravity._falling[0].vy - initial + FALLING_BLOCK_GRAVITY * 0.05) < 1e-6);
     let observed = 0;
     for (let i = 0; i < 30; i++) {
         step(0.05);

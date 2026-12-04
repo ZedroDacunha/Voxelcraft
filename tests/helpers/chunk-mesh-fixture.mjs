@@ -66,6 +66,14 @@ export function meshBytes(seed) {
 
     const bytes = [];
     const { geometry } = chunk.mesh;
+    // A face direita da areia restante deve existir quando a vizinha se desprende.
+    const pos = geometry.attributes.position, norm = geometry.attributes.normal;
+    let exposed = 0;
+    for (let i = 0; i < pos.count; i++) {
+        if (pos.getX(i) === 11 && pos.getY(i) >= y && pos.getY(i) <= y + 1 &&
+            pos.getZ(i) >= 6 && pos.getZ(i) <= 7 && norm.getX(i) === 1) exposed++;
+    }
+    assert.equal(exposed, seed === 137 ? 4 : 0, 'face de contato da areia após desprendimento');
     bytes.push(Buffer.from(JSON.stringify(geometry.groups) + '\n'));
     for (const [name, attr] of Object.entries({ ...geometry.attributes, index: geometry.index })) {
         const a = attr.array;
