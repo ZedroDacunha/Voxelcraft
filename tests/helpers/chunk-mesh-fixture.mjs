@@ -14,6 +14,7 @@ import { chunkKey, idx } from '../../world-grid.js';
 import { NO_SHAPES, doorPartShape, variantTile } from '../../src/world/world-geometry.js';
 import { ACTIVE_FURNACE_LIGHT, BLOCK_LIGHT_GAIN, BLOCK_LIGHT_MAX, BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS } from '../../src/world/world-constants.js';
 import { section, worldFixture } from './world-fixture.mjs';
+import { sandConnectionMaskAt } from '../../src/world/world-mesher.js';
 
 const { BLOCKS, ID } = catalog;
 const WaterSystem = createWaterSystemClass({ THREE, BLOCKS, ID, WORLD_HEIGHT });
@@ -21,7 +22,7 @@ const declarations = [
     section('const TERRAIN_CONFIG', 'const worldClouds'),
 ].join('\n');
 
-export function meshBytes(seed) {
+export function meshBytes(seed, { inspectGeometry = null } = {}) {
     const furnaces = new Map(), openChests = new Set();
     const bindings = { ...catalog, ...orientation, ...buffers, THREE, WaterSystem, TerrainGenerator,
         FACES, faceNaBordaDaCelula, hash2, bedColor, bedPart, bedShapes, woodDoorShape, furnaces, openChests,
@@ -30,7 +31,7 @@ export function meshBytes(seed) {
     const world = worldFixture(bindings, declarations);
     const cx = seed === 42 ? -1 : 2, cz = -1;
     Object.assign(world, { scene: new THREE.Scene(), meshScratch: {}, water: new WaterSystem(null),
-        blockFacings: new orientation.BlockFacingStore() });
+        blockFacings: new orientation.BlockFacingStore(), sandConnectionMaskAt });
     const { Chunk, generator } = new Function('TerrainGenerator', 'CHUNK_SIZE', 'WORLD_HEIGHT', 'WATER_LEVEL', 'ID', 'seed', 'BIOME', 'TREE_CHANCE_FOREST', 'TREE_CHANCE_PLAINS',
         section('const TERRAIN_CONFIG', 'const worldClouds') + '\nreturn { Chunk, generator: new TerrainGenerator(seed, TERRAIN_CONFIG) };'
     )(TerrainGenerator, CHUNK_SIZE, WORLD_HEIGHT, 26, ID, seed, BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS);
@@ -66,6 +67,7 @@ export function meshBytes(seed) {
 
     const bytes = [];
     const { geometry } = chunk.mesh;
+    inspectGeometry?.(geometry);
     // A face direita da areia restante deve existir quando a vizinha se desprende.
     const pos = geometry.attributes.position, norm = geometry.attributes.normal;
     let exposed = 0;
@@ -76,6 +78,9 @@ export function meshBytes(seed) {
     assert.equal(exposed, seed === 137 ? 4 : 0, 'face de contato da areia após desprendimento');
     bytes.push(Buffer.from(JSON.stringify(geometry.groups) + '\n'));
     for (const [name, attr] of Object.entries({ ...geometry.attributes, index: geometry.index })) {
+        // O golden histórico verifica todos os atributos anteriores byte a
+        // byte. A nova máscara é verificada separadamente em sand-connection.
+        if(name==='sandConnection')continue;
         const a = attr.array;
         bytes.push(Buffer.from(`${name}:${a.constructor.name}:${attr.itemSize}:${a.length}\n`),
             Buffer.from(a.buffer, a.byteOffset, a.byteLength));

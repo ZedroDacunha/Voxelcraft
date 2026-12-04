@@ -6,6 +6,69 @@
 // Extraídos de `src/core/game.js` para o fatiamento do subsistema de malhas
 // (`src/world/`). A aparência da malha não muda: o mesmo canto, a mesma UV.
 
+import { ID,BLOCKS,TILE,ATLAS_COLUMNS,ATLAS_ROWS,atlasUV } from '../../world-catalog.js';
+import { SAND_EDGE_BITS,SAND_MASK_COLUMNS,getSandMaskTexture } from '../textures/block-textures.js';
+
+const SAND_NEIGHBORS=Object.freeze([
+    [0,-1,SAND_EDGE_BITS.N],[0,1,SAND_EDGE_BITS.S],[1,0,SAND_EDGE_BITS.E],[-1,0,SAND_EDGE_BITS.W],
+    [1,-1,SAND_EDGE_BITS.NE],[-1,-1,SAND_EDGE_BITS.NW],[1,1,SAND_EDGE_BITS.SE],[-1,1,SAND_EDGE_BITS.SW],
+]);
+export function sandConnectionEligible(type) {
+    return type===ID.GRASS||type===ID.DIRT||type===ID.GRAVEL||type===ID.STONE;
+}
+function exposed(type) {return type===0||BLOCKS[type]?.opaque===false;}
+/** Low byte: same level. High byte: sand one voxel above. */
+export function sandConnectionMaskAt(blockAt,x,y,z,type=blockAt(x,y,z)) {
+    if(!sandConnectionEligible(type)||!exposed(blockAt(x,y+1,z)))return 0;
+    let flat=0,raised=0;
+    for(let i=0;i<SAND_NEIGHBORS.length;i++){
+        const [dx,dz,bit]=SAND_NEIGHBORS[i],nx=x+dx,nz=z+dz;
+        const above=blockAt(nx,y+1,nz);
+        if(above===ID.SAND)raised|=bit;
+        else if(exposed(above)&&blockAt(nx,y,nz)===ID.SAND)flat|=bit;
+    }
+    return flat|(raised<<8);
+}
+
+/**
+ * Uma máscara por face, interpolação constante nos quatro vértices.
+ * A amostra do tile SAND usa as mesmas UVs locais/pad que a face superior,
+ * antes de AO, luz de tocha, seleção, fog e transformação de cor.
+ * Não há plano sobreposto, z-fighting, material extra ou draw call.
+ */
+export function configureSandConnection(THREE,material) {
+    const original=material.onBeforeCompile,key=material.customProgramCacheKey();
+    const sand=atlasUV(TILE.SAND,0),texture=getSandMaskTexture(THREE);
+    material.customProgramCacheKey=()=>key+'-sand-connection-v1';
+    material.onBeforeCompile=function(shader,renderer){
+        original.call(this,shader,renderer);
+        shader.uniforms.uSandMask={value:texture};
+        shader.uniforms.uSandAtlasGrid={value:new THREE.Vector2(ATLAS_COLUMNS,ATLAS_ROWS)};
+        shader.uniforms.uSandAtlasCell={value:new THREE.Vector2(sand.u0*ATLAS_COLUMNS,sand.v0*ATLAS_ROWS)};
+        shader.vertexShader=shader.vertexShader.replace('#include <common>',
+            '#include <common>\nattribute float sandConnection;\nvarying float vSandConnection;')
+            .replace('#include <uv_vertex>','#include <uv_vertex>\nvSandConnection = sandConnection;');
+        shader.fragmentShader=shader.fragmentShader.replace('#include <common>',
+            '#include <common>\nuniform sampler2D uSandMask;\nuniform vec2 uSandAtlasGrid;\nuniform vec2 uSandAtlasCell;\nvarying float vSandConnection;')
+            .replace('#include <map_fragment>',`#include <map_fragment>
+                if (vSandConnection > 0.5) {
+                    float sandCode = floor(vSandConnection + 0.5);
+                    float flatMask = mod(sandCode, 256.0);
+                    float raisedMask = floor(sandCode / 256.0);
+                    vec2 localUV = fract(vMapUv * uSandAtlasGrid);
+                    vec2 flatCell = vec2(mod(flatMask, 16.0), floor(flatMask / 16.0));
+                    vec2 raisedCell = vec2(mod(raisedMask, 16.0), floor(raisedMask / 16.0));
+                    float cover = 0.0;
+                    if (flatMask > 0.5) cover = texture2D(uSandMask, (flatCell + localUV) / ${SAND_MASK_COLUMNS}.0).r;
+                    if (raisedMask > 0.5 && cover < 0.5) cover = max(cover, texture2D(uSandMask, (raisedCell + localUV) / ${SAND_MASK_COLUMNS}.0).g);
+                    if (cover > 0.5) {
+                        vec3 sandRGB = texture2D(map, (uSandAtlasCell + localUV) / uSandAtlasGrid).rgb;
+                        diffuseColor.rgb = diffuse * sandRGB;
+                    }
+                }`);
+    };
+}
+
 /**
  * Cria a factory dos construtores de geometria. O THREE e as tabelas de
  * catálogo entram por parâmetro, de modo que o módulo não depende de nenhum
