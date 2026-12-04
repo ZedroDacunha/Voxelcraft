@@ -118,6 +118,31 @@ test('a textura do cascalho tem contraste interno: oclusão, tons médios e real
     assert.ok(estourados === 0, 'não pode ter pixel branco estourado');
 });
 
+test('a textura do cascalho varia entre interior dos seixos e fendas de oclusão', () => {
+    // Diagrama de Voronoi: há duas populações claramente separadas — o interior
+    // dos seixos (mais claro, volume) e as fendas de oclusão entre eles (mais
+    // escuras). Não é ruído cinza espalhado 1×1: existe um hiato entre os dois.
+    const br = (c) => (c[0] + c[1] + c[2]) / 3;
+    const brilhos = [];
+    for (let y = 0; y < TILE_PX; y++) for (let x = 0; x < TILE_PX; x++) {
+        brilhos.push(br(gravelPixel(x, y)));
+    }
+    brilhos.sort((a, b) => a - b);
+    const media = brilhos.reduce((s, v) => s + v, 0) / brilhos.length;
+
+    // Pelo menos 30% dos pixels são "seixo" (acima da média) e 15% são
+    // "fenda" (abaixo de 0.7×a média) — populações distintas.
+    const seixos = brilhos.filter(v => v > media).length;
+    const fendas = brilhos.filter(v => v < media * 0.7).length;
+    assert.ok(seixos / brilhos.length > 0.30, `interior de seixos pequeno: ${(seixos / brilhos.length * 100).toFixed(0)}%`);
+    assert.ok(fendas / brilhos.length > 0.15, `fendas de oclusão poucas: ${(fendas / brilhos.length * 100).toFixed(0)}%`);
+
+    // Hiato: o brilho do 10% mais escuro é bem abaixo do do 10% mais claro.
+    const escuro = brilhos[Math.floor(brilhos.length * 0.10)];
+    const claro = brilhos[Math.floor(brilhos.length * 0.90)];
+    assert.ok(claro - escuro > media * 0.4, `falta hiato seixo/fenda (claro ${claro.toFixed(0)} - escuro ${escuro.toFixed(0)})`);
+});
+
 test('a textura do cascalho se distingue tonal/cromatamente de pedra, terra e areia', () => {
     const media = (read) => {
         let r = 0, g = 0, b = 0, n = 0;
