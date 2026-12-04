@@ -7,7 +7,8 @@ import {
 } from '../world-block-materials.js';
 import { SOUND_RECIPES } from '../world-audio.js';
 import { itemSuggestionNames } from '../world-chat-completion.js';
-import { createTilePixelSource, gravelPixel } from '../src/textures/block-textures.js';
+import { createTilePixelSource, gravelPixel, sandPixel, stonePixel } from '../src/textures/block-textures.js';
+import { soilPixel } from '../world-ground-textures.js';
 import { createTextureTools } from '../src/textures/texture-atlas.js';
 import { TerrainGenerator } from '../world-terrain.js';
 import { CHUNK_SIZE, WORLD_HEIGHT } from '../world-save-settings.js';
@@ -95,6 +96,53 @@ test('a textura do cascalho tem contraste equilibrado com a pedra e a terra', ()
     // alaranjado que a terra — mantém a identidade mineral sem brigar.
     assert.ok(cascalho[0] > cascalho[2], 'o cascalho puxa para o quente (taupe/bege)');
     assert.ok(cascalho[0] > 120 && cascalho[0] < 200, 'não é cinza chapado nem branco');
+});
+
+test('a textura do cascalho tem contraste interno: oclusão, tons médios e realces sem estourar', () => {
+    // Relevo tátil: existem pixels escuros (oclusão de contato/sedimento),
+    // pixels médios (corpo dos seixos) e pixels claros (realce mineral) —
+    // e nenhum pixel estoura o branco puro sob o sol do meio-dia.
+    const br = (c) => c[0] + c[1] + c[2];
+    let min = Infinity, max = -Infinity, soma = 0, n = 0, estourados = 0;
+    for (let y = 0; y < TILE_PX; y++) for (let x = 0; x < TILE_PX; x++) {
+        const c = gravelPixel(x, y);
+        const v = br(c);
+        if (v < min) min = v;
+        if (v > max) max = v;
+        soma += v; n++;
+        if (c[0] >= 250 && c[1] >= 250 && c[2] >= 250) estourados++;
+    }
+    const media = soma / n;
+    assert.ok(min < media * 0.55, `falta oclusão escura (mín ${min.toFixed(0)})`);
+    assert.ok(max > media * 1.4, `falta realce claro (máx ${max.toFixed(0)})`);
+    assert.ok(estourados === 0, 'não pode ter pixel branco estourado');
+});
+
+test('a textura do cascalho se distingue tonal/cromatamente de pedra, terra e areia', () => {
+    const media = (read) => {
+        let r = 0, g = 0, b = 0, n = 0;
+        for (let y = 0; y < TILE_PX; y++) for (let x = 0; x < TILE_PX; x++) {
+            const c = read(x, y); r += c[0]; g += c[1]; b += c[2]; n++;
+        }
+        return [r / n, g / n, b / n];
+    };
+    const cascalho = media((x, y) => gravelPixel(x, y));
+    const pedra = media((x, y) => stonePixel(x, y));
+    const terra = media((x, y) => soilPixel(x, y, 0));
+    const areia = media((x, y) => sandPixel(x, y));
+
+    const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+    // Distinção de pedra: o cascalho é mais quente (R > B) e mais escuro
+    // que a pedra neutra/fria e monolítica.
+    assert.ok(cascalho[0] - cascalho[2] > pedra[0] - pedra[2] + 8, 'mais quente que a pedra');
+    assert.ok(dist(cascalho, pedra) > 20, 'distância tonal suficiente da pedra');
+    // Distinção da terra: menos alaranjado/saturado (a terra é marrom quente).
+    assert.ok(terra[0] - terra[2] > cascalho[0] - cascalho[2] + 8, 'mais quente que o cascalho');
+    assert.ok(dist(cascalho, terra) > 20, 'distância tonal suficiente da terra');
+    // Distinção da areia: a areia é mais clara e mais dourada.
+    assert.ok(areia[0] > cascalho[0] + 20, 'areia mais clara que o cascalho');
+    assert.ok(dist(cascalho, areia) > 20, 'distância tonal suficiente da areia');
 });
 
 // ---- ícone 3D ---------------------------------------------------------------
