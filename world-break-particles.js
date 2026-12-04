@@ -1,7 +1,25 @@
+import { atlasUV, BLOCKS, ID, TILE_PX } from './world-catalog.js';
+
+function gravelFragmentGeometry(cube) {
+    const fragment = cube.clone();
+    const uv = fragment.attributes.uv;
+    const tile = atlasUV(BLOCKS[ID.GRAVEL].tiles.side);
+    // Cada face do cubinho mostra quatro texels de uma região diferente do tile.
+    for (let i = 0; i < uv.count; i++) {
+        const face = Math.floor(i / 4);
+        const x = (0.12 + (face % 3) * 0.29) * TILE_PX;
+        const y = (0.24 + Math.floor(face / 3) * 0.46) * TILE_PX;
+        uv.setXY(i, tile.u0 + (x + 0.5 + 3 * uv.getX(i)) / TILE_PX * tile.uWidth,
+                    tile.v0 + (y + 0.5 + 3 * uv.getY(i)) / TILE_PX * tile.vHeight);
+    }
+    return fragment;
+}
+
 export function createBreakParticleSystem({
     THREE,
     getScene,
     getBlockColor,
+    getTerrainMaterial,
     getImmersionAt,
     isSolidAt = () => false,
     maxParticles = 150,
@@ -13,6 +31,7 @@ export function createBreakParticleSystem({
     const particles = [];
     const geometry = new THREE.BoxGeometry(0.1, 0.1, 0.1);
     const materials = new Map();
+    let gravelGeometry;
 
     // Um material por bloco (quebrar) ou por cor (golpe num bicho): o golpe não
     // tem tipo de bloco, tem cor — a lã da ovelha, o pó do Mofim.
@@ -39,10 +58,12 @@ export function createBreakParticleSystem({
         const scene = getScene();
         if (!scene) return;
 
-        const material = materialFor(blockType, color);
+        const terrain = blockType === ID.GRAVEL && color == null ? getTerrainMaterial?.() : null;
+        const fragment = terrain ? (gravelGeometry ??= gravelFragmentGeometry(geometry)) : geometry;
+        const material = terrain ?? materialFor(blockType, color);
         const total = Math.max(0, Math.min(Math.round(count), maxParticles - particles.length));
         for (let i = 0; i < total; i++) {
-            const mesh = new THREE.Mesh(geometry, material);
+            const mesh = new THREE.Mesh(fragment, material);
             const isBlock = blockType != null;
             const velocity = new THREE.Vector3(
                 (Math.random() - 0.5) * 3 * speed,

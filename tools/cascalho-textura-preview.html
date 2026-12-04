@@ -5,59 +5,48 @@
 <title>Cascalho · Texturas do Voxelcraft</title>
 <style>
   * { box-sizing: border-box }
-  body { margin: 0 auto; padding: 24px; max-width: 980px; background: #19221c; color: #edf0e7; font: 16px/1.5 system-ui,sans-serif }
-  h1 { font-size: 2rem; margin: 0 0 1rem } h2 { font-size: 1.15rem; margin-top: 1.6rem }
-  section { display: flex; flex-wrap: wrap; align-items: start; gap: 16px }
+  body { margin: 0 auto; padding: 24px; max-width: 1060px; background: #19221c; color: #edf0e7; font: 16px/1.5 system-ui,sans-serif }
+  h1 { font-size: 2rem; margin: 0 0 1rem }
+  section { display: flex; flex-wrap: wrap; align-items: start; gap: 12px }
   figure { margin: 0; padding: 12px; background: #263228; border: 1px solid #526552; max-width: 100% }
   canvas { display: block; image-rendering: pixelated; max-width: 100%; height: auto }
-  figcaption { margin-top: 6px; color: #d6dece; font-size: 0.9rem }
+  figcaption { margin-top: 8px; color: #d6dece; font-size: 0.9rem }
 </style>
 <main>
-<h1>Cascalho</h1>
-<p>Diagrama de Voronoi de seixos arredondados, alinhado ao
-<code>GUIA-DE-ARTE.md</code> e no mesmo nível da areia e da grama. Quatro
-camadas: argamassa/saibro de fundo (tons quentes), mosaico denso de seixos
-orgânicos encaixados (Voronoi jittered com <em>wrapping</em> toroidal), volume
-3D e chanfro (oclusão de contato nas fendas + gradiente de luz
-topo-esquerda → base-direita), e granulado fino com pontos de quartzo. Sem
-emendas — as bordas se conectam em ladrilho.</p>
-<section aria-label="Estudo da textura" id="study"></section>
-<h2>Comparação com os materiais do terreno</h2>
-<section aria-label="Comparação de materiais" id="materials"></section>
+<h1>Cascalho de margem de rio</h1>
+<section aria-label="Estudo da textura">
+  <figure><canvas id="tile"></canvas><figcaption>Tile ampliado · 32 × 32 texels</figcaption></figure>
+  <figure><canvas id="mosaic"></canvas><figcaption>Mosaico · 6 × 6 blocos</figcaption></figure>
+  <figure><canvas id="neighbors"></canvas><figcaption>Grama acima, pedra abaixo.<br>Areia à esquerda, terra à direita.</figcaption></figure>
+  <figure><canvas id="icon"></canvas><figcaption>Hotbar · 1:1</figcaption></figure>
+</section>
 </main>
 <script type="module">
-import { ID, TILE, TILE_PX } from '../world-catalog.js';
-import { createTilePixelSource } from '../src/textures/block-textures.js';
+import * as THREE from '../vendor/three/three.module.js';
+import { ID, ITEMS, TILE, TILE_PX, atlasTileRect } from '../world-catalog.js';
 import { createTextureTools } from '../src/textures/texture-atlas.js';
 
-const pixel = createTilePixelSource();
-function sample(parent, label, size, displaySize, read) {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = size;
-    canvas.style.width = displaySize + 'px';
+const atlas = createTextureTools(THREE).createAtlasTexture().image;
+function drawTiles(id, rows, zoom) {
+    const canvas = document.getElementById(id);
+    canvas.width = rows[0].length * TILE_PX;
+    canvas.height = rows.length * TILE_PX;
+    canvas.style.width = canvas.width * zoom + 'px';
     const ctx = canvas.getContext('2d');
-    const image = ctx.createImageData(size, size);
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-        const rgba = read(x, y);
-        if (!rgba) continue;
-        const i = (y * size + x) * 4;
-        image.data.set(rgba, i);
-        image.data[i + 3] = rgba[3] ?? 255;
-    }
-    ctx.putImageData(image, 0, 0);
-    const figure = document.createElement('figure');
-    const caption = document.createElement('figcaption');
-    caption.textContent = label;
-    figure.append(canvas, caption);
-    document.getElementById(parent).append(figure);
+    rows.forEach((row, y) => row.forEach((tile, x) => {
+        if (tile == null) return;
+        const rect = atlasTileRect(tile);
+        ctx.drawImage(atlas, rect.x, rect.y, TILE_PX, TILE_PX,
+            x * TILE_PX, y * TILE_PX, TILE_PX, TILE_PX);
+    }));
 }
-const gravel = (x, y) => pixel(TILE.GRAVEL, x % TILE_PX, y % TILE_PX);
-sample('study', 'Tile · 32 × 32', TILE_PX, 192, gravel);
-sample('study', 'Mosaico · 6 × 6 blocos (valida a emenda)', 6 * TILE_PX, 384, gravel);
-const icon = createTextureTools().spritePixels('block', ID.GRAVEL);
-sample('study', 'Hotbar · ícone 3D nativo', icon.length, icon.length, (x, y) => icon[y][x]);
-for (const [label, tile] of [['Cascalho', TILE.GRAVEL], ['Pedra', TILE.STONE], ['Terra', TILE.DIRT], ['Areia', TILE.SAND], ['Grama', TILE.GRASS_TOP]]) {
-    sample('materials', label, TILE_PX, 128, (x, y) => pixel(tile, x, y));
-}
+drawTiles('tile', [[TILE.GRAVEL]], 6);
+drawTiles('mosaic', Array.from({length: 6}, () => Array(6).fill(TILE.GRAVEL)), 2);
+drawTiles('neighbors', [
+    [null, TILE.GRASS_TOP, null],
+    [TILE.SAND, TILE.GRAVEL, TILE.DIRT],
+    [null, TILE.STONE, null],
+], 2);
+drawTiles('icon', [[ITEMS[ID.GRAVEL].iconTile]], 1);
 </script>
 </html>

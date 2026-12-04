@@ -1,5 +1,5 @@
 // Texturas procedurais de blocos sólidos, terreno, grama, árvores/troncos e
-// portas. A areia é desenhada aqui; os outros materiais vêm das fontes abaixo.
+// portas. A areia e o cascalho são desenhados aqui; os outros materiais vêm das fontes abaixo.
 //
 // Re-exporta:
 //  - `world-textures.js`: `createTilePixelSource` (fonte de pixels por tile —
@@ -13,7 +13,7 @@ export { trunkBarkPixel, trunkEndPixel } from '../../world-trunk-textures.js';
 export { BALANCED_TREE_TEXTURES } from '../../world-tree-textures.js';
 
 import { TILE_PX } from '../../world-catalog.js';
-import { hash2 } from '../../world-math.js';
+import { hash2, smoothstep } from '../../world-math.js';
 
 // Ocre, areia seca, creme e quartzo. A luz do mundo e do ícone vem depois.
 const SAND_PALETTE = [
@@ -37,144 +37,100 @@ export function sandPixel(x, y) {
     return SAND_PALETTE[1];
 }
 
-// Cascalho: diagrama de Voronoi de seixos arredondados com micro-grãos,
-// alinhado ao GUIA-DE-ARTE (realismo tátil voxel) e no mesmo nível da areia
-// e da grama.
-//
-// Resolução nativa igual à da areia e da grama: 32 × 32 texels (TILE_PX).
-// Construção em 4 camadas reais de cascalho natural (margem de rio):
-//  1. **Argamassa/saibro de fundo** — base úmida de terra arenosa e lodo fino,
-//     tons quentes com variação suave de baixa frequência, preenchendo as
-//     frestas entre as pedras.
-//  2. **Mosaico denso de seixos** — pontos-semente determinísticos em grade
-//     perturbada (Voronoi jittered / Worley) com *wrapping* toroidal nas bordas,
-//     formando dezenas de pedrinhas individuais encaixadas (seixos maiores,
-//     médios e pequenos), cada célula com sua cor mineral própria.
-//  3. **Volume 3D e chanfro** — escurecimento da borda de contato entre células
-//     vizinhas (fenda/oclusão) e gradiente de luz topo-esquerda → base-direita
-//     dentro de cada seixo, dando volume de pedra arredondada.
-//  4. **Granulado fino e pontos de quartzo** — a mesma técnica de micro-grãos
-//     e pontos minerais claros da areia, unificando cascalho, grama e areia.
-//
-// Toda a geração é determinística (`hash2`, sem `Math.random`) e a malha é
-// envolvente (`% N` / `% TILE_PX`): o mosaico 6×6 fecha sem emendas.
-
-// Camada 1 — argamassa/saibro de fundo (tons quentes, variação de baixa frequência).
-const GRAVEL_MORTAR = [
-    [0x6e, 0x62, 0x56], // #6e6256 — terra arenosa úmida
-    [0x5c, 0x52, 0x48], // #5c5248 — lodo fino
-    [0x7b, 0x6e, 0x60], // #7b6e60 — saibro quente
+// Terra arenosa úmida, lodo e saibro. A mistura varia continuamente no toro.
+const SEDIMENT = [[110, 98, 86], [92, 82, 72], [123, 110, 96]];
+const MINERALS = [
+    [125, 128, 133], [107, 110, 115], [85, 87, 92], // ardósia
+    [140, 125, 112], [120, 105, 92], [158, 145, 129], [171, 160, 144], // taupe e calcário
 ];
+const QUARTZ = [189, 180, 166];
 
-// Camada 2 — paleta mineral dos seixos.
-const GRAVEL_PEBBLE = [
-    [0x7d, 0x80, 0x85], // #7d8085 — cinza-ardósia
-    [0x6b, 0x6e, 0x73], // #6b6e73 — cinza-ardósia (escuro)
-    [0x8c, 0x7d, 0x70], // #8c7d70 — pedra-rio marrom-quente / taupe
-    [0x78, 0x69, 0x5c], // #78695c — taupe escuro
-    [0x9e, 0x91, 0x81], // #9e9181 — bege-calcário
-    [0xab, 0xa0, 0x90], // #aba090 — areia compactada
-    [0x55, 0x57, 0x5c], // #55575c — ardósia escura
-];
-
-// Camada 4 — ponto mineral claro (o mesmo acabamento da areia).
-const QUARTZ = [0xbd, 0xb4, 0xa6]; // #bdb4a6
-
-// Seleção ponderada da cor do seixo: os tons quentes (pedra-rio/taupe/calcário)
-// predominam no agregado de margem de rio; a ardósia fria aparece como acento
-// minoritário — o que mantém a distinção clara da pedra (STONE), mais fria e
-// monolítica.
-const PEBBLE_WARM = [2, 3, 4, 5]; // índices quentes em GRAVEL_PEBBLE
-const PEBBLE_COOL = [0, 1, 6];     // índices de ardósia fria
-function pebbleColorFor(wx, wy, seed) {
-    const warm = hash2(wx, wy, seed + 51) < 0.90;
-    const pool = warm ? PEBBLE_WARM : PEBBLE_COOL;
-    const idx = pool[Math.floor(hash2(wx, wy, warm ? seed + 61 : seed + 71) * pool.length)];
-    return GRAVEL_PEBBLE[idx];
+function torusDelta(distance) {
+    return distance - TILE_PX * Math.round(distance / TILE_PX);
 }
 
-/**
- * Textura do cascalho, pixel a pixel, **seamless** (ladrilho perfeito).
- *
- * Um diagrama de Voronoi de seixos arredondados: pontos-semente em uma grade
- * jittered (Worley) com *wrapping* toroidal definem dezenas de pedrinhas
- * encaixadas, cada uma com sua cor mineral, volume (gradiente de luz) e
- * chanfro (oclusão de contato nas fendas). Os vãos entre seixos são preenchidos
- * pela argamassa de fundo; sobre o todo, granulado fino e pontos de quartzo
- * completam o acabamento.
- *
- * A malha é **envolvente** (`% N`): a emenda superior/inferior e esquerda/direita
- * conecta perfeitamente, sem linhas de grade quando vários blocos de cascalho
- * estão lado a lado.
- */
+function gravelSites() {
+    const sites = [];
+    const pitch = TILE_PX / 5;
+    for (let row = 0; row < 5; row++) for (let col = 0; col < 5; col++) {
+        const x = pitch * (col + 0.1 + 0.8 * hash2(col, row, 43));
+        const y = pitch * (row + 0.1 + 0.8 * hash2(col, row, 79));
+        // Alguns pares mais próximos dão seixos estreitos entre pedras maiores.
+        const pair = hash2(col, row, 67) < 0.23;
+        const angle = hash2(col, row, 91) * 2 * Math.PI;
+        for (let i = 0; i < (pair ? 2 : 1); i++) {
+            const offset = pair ? (i - 0.5) * 2.8 : 0;
+            const tone = hash2(col, row, 47 + i);
+            const mineral = tone < 0.22 ? Math.floor(3 * tone / 0.22)
+                : 3 + Math.floor(4 * (tone - 0.22) / 0.78);
+            sites.push({ x: x + offset * Math.cos(angle), y: y + offset * Math.sin(angle),
+                color: MINERALS[mineral] });
+        }
+    }
+    // Em coordenadas locais cada bissetriz é um plano. As imagens periódicas
+    // mais próximas incluem os vizinhos que estão do outro lado da emenda.
+    for (const site of sites) {
+        site.planes = sites.filter(other => other !== site).map(other => {
+            const dx = torusDelta(other.x - site.x), dy = torusDelta(other.y - site.y);
+            const length = Math.hypot(dx, dy);
+            return { nx: dx / length, ny: dy / length, half: length / 2 };
+        });
+    }
+    return sites;
+}
+
+function bakeGravel() {
+    const sites = gravelSites();
+    const tile = new Uint8Array(TILE_PX * TILE_PX * 3);
+    const angle = 2 * Math.PI / TILE_PX;
+    for (let y = 0; y < TILE_PX; y++) for (let x = 0; x < TILE_PX; x++) {
+        const u = x + 0.5 + 0.68 * Math.sin(angle * (x + y));
+        const v = y + 0.5 + 0.58 * Math.sin(angle * (2 * x - y));
+        let owner, dx, dy, nearest = Infinity;
+        for (const site of sites) {
+            const sx = torusDelta(u - site.x), sy = torusDelta(v - site.y);
+            const distance = sx * sx + sy * sy;
+            if (distance < nearest) {
+                nearest = distance;
+                owner = site;
+                dx = sx;
+                dy = sy;
+            }
+        }
+        let edge = Infinity, nextEdge = Infinity;
+        for (const plane of owner.planes) {
+            const gap = plane.half - dx * plane.nx - dy * plane.ny;
+            if (gap < edge) { nextEdge = edge; edge = gap; }
+            else if (gap < nextEdge) nextEdge = gap;
+        }
+        // Mínimo suavizado entre os dois contatos arredonda os cantos triplos.
+        edge -= 0.6 * Math.max(0, 1 - (nextEdge - edge) / 2.4) ** 2;
+        const cover = smoothstep(0.17, 0.72, edge);
+        const radius = Math.sqrt(nearest);
+        const dome = radius + Math.max(0, edge);
+        const light = -(0.60 * dx + 0.80 * dy) / Math.max(0.01, dome);
+        const bevel = smoothstep(0.25, 1.5, edge);
+        const shade = 0.925 + 0.23 * bevel + 0.32 * light;
+        const silt = Math.sin(angle * (x - 2 * y)) * 0.55 + Math.cos(angle * (x + y)) * 0.45;
+        const earth = SEDIMENT[silt < 0 ? 1 : 2];
+        const bed = 0.68 + 0.13 * smoothstep(-0.65, 0.35, edge);
+        const grain = hash2(x, y, 7907);
+        const dust = 6 * (hash2(x >> 1, y >> 1, 3581) - 0.5) + 4 * (grain - 0.5);
+        const quartz = edge > 1.1 && grain > 0.966;
+        for (let c = 0; c < 3; c++) {
+            const mortar = (SEDIMENT[0][c] + Math.abs(silt) * (earth[c] - SEDIMENT[0][c])) * bed;
+            const stone = quartz ? QUARTZ[c] : owner.color[c] * shade;
+            tile[(y * TILE_PX + x) * 3 + c] = Math.round(mortar + cover * (stone - mortar) + dust);
+        }
+    }
+    return tile;
+}
+
+let gravelTile;
 export function gravelPixel(x, y) {
+    gravelTile ??= bakeGravel();
     const u = ((x % TILE_PX) + TILE_PX) % TILE_PX;
     const v = ((y % TILE_PX) + TILE_PX) % TILE_PX;
-    const N = 5; // 5 × 5 = 25 seixos (dezenas), encaixados em mosaico
-    const cell = TILE_PX / N;
-    const cellX = Math.floor(u / cell), cellY = Math.floor(v / cell);
-
-    // Camada 2: semente mais próxima (F1) e segunda (F2), com wrapping toroidal.
-    let f1 = Infinity, f2 = Infinity, site = null;
-    for (let gy = cellY - 1; gy <= cellY + 1; gy++) for (let gx = cellX - 1; gx <= cellX + 1; gx++) {
-        const wx = ((gx % N) + N) % N, wy = ((gy % N) + N) % N;
-        const seed = 5201 + wx * 71 + wy * 151;
-        const jx = (hash2(wx, wy, seed) - 0.5) * cell * 0.7;
-        const jy = (hash2(wy, wx, seed + 1) - 0.5) * cell * 0.7;
-        const sx = gx * cell + cell / 2 + jx;
-        const sy = gy * cell + cell / 2 + jy;
-        const d2 = (u - sx) ** 2 + (v - sy) ** 2;
-        if (d2 < f1) {
-            f2 = f1; f1 = d2;
-            site = { sx, sy, wx, wy, seed };
-        } else if (d2 < f2) f2 = d2;
-    }
-    const { sx, sy, wx, wy, seed } = site;
-    const d1 = Math.sqrt(f1);
-    const dx = u - sx, dy = v - sy;
-
-    // Camada 2: tamanho e forma do seixo (arredondado/orgânico, variado).
-    const sizeRoll = hash2(wx, wy, seed + 21);
-    const pebbleR = cell * (0.44 + sizeRoll * 0.12); // 44%..56% da célula
-    const ang = Math.atan2(dy, dx);
-    const wobble = 1
-        + 0.13 * Math.sin(3 * ang + hash2(wx, wy, seed + 31) * 6.2832)
-        + 0.08 * Math.sin(5 * ang + hash2(wy, wx, seed + 41) * 6.2832);
-    const r = pebbleR * wobble;
-    const pebbleColor = pebbleColorFor(wx, wy, seed);
-
-    // Camada 1: argamassa/saibro de fundo — variação de baixa frequência.
-    const mortarTone = GRAVEL_MORTAR[Math.floor(hash2(Math.floor(u / 8), Math.floor(v / 8), 6701) * GRAVEL_MORTAR.length)];
-    const mortarShade = (hash2(Math.floor(u / 4), Math.floor(v / 4), 6707) - 0.5) * 0.14;
-
-    const clamp = (n) => Math.max(0, Math.min(255, n));
-    const inside = d1 <= r;
-    let cor;
-    if (inside) {
-        // Camada 3: gradiente de luz topo-esquerda (claro) → base-direita (escuro).
-        const t = d1 / r;                    // 0 no centro, 1 na borda
-        const height = Math.max(0, 1 - t);   // relevo radial
-        const light = Math.max(0, -(dx + dy) / (r * 1.4142)); // 0 base-direita .. 1 topo-esquerda
-        const shade = 1.12 + 0.34 * light - 0.05 * (1 - height);
-        const grain = (hash2(u, v, 8123) - 0.5) * 0.10;
-        cor = pebbleColor.map(c => clamp(Math.round(c * (shade + grain))));
-    } else {
-        // Fenda/argamassa: oclusão de contato escura na borda imediata do seixo,
-        // e fenda escura (Worley F2−F1) onde seixos vizinhos se aproximam.
-        const occlusion = Math.max(0, 1 - (d1 - r) / (cell * 0.22));
-        const worley = Math.max(0, 1 - (Math.sqrt(f2) - d1) / (cell * 0.5));
-        const shade = 1.10 + mortarShade - 0.58 * occlusion - 0.16 * worley;
-        cor = mortarTone.map(c => clamp(Math.round(c * shade)));
-    }
-
-    // Camada 4: granulado fino e pontos de quartzo (acabamento igual à areia).
-    const g = hash2(u, v, 9101);
-    if (g > 0.972) {
-        // Ponto mineral claro (#bdb4a6), atenuado nos vãos.
-        cor = QUARTZ.map(c => clamp(Math.round(c * (inside ? 0.92 : 0.8))));
-    } else {
-        const grain = (g - 0.5) * 0.08;
-        cor = cor.map(c => clamp(Math.round(c * (1 + grain))));
-    }
-    return cor;
+    const i = (v * TILE_PX + u) * 3;
+    return [gravelTile[i], gravelTile[i + 1], gravelTile[i + 2]];
 }
