@@ -231,6 +231,7 @@ const { createTorchFlameTexture, buildTorchFlameGeometry, buildHeldTorchFlameGeo
 // Preferências da tela de opções (localStorage). O menu grava e este módulo
 // lê ao ser importado — ou seja, ao entrar em um mundo.
 const GAME_SETTINGS = loadGameSettings();
+const audio = getSharedAudio();
 const RENDER_DISTANCE = GAME_SETTINGS.renderDistance;   // em chunks
 const START_LOAD_RADIUS = 2;   // chunks prontos antes de liberar o jogador (o resto carrega em jogo)
 const REACH = 5;               // alcance de interação (blocos)
@@ -1637,7 +1638,6 @@ const spriteMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
 const ITEM_SIZE = 0.28;
 const itemEntities = [];
 const itemGeometryCache = {};
-const { eyeTarget: zombieEyeTarget, canSee: zombieCanSee } = createZombieVisibilitySystem({ THREE, world });
 
 const _pickupCenter = new THREE.Vector3();
 const _pickupRay = new THREE.Vector3();
@@ -3394,6 +3394,7 @@ function updateWaterfall(dt) {
 // 6. ESTADO GERAL
 // =====================================================================
 let zombiePopulation = null;
+let zombieVisibility;
 let contactShadows = null;
 let camera, swimCamera, thirdCamera, playerModel, firstPersonBody, playerArmor, playerHeldItem, scene, renderer, controls, world, creatureSystem, sheepSystem, fallingLeaves, tallGrassMaterial, tallGrassMaterials = [];
 let cameraView = 'first';
@@ -3824,7 +3825,6 @@ const cameraRight = new THREE.Vector3();
 // Janela do pulo tardio (coyote time): ver player-jump.js.
 const jumpState = createJumpState();
 const waterAudio = createWaterAudioState();
-const audio = getSharedAudio();
 document.addEventListener('visibilitychange', () => {
     if (document.hidden) audio.setRainLevel(0, false);
 });
@@ -5279,6 +5279,7 @@ async function init() {
             }
             return canOccupy(x, y, z);
         };
+        zombieVisibility = createZombieVisibilitySystem({ THREE, world });
         zombiePopulation = createZombiePopulationSystem({
             THREE, scene, world, ID, BLOCKS, CHUNK_SIZE, WORLD_HEIGHT,
             floorDiv, idx, WaterSystem, collidesInWorld, takeDamage,
@@ -6017,8 +6018,8 @@ function animate() {
             // src/entities/zombie-entity.js (updateZombiePopulation).
             updateZombiePopulation({
                 zombiePopulation,
-                eyeTarget: zombieEyeTarget,
-                canSee: zombieCanSee,
+                eyeTarget: zombieVisibility.eyeTarget,
+                canSee: zombieVisibility.canSee,
                 player,
                 now,
                 sightRevision: world.sightRevision,

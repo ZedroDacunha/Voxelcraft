@@ -21,6 +21,7 @@ async def main():
         host = await browser.new_page(viewport={"width": 800, "height": 520})
         guest = await browser.new_page(viewport={"width": 800, "height": 520}, has_touch=True)
         for page in (host, guest):
+            page.on("pageerror", lambda error: print("Erro no jogo:", error, flush=True))
             await page.add_init_script("""localStorage.setItem('voxel-sandbox/game-settings/v1',
                 JSON.stringify({renderDistance: 2, graphics: '0.5', volume: 0}))""")
             await page.goto("http://localhost:8000/?debug&sw=0" + ("&touch=1" if page == guest else ""))
