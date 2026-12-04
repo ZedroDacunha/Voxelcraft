@@ -14,8 +14,11 @@
 </style>
 <main>
 <h1>Cascalho</h1>
-<p>Textura procedural mineral: mosaico de seixos (malha 4×4 envolvente) com
-grão fino e pontos de quartzo. Sem emendas — as bordas se conectam em ladrilho.</p>
+<p>Agregado mineral realista e tátil, alinhado ao
+<code>GUIA-DE-ARTE.md</code>: hierarquia multi-escala de seixos arredondados
+(tamanhos variados e formatos orgânicos) sobre um fundo de sedimento granulado,
+com oclusão de contato na base, realce especular sutil no topo e fragmentos de
+quartzo. Sem emendas — as bordas se conectam em ladrilho.</p>
 <section aria-label="Estudo da textura" id="study"></section>
 <h2>Comparação com os materiais do terreno</h2>
 <section aria-label="Comparação de materiais" id="materials"></section>
@@ -51,7 +54,7 @@ sample('study', 'Tile · 32 × 32', TILE_PX, 192, gravel);
 sample('study', 'Mosaico · 6 × 6 blocos (valida a emenda)', 6 * TILE_PX, 384, gravel);
 const icon = createTextureTools().spritePixels('block', ID.GRAVEL);
 sample('study', 'Hotbar · ícone 3D nativo', icon.length, icon.length, (x, y) => icon[y][x]);
-for (const [label, tile] of [['Cascalho', TILE.GRAVEL], ['Pedra', TILE.STONE], ['Terra', TILE.DIRT], ['Areia', TILE.SAND]]) {
+for (const [label, tile] of [['Cascalho', TILE.GRAVEL], ['Pedra', TILE.STONE], ['Terra', TILE.DIRT], ['Areia', TILE.SAND], ['Grama', TILE.GRASS_TOP]]) {
     sample('materials', label, TILE_PX, 128, (x, y) => pixel(tile, x, y));
 }
 </script>
