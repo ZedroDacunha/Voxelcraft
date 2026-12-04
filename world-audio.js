@@ -224,6 +224,7 @@ export const AMBIENT_FADE_SECONDS = 0.9;
 
 // Cachoeira: laço próprio, ligado só quando há água caindo perto (quem decide é
 // world-waterfall.js). Mais grave e mais presente que o vento: é água batendo.
+const RAIN_RECIPE = Object.freeze({ gain: 0.38, cut: 6200, q: 0.55, loopSeconds: 2.4 });
 export const WATERFALL_RECIPE = Object.freeze({
     gain: 0.5, cut: 2600, q: 0.6, loopSeconds: 2.5,
 });
@@ -410,6 +411,7 @@ export function createAudioSystem({
 
     // Receita de um laço contínuo: ambiente (vento/grilos) ou cachoeira.
     function loopRecipeFor(name) {
+        if (name === 'rain') return RAIN_RECIPE;
         return AMBIENT_RECIPES[name] ?? (name === 'waterfall' ? WATERFALL_RECIPE : null);
     }
 
@@ -423,7 +425,24 @@ export function createAudioSystem({
         const buffer = context.createBuffer(1, length, sampleRate);
         const data = buffer.getChannelData(0);
         const twoPi = Math.PI * 2;
-        if (name === 'waterfall') {
+        if (name === 'rain') {
+            // Bandas de ruído correlacionadas: corpo grave e chiado fino das gotas.
+            // A continuação do sinal se mistura ao início para fechar o laço.
+            let brown = 0, mid = 0, fine = 0;
+            const blend = Math.min(length, Math.max(1, Math.round(sampleRate * 0.04)));
+            for (let i = 0; i < length + blend; i++) {
+                const white = Math.random() * 2 - 1;
+                brown += 0.018 * (white - brown);
+                mid += 0.14 * (white - mid);
+                fine += 0.58 * (white - fine);
+                const sample = 1.6 * brown + 0.78 * mid + 0.36 * fine;
+                if (i < length) data[i] = sample;
+                else {
+                    const j = i - length, t = j / blend;
+                    data[j] = data[j] * t + sample * (1 - t);
+                }
+            }
+        } else if (name === 'waterfall') {
             // Água caindo: ruído com três pesos (grave = o volume de água,
             // médio = o corpo, agudo = o respingo), com uma ondulação lenta que
             // faz parecer caudal e não chuva. O fim do buffer é dobrado sobre o
@@ -565,6 +584,24 @@ export function createAudioSystem({
         return true;
     }
 
+    function setRainLevel(intensity, sheltered) {
+        const level = Math.round(clampVolume(intensity, 0) * 64) / 64;
+        const layer = level > 0 && effectiveVolume() > 0
+            ? ensureAmbientLayer('rain') : ambientNodes.get('rain');
+        if (!layer) return;
+        const gain = level * RAIN_RECIPE.gain * (sheltered ? 0.26 : 1);
+        const cutoff = sheltered ? 950 : RAIN_RECIPE.cut;
+        const when = state.context.currentTime;
+        if (layer.rainGain !== gain) {
+            layer.gain.gain.setTargetAtTime(gain, when, 0.16);
+            layer.rainGain = gain;
+        }
+        if (layer.rainCutoff !== cutoff) {
+            layer.filter.frequency.setTargetAtTime(cutoff, when, 0.22);
+            layer.rainCutoff = cutoff;
+        }
+    }
+
     /** Para todos os laços contínuos (ambiente e cachoeira) e limpa o estado. */
     function stopAmbient() {
         for (const layer of ambientNodes.values()) {
@@ -678,6 +715,7 @@ export function createAudioSystem({
         preload,
         setAmbientLevels,
         setWaterfallLevel,
+        setRainLevel,
         stopAmbient,
         setMuted,
         setVolume,

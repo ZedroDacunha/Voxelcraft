@@ -90,3 +90,21 @@ test('ao mergulhar a névoa e o fundo viram azul profundo', () => {
     assert.ok(scene.fog.color.equals(scene.background));
     assert.ok(scene.fog.color.b > diaBlue * 0.8, 'a névoa volta à cor do dia');
 });
+
+test('a chuva aproxima a neblina e escurece o horizonte de dia e de noite', () => {
+    const scene = makeScene(), sky = makeSky(), args = makeArgs(scene);
+    sky.create(scene);
+    for (const worldTime of [0.25, 0.75]) {
+        sky.update({ ...args, worldTime });
+        const clear = scene.background.clone(), far = scene.fog.far, sunlight = args.sunLight.intensity;
+        sky.update({ ...args, worldTime, rainIntensity: 0.5 });
+        const halfway = scene.background.r;
+        sky.update({ ...args, worldTime, rainIntensity: 1 });
+        assert.ok(scene.background.r < halfway && halfway < clear.r);
+        assert.ok(scene.fog.far < far && args.sunLight.intensity < sunlight);
+        assert.ok(scene.fog.color.equals(scene.background));
+        sky.update({ ...args, worldTime });
+        assert.ok(scene.background.equals(clear));
+        assert.equal(scene.fog.far, far);
+    }
+});

@@ -155,9 +155,10 @@ export function createWorldClouds({ THREE, Noise2D, faces, config = WORLD_CLOUD_
         cloudMesh.position.set((cellX + state.scroll) * config.cellSize, config.height, cellZ * config.cellSize);
     }
 
-    function updateTint(day, warm, sunDirection) {
+    function updateTint(day, warm, sunDirection, rainIntensity = 0) {
         uniforms.ambientTint.value.copy(night).lerp(dayColor, day).lerp(duskShade, warm * 0.85);
-        uniforms.warmth.value = warm;
+        if (rainIntensity) uniforms.ambientTint.value.multiplyScalar(1 - 0.52 * rainIntensity);
+        uniforms.warmth.value = warm * (1 - rainIntensity);
         uniforms.sunDirection.value.copy(sunDirection);
     }
 

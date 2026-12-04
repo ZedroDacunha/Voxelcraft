@@ -80,6 +80,8 @@ export function createWorldSkySystem({
     const horizonNight = new THREE.Color(0x172037);
     const horizonDusk = new THREE.Color(0xc5a1a4);
     const zenithDay = new THREE.Color(0x4388d2);
+    const stormDay = new THREE.Color(0x667987);
+    const storm = new THREE.Color();
     const zenithDusk = new THREE.Color(0x514d82);
     const nightColor = new THREE.Color(0x070b1c);
     const warmLight = new THREE.Color(0xffb070);
@@ -152,7 +154,7 @@ export function createWorldSkySystem({
     }
 
     function update({ scene, camera, hemiLight, sunLight, handAmbient = null, worldTime,
-        fogNear = null, fogFar = null, underwater = false }) {
+        fogNear = null, fogFar = null, underwater = false, rainIntensity = 0 }) {
         if (!sunMesh || !moonMesh || !starPoints) return;
         const angle = worldTime * Math.PI * 2;
         sunDirectionAt(worldTime, sunDirection);
@@ -163,15 +165,20 @@ export function createWorldSkySystem({
         state.day = day;
 
         const twilight = 1 - smoothstep(0.025, 0.32, Math.abs(elevation));
-        uniforms.twilight.value = twilight;
+        uniforms.twilight.value = twilight * (1 - 0.9 * rainIntensity);
         uniforms.zenith.value.copy(nightColor).lerp(zenithDay, day).lerp(zenithDusk, twilight);
         uniforms.horizon.value.copy(horizonNight).lerp(horizonDay, day).lerp(horizonDusk, twilight);
+        if (rainIntensity > 0) {
+            storm.copy(nightColor).lerp(stormDay, day);
+            uniforms.zenith.value.lerp(storm, rainIntensity * 0.84);
+            uniforms.horizon.value.lerp(storm, rainIntensity * 0.76);
+        }
         gradient.visible = !underwater;
         const viewDistance = renderDistance * chunkSize;
         // Quem tem enquadramento próprio (o panorama do menu) manda as distâncias
         // de nevoeiro; o jogo deixa o padrão, que é proporcional ao alcance.
-        scene.fog.near = fogNear ?? viewDistance * 0.55;
-        scene.fog.far = fogFar ?? viewDistance * 0.95;
+        scene.fog.near = (fogNear ?? viewDistance * 0.55) * (1 - 0.64 * rainIntensity);
+        scene.fog.far = (fogFar ?? viewDistance * 0.95) * (1 - 0.36 * rainIntensity);
 
         // A luz difusa leva a tinta do clima: dia neutra, crepúsculo quente,
         // noite azul-frio. O fundo e a névoa saem do horizonte e, ao mergulhar,
@@ -197,6 +204,7 @@ export function createWorldSkySystem({
             sunLight.color.copy(moonLight);
             sunLight.intensity = 0.14 * smoothstep(-0.05, -0.25, elevation);
         }
+        sunLight.intensity *= 1 - 0.64 * rainIntensity;
         if (handAmbient) {
             // A mão de primeira pessoa tem a mesma luz difusa do mundo, para o
             // item segurado não ficar num branco de sempre no crepúsculo ou na noite.
@@ -215,7 +223,7 @@ export function createWorldSkySystem({
         starPoints.rotation.z = angle;
         starPoints.material.opacity = clamp01((0.35 - day) / 0.35) * 0.9;
         starPoints.visible = starPoints.material.opacity > 0.01;
-        clouds?.updateTint?.(day, warm, sunDirection);
+        clouds?.updateTint?.(day, warm, sunDirection, rainIntensity);
     }
 
     return {

@@ -75,6 +75,15 @@ async def main():
         assert light["neighbor"] == light["cleared"] == light["baseline"], light
         for base, selected in zip(light["baseline"][:3], light["selected"][:3]):
             assert abs(selected - (base + (255 - base) * 0.16)) <= 1, light
+        rain = await host.evaluate("""async () => {
+            const { testRainRender } = await import('/tools/test-rain-render.mjs');
+            return testRainRender();
+        }""")
+        print("Chuva em WebGL:", rain)
+        for key, triangles in [("open", 4400), ("low", 900)]:
+            assert rain[key]["calls"] == 1 and rain[key]["triangles"] == triangles and rain[key]["lit"] > 0, rain
+        for key in ["minimum", "cave"]:
+            assert rain[key] == {"calls": 0, "triangles": 0, "lit": 0}, rain
         await guest.close()
         shader_errors = []
         host.on("console", lambda msg: shader_errors.append(msg.text) if "Shader Error" in msg.text else None)

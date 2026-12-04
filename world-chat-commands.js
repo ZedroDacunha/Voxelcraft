@@ -186,6 +186,13 @@ function usageOf(command) {
  * `ok: false` (o chat pinta de vermelho, como no Minecraft). `usage` é o texto
  * que o `/help` mostra e o que a pré-seleção vai sugerir.
  */
+export const WEATHER_WORDS = Object.freeze({
+    weather: Object.freeze(['rain', 'clear', 'auto']),
+    clima: Object.freeze(['chuva', 'limpo', 'auto']),
+});
+const weatherModes = ['rain', 'clear', 'auto'];
+const weatherReplies = ['A chuva vai começar.', 'O tempo vai abrir.', 'Ciclo natural do clima ativado.'];
+
 export const CHAT_COMMANDS = Object.freeze([
     {
         name: 'help',
@@ -302,6 +309,16 @@ export const CHAT_COMMANDS = Object.freeze([
             return succeed('Você morreu.');
         },
     },
+    ...Object.entries(WEATHER_WORDS).map(([name, words]) => ({
+        name, usage: `/${name} <${words.join('|')}>`, summary: 'controla a chuva e o ciclo natural',
+        run(ctx, args) {
+            const index = args.length === 1 ? words.indexOf(args[0].toLowerCase()) : -1;
+            if (index < 0) return usageOf(this);
+            if (!ctx.setWeather) return fail('Clima indisponível nesta partida.');
+            ctx.setWeather(weatherModes[index]);
+            return succeed(weatherReplies[index]);
+        },
+    })),
     {
         name: 'seed',
         usage: '/seed',

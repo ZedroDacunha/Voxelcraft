@@ -18,7 +18,7 @@
  */
 
 import {
-    CHAT_COMMANDS, COMMAND_PREFIX, TIME_PRESETS, normalizeName,
+    CHAT_COMMANDS, COMMAND_PREFIX, TIME_PRESETS, WEATHER_WORDS, normalizeName,
 } from './world-chat-commands.js';
 
 /** Quantos candidatos cabem na lista da tela. O resto o Tab ainda alcança. */
@@ -96,6 +96,9 @@ export function completionsFor(text, { catalog = {} } = {}) {
     const command = raw.slice(COMMAND_PREFIX.length, firstSpace).toLowerCase();
     const tokenKey = token.toLowerCase();
 
+    if (argIndex === 0 && Object.hasOwn(WEATHER_WORDS, command)) {
+        return { base, token, argIndex, matches: plainMatches(tokenKey, WEATHER_WORDS[command]) };
+    }
     if (command === 'gamemode' && argIndex === 0) {
         return { base, token, argIndex, matches: plainMatches(tokenKey, ['creative', 'survival']) };
     }
