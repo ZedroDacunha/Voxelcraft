@@ -9,7 +9,7 @@ export function updateBlockSelection(center, hit) {
 export function configureBlockSelection(material, center) {
     const compile = material.onBeforeCompile;
     const key = material.customProgramCacheKey();
-    material.customProgramCacheKey = () => key + '-block-selection-v1';
+    material.customProgramCacheKey = () => key + '-block-selection-v2';
     material.onBeforeCompile = function (shader, renderer) {
         compile.call(this, shader, renderer);
         shader.uniforms.uSelectionCenter = { value: center };
@@ -25,8 +25,11 @@ varying vec3 vSelectionOffset;`).replace('#include <begin_vertex>', `#include <b
 #endif`);
         shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
 varying vec3 vSelectionOffset;`).replace('#include <colorspace_fragment>', `#include <colorspace_fragment>
+    // Opacidade do branco do destaque reduzida (10%): o bloco selecionado
+    // continua marcado, mas o branco fica discreto — menos perceptível,
+    // especialmente de noite, onde a superposição fica mais visível.
     if (all(lessThan(abs(vSelectionOffset), vec3(0.5)))) {
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(1.0), 0.16);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(1.0), 0.10);
     }`);
     };
 }
