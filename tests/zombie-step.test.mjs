@@ -82,5 +82,6 @@ test('transição visual tem extremos exatos, aceleração suave e amortecimento
     assert.ok(zombieStepVisualY(jump, .02) < zombieStepPosition(jump, .02).y);
     assert.equal(zombieLandingDip(0), 0);
     assert.ok(zombieLandingDip(.05) > 0);
-    assert.ok(zombieLandingDip(.1) < 1e-8);
+    assert.equal(zombieLandingDip(.1), 0);
+    assert.equal(zombieLandingDip(.2), 0);
 });

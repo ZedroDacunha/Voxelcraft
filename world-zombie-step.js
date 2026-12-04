@@ -58,5 +58,5 @@ export function zombieStepVisualY(step, progress) {
 }
 export function zombieLandingDip(elapsed) {
     const p = Math.max(0, Math.min(1, elapsed / ZOMBIE_LANDING_TIME));
-    return .055 * Math.sin(Math.PI * p);
+    return p <= 0 || p >= 1 ? 0 : .055 * Math.sin(Math.PI * p);
 }
