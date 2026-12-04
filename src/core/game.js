@@ -1644,7 +1644,7 @@ function updateContactShadows() {
     if (sheepSystem) {
         for (const e of sheepSystem.entities) {
             if (e.dying) continue;
-            targets.push({ x: e.x, y: e.y, z: e.z, radius: 0.75, opacity: 0.4 });
+            targets.push({ x: e.x, y: e.y, z: e.z, radius: 0.75*(e.sizeScale??1), opacity: 0.4 });
         }
     }
     if (zombiePopulation) {
@@ -1927,7 +1927,7 @@ function strikeCreature({ tap = false } = {}) {
         audio.play('mob-hit', { gainScale: 0.85, rate: golpe.killed ? 0.78 : 1 });
         if (!golpe.killed) {
             // Balido de susto: o mesmo som de perto, mais agudo e mais baixo.
-            audio.play('sheep-bleat-near', { gainScale: 0.55, rate: 1.24 });
+            audio.play('sheep-bleat-near', { gainScale: 0.55, rate: 1.24, pitchScale:golpe.entity.isBaby?1+.45*(1-golpe.entity.growthProgress):1 });
         }
         startPunch(handAnim);
         resetMining();

@@ -59,6 +59,24 @@ export const HURT_EAR_FLAT = 0.45;
  * Vale para qualquer espécie: a conta é a mesma (corpo na altura da mira, bicho
  * caindo fora) e cada bicho só declara onde é o próprio centro (`bodyOffset`).
  */
+// Distância de entrada no envelope juvenil, projetado em AABB mundial.
+// O restante das espécies conserva a mira por centro/cone original.
+export function juvenileHitDistance(entity, ox,oy,oz,dx,dy,dz,limit) {
+    const yaw=entity.heading??0,c=Math.abs(Math.cos(yaw)),s=Math.abs(Math.sin(yaw));
+    const hx=entity.hitboxHalfX*c+entity.hitboxHalfZ*s,hz=entity.hitboxHalfX*s+entity.hitboxHalfZ*c;
+    const base=Number.isFinite(entity.visualY)?entity.visualY:entity.y;
+    let lo=0,hi=limit;
+    for(let axis=0;axis<3;axis++){
+        const o=axis===0?ox:axis===1?oy:oz,d=axis===0?dx:axis===1?dy:dz;
+        const min=axis===0?entity.x-hx:axis===1?base:entity.z-hz;
+        const max=axis===0?entity.x+hx:axis===1?base+entity.hitboxHeight:entity.z+hz;
+        if(Math.abs(d)<1e-9){if(o<min||o>max)return Infinity;continue;}
+        let a=(min-o)/d,b=(max-o)/d;if(a>b){const t=a;a=b;b=t;}
+        lo=Math.max(lo,a);hi=Math.min(hi,b);if(hi<lo)return Infinity;
+    }
+    return lo;
+}
+
 export function creatureInReach(entities, origin, direction, {
     reach = HIT_REACH,
     minDot = HIT_MIN_DOT,
@@ -75,6 +93,11 @@ export function creatureInReach(entities, origin, direction, {
         // Sumindo ao amanhecer (ou já caindo) ele não é alvo: bater num bicho
         // que está desaparecendo roubaria o quadro da mineração sem acertar nada.
         if (entity.leaving || entity.dying) continue;
+        if(entity.isBaby&&entity.hitboxHeight>0){
+            const distance=juvenileHitDistance(entity,origin.x,origin.y,origin.z,dx,dy,dz,Math.min(reach,maxDistance));
+            if(Number.isFinite(distance)&&distance<bestScore){bestScore=distance;best=entity;}
+            continue;
+        }
         // O corpo do Mofim fica a ~0,45 do chão onde está a origem dele — e, no
         // ar (pulo, planeio, voo), a altura que vale é a que se vê. Bicho mais
         // alto (a ovelha) declara a altura do próprio centro em `bodyOffset`:
