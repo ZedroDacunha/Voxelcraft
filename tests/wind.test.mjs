@@ -163,7 +163,7 @@ test('o jogo liga o vento ao capim e o atualiza com o ambiente', () => {
     const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(source, /configureWindSway\(material, \{ direction: windDirection \}\)/,
         'o capim precisa receber o shader do vento');
-    assert.match(source, /windStep\(windState\.level, windTargetFor\(ambientApplied\), dt\)/,
+    assert.match(source, /windStep\(windState\.level, windTargetFor\(soundEngine\.getAmbientLevels\(\)\), dt\)/,
         'a intensidade segue a fase do áudio ambiente');
     assert.match(source, /updateWindSway\(tallGrassMaterials, windState\.time, windState\.level\)/,
         'e é entregue aos materiais todo quadro');
@@ -222,6 +222,6 @@ test('o mesmo vento chega ao pó do Mofim', () => {
     assert.match(dust, /windGust\(windTime, slot\.phase\)/, 'com a rajada, por partícula');
 
     const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
-    assert.match(game, /wind: \(\) => \(\{[\s\S]{0,160}?windState\.level,[\s\S]{0,80}?windState\.time,/,
+    assert.match(game, /getWind: \(\) => \(\{[\s\S]{0,160}?windState\.level,[\s\S]{0,80}?windState\.time,/,
         'o jogo entrega direção, intensidade e tempo do vento');
 });

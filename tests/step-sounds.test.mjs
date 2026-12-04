@@ -98,13 +98,17 @@ test('o tom de cada passo varia dentro de uma faixa curta', () => {
     }
 });
 
-test('game.js toca o passo do bloco sob os pés com o áudio compartilhado', () => {
+test('o motor toca o passo do bloco sob os pés com o áudio compartilhado', () => {
     const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(source, /const audio = getSharedAudio\(\)/, 'reaproveita o AudioContext do menu');
     assert.match(source, /const raw = Math\.hypot\(p\.x - footPos\.x, p\.z - footPos\.z\)/);
     assert.match(source, /stepDistanceThisFrame\(\{ moved, dt, onGround: player\.onGround, inWater \}\)/);
-    assert.match(source, /Math\.floor\(player\.pos\.y - 0\.05\)/, 'pega o bloco sob os pés');
-    assert.match(source, /audio\.play\(sound, \{[\s\S]{0,160}?rate: stepPitch\(\)/);
+
+    // A síntese do passo (bloco sob os pés + áudio) vive no motor de áudio.
+    const motor = readFileSync(new URL('../src/audio/sound-engine.js', import.meta.url), 'utf8');
+    assert.match(motor, /Math\.floor\(player\.pos\.y - 0\.05\)/, 'pega o bloco sob os pés');
+    assert.match(motor, /getWorld\(\)\.getBlock\(/);
+    assert.match(motor, /getAudio\(\)\.play\(sound, \{[\s\S]{0,160}?rate: stepPitch\(\)/);
 
     const menu = readFileSync(new URL('../world-menu.js', import.meta.url), 'utf8');
     assert.match(menu, /getSharedAudio\(/, 'o menu cria o sistema que o jogo reaproveita');

@@ -1,0 +1,119 @@
+// Engine de áudio do jogo: síntese dos sons do mundo e a ligação com o
+// `AudioContext` compartilhado (criado pelo menu, reaproveitado pelo jogo).
+//
+// A **síntese procedural** (receitas de onda, envelopes, nomes dos sons) vive em
+// `world-audio.js`; a **fazedura do ambiente** (vento/gritos) em
+// `world-ambient-sounds.js`; os **toques de bloco/passo** em
+// `world-step-sounds.js` / `world-block-materials.js`. Este módulo concentra
+// o que o jogo faz com esses ingredientes:
+//
+// - `applyAmbientLevels` / `updateAmbient`: descobre o que existe no lugar/hora
+//   e aplica o nível no grafo de áudio (com fade, e só quando muda);
+// - `playMiningHits`: a batida de cada golpe enquanto o bloco não cai;
+// - `playFootsteps`: o som do bloco sob os pés, na cadência da passada.
+//
+// O estado mutável do jogo (jogador, bloco sob os pés, mira atual, visibilidade
+// da aba) entra por **getters**, então o engine não depende do `game.js` (sem
+// circularidade). Os sons de evento pontual (quebra, colocar, porta, dano,
+// balido…) continuam a ser tocados no próprio ponto do jogo — são chamadas
+// únicas a `audio.play`, não um subsistema com estado.
+
+import { ambientAvailability, createAmbientState, stepAmbient } from '../../world-ambient-sounds.js';
+import { materialSoundName } from '../../world-block-materials.js';
+import { createGrassStepPicker, stepPitch, stepSoundFor } from '../../world-step-sounds.js';
+
+/**
+ * Cria o engine de áudio do jogo.
+ *
+ * @param {object} ctx estado e dependências do jogo (passados por getter para
+ *   não depender do `game.js` e não criar dependência circular).
+ * @param {() => object} ctx.getAudio    instância do sistema de áudio compartilhado
+ * @param {() => object} ctx.getPlayer   posição/velocidade do jogador
+ * @param {() => object} ctx.getWorld    mundo (leitura de blocos)
+ * @param {() => object|null} ctx.getCurrentHit  mira atual do jogador
+ * @param {object} ctx.ID               catálogo de ids de bloco
+ * @param {() => number} ctx.getDay     fase do dia (para o ambiente noturno)
+ * @param {number} ctx.WATER_LEVEL     nível da água (para o ambiente)
+ * @param {() => boolean} ctx.playing   o jogo está em andamento
+ * @param {() => boolean} ctx.isDead    o jogador morreu
+ * @param {() => boolean} ctx.isHidden  a aba está escondida
+ * @param {() => boolean} ctx.isSprinting
+ * @param {() => boolean} ctx.isCrouching
+ * @param {(event: string) => void} ctx.haptic  vibração (do `src/audio/haptics.js`)
+ * @returns {{ applyAmbientLevels: Function, updateAmbient: Function, playMiningHits: Function, playFootsteps: Function }}
+ */
+export function createSoundEngine(ctx) {
+    const {
+        getAudio, getPlayer, getWorld, getCurrentHit, ID, getDay, WATER_LEVEL,
+        playing, isDead, isHidden, isSprinting, isCrouching, haptic,
+    } = ctx;
+
+    // O ambiente não é trilha: são fases curtas e espaçadas (silêncio, vento,
+    // grilos, às vezes os dois). Quem decide a fase é world-ambient-sounds.js;
+    // aqui só se descobre o que existe no lugar/hora e se aplica o resultado.
+    const ambientState = createAmbientState();
+    let ambientApplied = { wind: 0, crickets: 0 };
+
+    function applyAmbientLevels(levels) {
+        // evita reescrever o grafo de áudio a cada quadro: só quando muda de verdade
+        if (Math.abs(levels.wind - ambientApplied.wind) < 0.01
+            && Math.abs(levels.crickets - ambientApplied.crickets) < 0.01) return;
+        ambientApplied = { wind: levels.wind, crickets: levels.crickets };
+        getAudio().setAmbientLevels(ambientApplied);
+    }
+
+    function updateAmbient(dt) {
+        // menu, pausa, morte e aba escondida: silêncio. A fase congela, então voltar
+        // não recomeça o sorteio do zero.
+        if (!playing() || isDead() || isHidden()) {
+            applyAmbientLevels({ wind: 0, crickets: 0 });
+            return;
+        }
+        const availability = ambientAvailability({
+            height: getPlayer().pos.y,
+            night: getDay() < 0.35,
+            seaLevel: WATER_LEVEL,
+        });
+        applyAmbientLevels(stepAmbient(ambientState, dt, { availability }));
+    }
+
+    // Batida de cada golpe enquanto o bloco não cai. A cadência vem da fase do
+    // braço (countStrikes), então o som casa com o movimento sem cronômetro extra.
+    function playMiningHits(strikes) {
+        const currentHit = getCurrentHit();
+        if (!strikes || !currentHit) return;
+        // Grama alta cai no primeiro quadro: a batida só atrapalharia o som de quebra.
+        if (currentHit.type === ID.TALL_GRASS) return;
+        const sound = materialSoundName(currentHit.type, 'hit');
+        if (!sound) return;
+        for (let i = 0; i < strikes; i++) getAudio().play(sound, { rate: stepPitch() });
+    }
+
+    // Passos: o som vem do bloco sob os pés; a cadência já veio da passada.
+    const nextGrassStep = createGrassStepPicker();
+
+    function playFootsteps(steps) {
+        if (!steps) return;
+        const player = getPlayer();
+        const type = getWorld().getBlock(
+            Math.floor(player.pos.x), Math.floor(player.pos.y - 0.05), Math.floor(player.pos.z));
+        const sound = stepSoundFor(type);
+        if (!sound) return;
+        for (let i = 0; i < steps; i++) {
+            getAudio().play(sound, {
+                sample: type === ID.GRASS ? nextGrassStep() : sound,
+                gainScale: isSprinting() ? 1.15 : (isCrouching() ? 0.6 : 1),
+                rate: stepPitch(),
+            });
+        }
+        haptic('step');
+    }
+
+    // Níveis de ambiente aplicados (o vento visível do capim lê isto para
+    // bailar com o mesmo vento que se ouve).
+    function getAmbientLevels() {
+        return ambientApplied;
+    }
+
+    return { applyAmbientLevels, updateAmbient, playMiningHits, playFootsteps, getAmbientLevels };
+}
