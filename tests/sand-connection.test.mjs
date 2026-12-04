@@ -1,12 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
-import {ID,BLOCKS,TILE,TILE_PX,atlasUV,ATLAS_COLUMNS,ATLAS_ROWS} from '../world-catalog.js';
+import {ID,BLOCKS,TILE,atlasUV,ATLAS_COLUMNS,ATLAS_ROWS} from '../world-catalog.js';
 import {SAND_EDGE_BITS as B,sandPixel,sandEdgeCoverage,sandEdgePixel,createSandMaskPixels,getSandMaskTexture} from '../src/textures/block-textures.js';
 import {sandConnectionMaskAt,sandConnectionEligible,configureSandConnection} from '../src/world/world-mesher.js';
 import {configureTorchFlicker} from '../world-lighting-effects.js';
 import {configureBlockSelection} from '../world-block-selection.js';
 import {meshBytes} from './helpers/chunk-mesh-fixture.mjs';
+import {worldFixture} from './helpers/world-fixture.mjs';
+import {chunkKey} from '../world-grid.js';
+import {CHUNK_SIZE,WORLD_HEIGHT} from '../world-save-settings.js';
+import {BlockFacingStore} from '../world-block-orientation.js';
+import {isBedBlock} from '../world-bed.js';
+import {createFallingBlocksSystem} from '../src/world/world-falling-blocks.js';
 const coords=[[0,-1,B.N],[0,1,B.S],[1,0,B.E],[-1,0,B.W],[1,-1,B.NE],[-1,-1,B.NW],[1,1,B.SE],[-1,1,B.SW]];
 function grid(){const m=new Map();return {set:(x,y,z,id)=>m.set([x,y,z].join(','),id),at:(x,y,z)=>m.get([x,y,z].join(','))??0};}
 test('oito direções e desnível de um bloco, sem areia enterrada',()=>{
@@ -89,4 +95,37 @@ test('malha real preserva grupos e tem uma máscara constante por face superior'
         }
     }});
     assert.ok(connected>0,'o terreno gerado deve conter conexões reais');
+});
+
+test('colocar, remover e assentar areia na divisa atualiza quatro chunks sem repetir remalha',()=>{
+    const world=worldFixture({BLOCKS,ID,isBedBlock,online:null,onlineGuest:false,isGravityBlock:t=>BLOCKS[t]?.hasGravity===true});
+    const calls=[];
+    Object.assign(world,{sandConnectionMaskAt,editCache:new Map(),blockFacings:new BlockFacingStore(),
+        meshChunk(c){this.dirty.delete(c);calls.push(chunkKey(c.cx,c.cz));}});
+    for(const [cx,cz] of [[0,0],[1,0],[0,1],[1,1]]){
+        world.chunks.set(chunkKey(cx,cz),{cx,cz,mesh:{},data:new Uint8Array(CHUNK_SIZE**2*WORLD_HEIGHT),maxY:0,tallGrassCount:0});
+    }
+    const x=CHUNK_SIZE-1,z=x;
+    world.setBlock(x,10,z,ID.STONE);
+    world.setBlock(x+1,11,z+1,ID.GRASS);
+    calls.length=0;
+    const all=['0,0','0,1','1,0','1,1'];
+    assert.ok(world.setBlock(x,11,z,ID.SAND));
+    assert.deepEqual(calls.slice().sort(),all);
+    assert.equal(sandConnectionMaskAt(world.getBlock.bind(world),x+1,11,z+1),B.NW);
+    world.remeshGranular(x,z);assert.equal(calls.length,4);
+    calls.length=0;world.setBlock(x,11,z,0);
+    assert.deepEqual(calls.slice().sort(),all);
+    assert.equal(sandConnectionMaskAt(world.getBlock.bind(world),x+1,11,z+1),0);
+    let clock=0;
+    const gravity=createFallingBlocksSystem({BLOCKS,ID,WORLD_HEIGHT,THREE:null,buildCubeGeo:null,material:null,
+        now:()=>clock,remesh:(w,gx,gy,gz)=>w.remeshGranular(gx,gz)});
+    world.setBlock(x,15,z,ID.SAND);
+    calls.length=0;
+    gravity.scheduleGravityCheck(world,x,15,z);
+    for(let i=0;i<100&&(gravity.activeCount||gravity.pendingCount);i++){clock+=50;gravity.update(world,.05);}
+    assert.equal(world.getBlock(x,15,z),0);
+    assert.equal(world.getBlock(x,11,z),ID.SAND);
+    assert.equal(sandConnectionMaskAt(world.getBlock.bind(world),x+1,11,z+1),B.NW);
+    assert.equal(calls.length,8,'uma remalha por chunk na saída e outra no assentamento');
 });
