@@ -57,6 +57,7 @@ import { furnaceDistance, furnaceSoundFor } from '../../world-furnace-sounds.js'
 import { acquireMeshScratch, exactMeshBuffer, storeMeshScratch } from '../../world-mesh-buffers.js';
 import { createWorldSaveIndicator } from '../../world-save-indicator.js';
 import { createWorldClock } from '../../world-clock.js';
+import { createWorldRain, readRainCeiling } from '../world/world-rain.js';
 import { createWorldClouds, WORLD_CLOUD_CONFIG } from '../../world-clouds.js';
 import { createWorldSkySystem } from '../../world-sky.js';
 import { createWorldGraphicsQuality } from '../../world-graphics-quality.js';
@@ -230,6 +231,7 @@ const { createTorchFlameTexture, buildTorchFlameGeometry, buildHeldTorchFlameGeo
 // Preferências da tela de opções (localStorage). O menu grava e este módulo
 // lê ao ser importado — ou seja, ao entrar em um mundo.
 const GAME_SETTINGS = loadGameSettings();
+const audio = getSharedAudio();
 const RENDER_DISTANCE = GAME_SETTINGS.renderDistance;   // em chunks
 const START_LOAD_RADIUS = 2;   // chunks prontos antes de liberar o jogador (o resto carrega em jogo)
 const REACH = 5;               // alcance de interação (blocos)
@@ -662,6 +664,7 @@ class World {
         chunk.data[i] = type;
         if (oldType !== type) {
             this.sightRevision++;
+            this.rain?.ceilings.invalidate(x, z);
             if (type === ID.TALL_GRASS) chunk.tallGrassCount++;
             else if (oldType === ID.TALL_GRASS) chunk.tallGrassCount--;
         }
@@ -857,6 +860,7 @@ class World {
         }
         this.blockedDirtySize = -1;
         this.chunks.set(key, chunk);
+        this.rain?.ceilings.invalidateChunk(chunk.cx, chunk.cz);
         this.sightRevision++;
         this.lastChunk = chunk;
         if (hasEditedLightSource) this.refreshLightSourceChunk(chunk.cx, chunk.cz, chunk);
@@ -1267,6 +1271,7 @@ class World {
                 this.lightSourceChunks.delete(key);
                 if (this.lastChunk === c) this.lastChunk = null;
                 this.chunks.delete(key);
+                this.rain?.ceilings.invalidateChunk(c.cx, c.cz);
                 this.sightRevision++;
                 for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
                     if (dx === 0 && dz === 0) continue;
@@ -1633,7 +1638,6 @@ const spriteMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
 const ITEM_SIZE = 0.28;
 const itemEntities = [];
 const itemGeometryCache = {};
-const { eyeTarget: zombieEyeTarget, canSee: zombieCanSee } = createZombieVisibilitySystem({ THREE, world });
 
 const _pickupCenter = new THREE.Vector3();
 const _pickupRay = new THREE.Vector3();
@@ -2552,6 +2556,10 @@ function chatCommandContext() {
             camera.position.set(x, y + player.eye, z);
             return true;
         },
+        setWeather(mode) {
+            if (onlineGuest) online.send({ kind: 'weather', mode });
+            else world.rain.weather.set(mode);
+        },
         setTime(fraction) {
             worldClock.time = fraction;
             updateSky();
@@ -3311,7 +3319,7 @@ function updateWorldClock(dt) {
 function updateSky() {
     worldSky.update({
         scene, camera, hemiLight, sunLight, handAmbient, worldTime: worldClock.time,
-        underwater: world?.water.headInWater,
+        underwater: world?.water.headInWater, rainIntensity: world?.rain?.weather.intensity ?? 0,
     });
     if (world) {
         const water = world.water.surfaceMaterial.uniforms;
@@ -3386,6 +3394,7 @@ function updateWaterfall(dt) {
 // 6. ESTADO GERAL
 // =====================================================================
 let zombiePopulation = null;
+let zombieVisibility;
 let contactShadows = null;
 let camera, swimCamera, thirdCamera, playerModel, firstPersonBody, playerArmor, playerHeldItem, scene, renderer, controls, world, creatureSystem, sheepSystem, fallingLeaves, tallGrassMaterial, tallGrassMaterials = [];
 let cameraView = 'first';
@@ -3816,7 +3825,9 @@ const cameraRight = new THREE.Vector3();
 // Janela do pulo tardio (coyote time): ver player-jump.js.
 const jumpState = createJumpState();
 const waterAudio = createWaterAudioState();
-const audio = getSharedAudio();
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) audio.setRainLevel(0, false);
+});
 // O `nextGrassStep` (escolha do arquivo de grama) vive no motor de áudio
 // (src/audio/sound-engine.js); aqui só se pré-carregam os arquivos.
 void audio.preload(GRASS_STEP_SAMPLES);
@@ -5168,6 +5179,7 @@ async function init() {
     window.testInstancedMesh = () => testInstancedMesh(THREE, renderer);
 
     world = new World(scene, SEED, decorations, grassGeometries, tallGrassMaterials);
+    world.rain = createWorldRain({ scene, seed: SEED, readCeiling: (x, z) => readRainCeiling(world, x, z) });
     fallingLeaves = createFallingLeaves({
         THREE, scene,
         // getBlock trata chunk ausente como ar; partículas não podem atravessá-lo.
@@ -5267,6 +5279,7 @@ async function init() {
             }
             return canOccupy(x, y, z);
         };
+        zombieVisibility = createZombieVisibilitySystem({ THREE, world });
         zombiePopulation = createZombiePopulationSystem({
             THREE, scene, world, ID, BLOCKS, CHUNK_SIZE, WORLD_HEIGHT,
             floorDiv, idx, WaterSystem, collidesInWorld, takeDamage,
@@ -5946,13 +5959,18 @@ function startOnlinePlay() {
             world.applyOnlineBlock(packet);
             // O anfitrião ordena as edições, inclusive quando ambos mexem na mesma célula.
             if (online.host) online.send(packet);
+        } else if (packet.kind === 'weather' && online.host) {
+            world.rain.weather.set(packet.mode);
         } else if (packet.kind === 'chat') {
             chat.add(`Colega: ${packet.text}`, { kind: 'say', at: chatNow() });
         } else if (packet.kind === 'pose') {
             peerPose = packet;
             if (!peerAvatar.root.visible) peerAvatar.root.position.set(packet.x, packet.y, packet.z);
             peerAvatar.root.visible = true;
-            if (onlineGuest) worldClock.time = packet.clock;
+            if (onlineGuest) {
+                worldClock.time = packet.clock;
+                if (packet.rain !== undefined) world.rain.weather.follow(packet.rain);
+            }
         }
     });
 }
@@ -5961,7 +5979,7 @@ function updateOnlinePlay(now, dt) {
     if (!online.connected) return;
     if (now >= nextPoseAt) {
         nextPoseAt = now + 100;
-        online.send({ kind: 'pose', x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: look.yaw, clock: worldClock.time });
+        online.send({ kind: 'pose', x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: look.yaw, clock: worldClock.time, rain: world.rain.weather.intensity });
     }
     if (!peerPose) return;
     const body = peerAvatar.root;
@@ -6000,8 +6018,8 @@ function animate() {
             // src/entities/zombie-entity.js (updateZombiePopulation).
             updateZombiePopulation({
                 zombiePopulation,
-                eyeTarget: zombieEyeTarget,
-                canSee: zombieCanSee,
+                eyeTarget: zombieVisibility.eyeTarget,
+                canSee: zombieVisibility.canSee,
                 player,
                 now,
                 sightRevision: world.sightRevision,
@@ -6038,6 +6056,7 @@ function animate() {
 
     if (worldRunning || inventoryOpen) {
         updateWorldClock(dt);
+        if (!document.hidden) world.rain.weather.step(dt);
         updateFurnaces(dt);
         world.furnaceSmoke.update(dt, GAME_SETTINGS.particles === 'off' ? NO_FURNACES : furnaces, world, player.pos);
         if (inventoryOpen && station && station.type === 'furnace') {
@@ -6107,6 +6126,21 @@ function animate() {
         fallingLeaves.update(dt, { player: player.pos, camera: thirdViewActive ? thirdCamera : visualCamera,
             wind: windState.level, quality: GAME_SETTINGS.leaves === 'off' ? 0 : quality, light: 0.45 + 0.55 * worldSky.day });
     }
+    const rain = world.rain;
+    const intensity = rain.weather.intensity;
+    const eye = camera.position;
+    const rainQuality = GAME_SETTINGS.particles === 'off' ? 0
+        : gfx.mode === 'max' ? Infinity : typeof gfx.mode === 'number' ? gfx.mode : gfx.scale;
+    if ((worldRunning || inventoryOpen || !rainQuality) && !document.hidden) {
+        const slope = 0.035 + 0.19 * windState.level;
+        rain.update(dt, eye, rainQuality, intensity, worldSky.day, slope * windDirection.x, slope * windDirection.z);
+    }
+    let sheltered = false;
+    if (intensity > 0 && worldRunning) {
+        rain.ceilings.center(eye.x, eye.z);
+        sheltered = rain.ceilings.get(Math.floor(eye.x), Math.floor(eye.z)) > eye.y;
+    }
+    audio.setRainLevel(worldRunning && !dead && !document.hidden ? intensity : 0, sheltered);
     renderer.render(scene, thirdViewActive ? thirdCamera : visualCamera);
     renderer.clearDepth();
     // Pausado, a mão sai do quadro: o fundo do menu é o mundo, sem um braço

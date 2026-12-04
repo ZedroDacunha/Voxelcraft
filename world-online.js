@@ -20,7 +20,9 @@ export function readSignal(code, type) {
 export function validPacket(p) {
     if (!p || typeof p !== 'object') return false;
     const coordinate = n => Number.isFinite(n) && Math.abs(n) <= 30000000;
-    if (p.kind === 'pose') return [p.x, p.y, p.z].every(coordinate) && Number.isFinite(p.yaw)
+    if (p.kind === 'weather') return ['rain', 'clear', 'auto'].includes(p.mode);
+    if (p.kind === 'pose') return (p.rain === undefined || (Number.isFinite(p.rain) && p.rain >= 0 && p.rain <= 1))
+        && [p.x, p.y, p.z].every(coordinate) && Number.isFinite(p.yaw)
         && Number.isFinite(p.clock) && p.clock >= 0 && p.clock < 1;
     if (p.kind === 'chat') return typeof p.text === 'string' && p.text.length > 0 && p.text.length <= CHAT_INPUT_LIMIT;
     return p.kind === 'block' && [p.x, p.z].every(n => Number.isInteger(n) && coordinate(n))

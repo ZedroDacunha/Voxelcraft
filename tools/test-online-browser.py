@@ -21,6 +21,7 @@ async def main():
         host = await browser.new_page(viewport={"width": 800, "height": 520})
         guest = await browser.new_page(viewport={"width": 800, "height": 520}, has_touch=True)
         for page in (host, guest):
+            page.on("pageerror", lambda error: print("Erro no jogo:", error, flush=True))
             await page.add_init_script("""localStorage.setItem('voxel-sandbox/game-settings/v1',
                 JSON.stringify({renderDistance: 2, graphics: '0.5', volume: 0}))""")
             await page.goto("http://localhost:8000/?debug&sw=0" + ("&touch=1" if page == guest else ""))
@@ -75,6 +76,15 @@ async def main():
         assert light["neighbor"] == light["cleared"] == light["baseline"], light
         for base, selected in zip(light["baseline"][:3], light["selected"][:3]):
             assert abs(selected - (base + (255 - base) * 0.16)) <= 1, light
+        rain = await host.evaluate("""async () => {
+            const { testRainRender } = await import('/tools/test-rain-render.mjs');
+            return testRainRender();
+        }""")
+        print("Chuva em WebGL:", rain)
+        for key, triangles in [("open", 4400), ("low", 900)]:
+            assert rain[key]["calls"] == 1 and rain[key]["triangles"] == triangles and rain[key]["lit"] > 0, rain
+        for key in ["minimum", "cave"]:
+            assert rain[key] == {"calls": 0, "triangles": 0, "lit": 0}, rain
         await guest.close()
         shader_errors = []
         host.on("console", lambda msg: shader_errors.append(msg.text) if "Shader Error" in msg.text else None)
