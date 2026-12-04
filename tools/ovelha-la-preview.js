@@ -27,7 +27,7 @@ const system = new Sheep({scene});
 let models=[], spin=true, yaw=.65;
 const coatSelect=document.querySelector('#coat'), lightSelect=document.querySelector('#light'), poseSelect=document.querySelector('#pose');
 function rebuild() {
-    for(const model of models) scene.remove(model.group);
+    for(const model of models) {scene.remove(model.group);for(const mat of model.faceMaterials.all) mat.dispose();}
     models=[system.createModel(coatSelect.value),system.createModel(coatSelect.value,{sheared:true})];
     models.forEach((model,i)=>{model.group.position.x=i?1.12:-1.12;scene.add(model.group);});
 }
