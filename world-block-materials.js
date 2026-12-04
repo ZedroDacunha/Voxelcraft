@@ -3,7 +3,7 @@
 // passo, de quebra e de colocação de uma vez.
 import { BED_VARIANTS, ID } from './world-catalog.js';
 
-export const BLOCK_MATERIALS = Object.freeze(['grass', 'dirt', 'stone', 'wood', 'sand', 'wool']);
+export const BLOCK_MATERIALS = Object.freeze(['grass', 'dirt', 'stone', 'wood', 'sand', 'gravel', 'wool']);
 
 const MATERIAL_BY_BLOCK = new Map();
 
@@ -19,6 +19,9 @@ assign('wood', [ID.LOG, ID.PLANKS, ID.CRAFTING_TABLE, ID.CHEST,
     ID.WOOD_DOOR_BOTTOM, ID.WOOD_DOOR_TOP,
     ID.WOOD_DOOR_BOTTOM_OPEN, ID.WOOD_DOOR_TOP_OPEN]);
 assign('sand', [ID.SAND]);
+// Cascalho: granulado mineral, mais áspero e seco que a areia — som de passo
+// mais granulado e quebra com um baque mais seco e pedregoso.
+assign('gravel', [ID.GRAVEL]);
 // Lã é macia em tudo: passo abafado, quebra muda, colocação fofa.
 // A cama é quase toda colchão: passo e quebra saem macios, como na lã.
 assign('wool', [ID.WOOL_BLOCK_WHITE, ID.WOOL_BLOCK_GRAY, ID.WOOL_BLOCK_BLACK,

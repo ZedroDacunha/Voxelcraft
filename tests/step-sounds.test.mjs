@@ -16,7 +16,7 @@ import {
 import { SOUND_RECIPES } from '../world-audio.js';
 
 test('cada material tem receita de som própria', () => {
-    assert.deepEqual(STEP_MATERIALS, ['grass', 'dirt', 'stone', 'wood', 'sand', 'wool']);
+    assert.deepEqual(STEP_MATERIALS, ['grass', 'dirt', 'stone', 'wood', 'sand', 'gravel', 'wool']);
     for (const material of STEP_MATERIALS) {
         assert.ok(SOUND_RECIPES[`step-${material}`], `falta a receita step-${material}`);
     }

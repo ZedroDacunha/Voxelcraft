@@ -1,4 +1,4 @@
-import { sandPixel } from './src/textures/block-textures.js';
+import { sandPixel, gravelPixel } from './src/textures/block-textures.js';
 import { soilPixel, grassTopPixel, grassSidePixel } from './world-ground-textures.js';
 import { trunkBarkPixel, trunkEndPixel } from './world-trunk-textures.js';
 import { leafPixel } from './world-leaf-textures.js';
@@ -374,6 +374,8 @@ export function createTilePixelSource() {
             }
             case TILE.SAND:
                 return sandPixel(x, y);
+            case TILE.GRAVEL:
+                return gravelPixel(x, y);
             case TILE.TORCH_FLAME: {
                 const center = 15 + Math.sin(y * 0.52) * 3;
                 const width = y < 6 ? 3 + Math.floor(y / 2) : y < 18 ? 7 : y < 25 ? 5 : 2;

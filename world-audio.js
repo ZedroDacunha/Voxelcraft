@@ -36,6 +36,11 @@ export const SOUND_RECIPES = Object.freeze({
     'step-sand': Object.freeze({
         kind: 'noise', cut: 2600, cutTo: 2300, q: 0.4, attack: 0.009, duration: 0.12, gain: 0.075,
     }),
+    // Cascalho: passo mais granulado e seco que a areia — corte mais alto e
+    // uma cautela (q maior) que deixa o ruído de grãos mais nítido.
+    'step-gravel': Object.freeze({
+        kind: 'noise', cut: 3000, cutTo: 2100, q: 0.7, attack: 0.007, duration: 0.10, gain: 0.08,
+    }),
     // Quebrar: ruído com baque grave embaixo. Material duro tem corte mais
     // brilhante e baque mais curto/seco; material macio é abafado e some devagar.
     'step-wool': Object.freeze({
@@ -61,6 +66,12 @@ export const SOUND_RECIPES = Object.freeze({
         kind: 'noise', cut: 2400, cutTo: 1800, q: 0.4, attack: 0.004, duration: 0.18, gain: 0.14,
         thump: Object.freeze({ from: 140, to: 80, duration: 0.12, gain: 0.07 }),
     }),
+    // Cascalho: quebra mais seca e pedregosa que a areia — baque mais curto e
+    // agudo, como seixos se desfazendo.
+    'break-gravel': Object.freeze({
+        kind: 'noise', cut: 2900, cutTo: 1500, q: 0.9, attack: 0.003, duration: 0.15, gain: 0.15,
+        thump: Object.freeze({ from: 170, to: 95, duration: 0.10, gain: 0.09 }),
+    }),
     // Batida: cada golpe durante a mineração, antes do bloco cair. Mais curta e
     // mais discreta que o quebrar — é a percussão que segura o ritmo, não o
     // evento. Sem baque: o grave fica reservado para o impacto final.
@@ -84,6 +95,9 @@ export const SOUND_RECIPES = Object.freeze({
     }),
     'hit-sand': Object.freeze({
         kind: 'noise', cut: 2500, cutTo: 2000, q: 0.4, attack: 0.002, duration: 0.06, gain: 0.07,
+    }),
+    'hit-gravel': Object.freeze({
+        kind: 'noise', cut: 3100, cutTo: 1900, q: 0.8, attack: 0.001, duration: 0.05, gain: 0.075,
     }),
     // Forno: acender (crepitar que abre), apagar (sopro de cinza) e o item que
     // ficou pronto (golpe curto, quase metálico). Sem laço enquanto queima.
@@ -189,6 +203,10 @@ export const SOUND_RECIPES = Object.freeze({
     'place-sand': Object.freeze({
         kind: 'noise', cut: 2500, cutTo: 2000, q: 0.4, attack: 0.004, duration: 0.08, gain: 0.10,
         thump: Object.freeze({ from: 180, to: 120, duration: 0.05, gain: 0.05 }),
+    }),
+    'place-gravel': Object.freeze({
+        kind: 'noise', cut: 2800, cutTo: 1700, q: 0.8, attack: 0.003, duration: 0.07, gain: 0.11,
+        thump: Object.freeze({ from: 200, to: 135, duration: 0.05, gain: 0.06 }),
     }),
     // Comer: mordida crocante e estalada na casca/polpa da maçã, mastigação
     // macia para carnes, e o engolir discreto ao terminar o alimento.
