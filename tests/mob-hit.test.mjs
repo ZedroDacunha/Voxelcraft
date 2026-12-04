@@ -302,8 +302,10 @@ test('as lascas do golpe usam a cor do bicho e um punhado pequeno', () => {
 
 // ------------------------------------------------ a ligação no jogo
 
-test('game.js bate nos dois bichos com som, lascas e o item da morte', () => {
+test('o jogo bate nos dois bichos com som, lascas e o item da morte', () => {
     const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    // A morte da ovelha põe os itens no chão; a fiação do onDeath vive na entidade.
+    const sheep = readFileSync(new URL('../src/entities/sheep-entity.js', import.meta.url), 'utf8');
 
     assert.match(source, /const golpe = sheepSystem\.hitAt\(camera\.position, creatureAim, \{ \.\.\.aim, damage: hitDamage \}\)/);
     assert.match(source, /const mofim = creatureSystem\.hitFrom\(camera\.position, creatureAim, \{ \.\.\.aim, damage: hitDamage \}\)/);
@@ -316,9 +318,9 @@ test('game.js bate nos dois bichos com som, lascas e o item da morte', () => {
     assert.match(source, /const MOB_HIT_BLOCK_SLACK = 0\.75/);
     assert.match(source, /maxDistance: currentHit \? currentHit\.dist \+ MOB_HIT_BLOCK_SLACK/);
     // A morte da ovelha põe os itens no chão.
-    assert.match(source, /onDeath: \(\{ entity, drops \}\) => \{/);
-    assert.match(source, /spawnItemEntity\(ID\[SHEEP_WOOL_ITEMS\[drops\.coat\]\], drops\.wool/);
-    assert.match(source, /spawnItemEntity\(ID\.MUTTON, drops\.mutton/);
+    assert.match(sheep, /onDeath: \(\{ entity, drops \}\) => \{/);
+    assert.match(sheep, /spawnItemEntity\(ID\[SHEEP_WOOL_ITEMS\[drops\.coat\]\], drops\.wool/);
+    assert.match(sheep, /spawnItemEntity\(ID\.MUTTON, drops\.mutton/);
 });
 
 // ------------------------------------------------ o peso do golpe

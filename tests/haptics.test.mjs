@@ -11,13 +11,22 @@ import { TOUCH_OPTION_CONTROLS } from '../world-options-view.js';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+const hapticsModule = readFileSync(new URL('../src/audio/haptics.js', import.meta.url), 'utf8');
 const dialog = html.slice(html.indexOf('<dialog id="options-dialog"'), html.indexOf('id="world-dialog"'));
 
-// Corpo de uma função do game.js (do `function nome(` até a próxima `function`).
+// Corpo de uma função (do `function nome(` até a próxima `function`, a qualquer indent).
 function sliceFn(source, name) {
     const start = source.indexOf(`function ${name}(`);
     assert.ok(start > 0, `função ${name} não encontrada`);
     const next = source.indexOf('\nfunction ', start + 1);
+    return source.slice(start, next > 0 ? next : undefined);
+}
+
+// Corpo de uma função aninhada em módulo (procura a próxima `function` a qualquer indent).
+function sliceFnNested(source, name) {
+    const start = source.indexOf(`function ${name}(`);
+    assert.ok(start > 0, `função ${name} não encontrada`);
+    const next = source.indexOf('function ', start + 1);
     return source.slice(start, next > 0 ? next : undefined);
 }
 
@@ -133,13 +142,14 @@ test('a vibração é uma linha de clique na tela de toque', () => {
 // --- fiação no jogo -----------------------------------------------------
 
 test('o jogo só vibra no toque, com a opção ligada e onde o aparelho deixa', () => {
-    const body = sliceFn(game, 'haptic');
+    // A fiação do vibrador vive em src/audio/haptics.js.
+    const body = sliceFnNested(hapticsModule, 'haptic');
     assert.match(body, /if \(!touchMode \|\| !hapticOn \|\| !canVibrate\(navigator\)\) return;/);
     assert.match(body, /const pattern = hapticPattern\(event, hapticState, \{ now: performance\.now\(\) \}\);/);
     assert.match(body, /if \(pattern\) navigator\.vibrate\(pattern\);/);
     // a opção é lida junto das outras de toque, então muda ao vivo no ESC
-    assert.match(game, /hapticOn = vibrationEnabled\(settings\);/);
-    assert.match(game, /let hapticOn = vibrationEnabled\(GAME_SETTINGS\);/);
+    assert.match(game, /haptics\.setHapticOn\(vibrationEnabled\(settings\)\);/);
+    assert.match(game, /initialOn: vibrationEnabled\(GAME_SETTINGS\)/);
 });
 
 test('cada acontecimento chama a vibração certa, no lugar certo', () => {
@@ -150,9 +160,10 @@ test('cada acontecimento chama a vibração certa, no lugar certo', () => {
     const use = sliceFn(game, 'useHeldItem');
     assert.match(use, /haptic\('place'\);/);
     assert.ok(use.indexOf("haptic('place')") > use.indexOf('world.setBlock'), 'só depois de colocar de verdade');
-    // o passo vibra uma vez por batida, não a cada quadro
-    const steps = sliceFn(game, 'playFootsteps');
-    assert.match(steps, /\n {4}\}\n {4}haptic\('step'\);\n\}/, 'haptic fora do laço de passos');
+    // o passo vibra uma vez por batida, não a cada quadro (a função vive no motor)
+    const soundModule = readFileSync(new URL('../src/audio/sound-engine.js', import.meta.url), 'utf8');
+    const steps = sliceFnNested(soundModule, 'playFootsteps');
+    assert.match(steps, /\n {8}\}\n {8}haptic\('step'\);\n {4}\}/, 'haptic fora do laço de passos');
     assert.ok(steps.indexOf("haptic('step')") > steps.indexOf('for (let i = 0; i < steps; i++)'));
 });
 
@@ -162,5 +173,5 @@ test('botão apertado vibra e pausar cancela um pulso no meio', () => {
     assert.match(buttons, /if \(!playing\(\)\) return;\n {16}haptic\('button'\);/);
     // dano longo pode estar vibrando quando o jogador pausa ou morre
     assert.match(sliceFn(game, 'resetInputFlags'), /stopHaptics\(\);/);
-    assert.match(sliceFn(game, 'stopHaptics'), /navigator\.vibrate\(0\)/);
+    assert.match(sliceFnNested(hapticsModule, 'stopHaptics'), /navigator\.vibrate\(0\)/);
 });

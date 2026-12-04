@@ -71,8 +71,10 @@ test('partículas desligadas param quebra, golpe, fumaça de forno, pó e migalh
     // fumaça de forno: o update recebe mapa vazio — a que existe acaba sozinha
     assert.match(game, /const NO_FURNACES = new Map\(\);/);
     assert.match(game, /furnaceSmoke\.update\(dt, GAME_SETTINGS\.particles === 'off' \? NO_FURNACES : furnaces/);
-    // pó de criatura: escala 0 é passo vazio no world-creature-dust
-    assert.match(game, /dustQuality: \(\) => \(GAME_SETTINGS\.particles === 'off' \? 0 : dustScaleFor\(gfx\.mode\)\)/);
+    // pó de criatura: escala 0 é passo vazio no world-creature-dust (a fiação
+    // vive na entidade, que recebe o estado por getters)
+    const creature = readFileSync(new URL('../src/entities/creature-entity.js', import.meta.url), 'utf8');
+    assert.match(creature, /dustQuality: \(\) => \(getParticlesSetting\(\) === 'off' \? 0 : dustScaleFor\(getGfxMode\(\)\)\)/);
     // migalhas da maçã, na mão e na terceira pessoa (o recado ainda é limpo)
     assert.match(game, /if \(GAME_SETTINGS\.particles !== 'off'\) firstPersonCrumbs\.burst/);
     assert.match(game, /if \(GAME_SETTINGS\.particles !== 'off'\) thirdPersonCrumbs\.burst/);

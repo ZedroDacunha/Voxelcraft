@@ -38,6 +38,11 @@ import { renderInventoryPlayer } from '../inventory/inventory-player-preview.js'
 import { createInventoryPlayerRotation } from '../inventory/inventory-player-rotation.js';
 import { createTextureTools } from '../textures/texture-atlas.js';
 import { createCrackCanvas } from '../textures/crack-textures.js';
+import { createSoundEngine } from '../audio/sound-engine.js';
+import { createHaptics } from '../audio/haptics.js';
+import { createCreatureSystem } from '../entities/creature-entity.js';
+import { createSheepSystem } from '../entities/sheep-entity.js';
+import { createZombieVisibilitySystem, createZombiePopulationSystem, updateZombiePopulation } from '../entities/zombie-entity.js';
 import { createMesher } from '../world/world-mesher.js';
 import { rebuildSkyLightColumn } from '../world/world-lighting.js';
 import { itemRenderMode } from '../../world-block-icons.js';
@@ -80,23 +85,20 @@ import { collidesInWorld, movePlayerAxis, playerIntersectsBlock, unstickInWorld 
 import { canJumpFrom, createJumpState, updateJumpWindow } from '../player/player-jump.js';
 import { createFirstPersonArms } from '../player/player-first-person-arms.js';
 import { createPlayerModel } from '../player/player-model.js';
-import { createZombieVisibility } from '../../world-zombie-visibility.js';
-import { createZombieModel } from '../../world-zombie-model.js';
-import { createZombieTest } from '../../world-zombie-test.js';
-import { createZombiePopulation, zombieSpawnAllowed, zombieFullBlockSupport } from '../../world-zombie-spawn.js';
+import { zombieFullBlockSupport } from '../../world-zombie-spawn.js';
 import { PLAYER_MODEL_HEIGHT } from '../player/player-model.js';
 import { advanceSwim, createSwimState, swimFirstPersonPose, swimPose } from '../player/player-swim-animation.js';
 import { advanceLocomotion, applyGroundPose, createLocomotion, groundCameraPose, groundPose, rigLocomotion } from '../player/player-locomotion.js';
 import { createPlayerHeldItem, applyThirdPersonHeldArmPose } from '../player/player-held-item.js';
 import { THIRD_PERSON_BODY_MIN_DISTANCE, THIRD_PERSON_DISTANCE, cameraOffsetSign, nextCameraView, thirdPersonDistance } from '../player/player-third-person.js';
-import { ATTACK_COOLDOWN, attackReady, createCreatureSystemClass } from '../../world-creature.js';
+import { ATTACK_COOLDOWN, attackReady } from '../../world-creature.js';
 import { createContactShadowSystem } from '../../world-contact-shadows.js';
 import { creatureInReach } from '../../world-mob-hit.js';
-import { SHEEP_BLEAT_RANGE, SHEEP_WOOL_ITEMS, createSheepSystemClass } from '../../world-sheep.js';
+import { SHEEP_WOOL_ITEMS } from '../../world-sheep.js';
 import { createChatState } from '../../world-chat.js';
 import { COMMAND_PREFIX, runChatCommand } from '../../world-chat-commands.js';
 import { createChatCompleter, visibleSuggestions } from '../../world-chat-completion.js';
-import { DUST_COLOR, dustScaleFor } from '../../world-creature-dust.js';
+import { DUST_COLOR } from '../../world-creature-dust.js';
 import { configureWindSway, updateWindSway, windDirectionFor, windStep, windTargetFor } from '../../world-wind.js';
 import { advanceHandAnimation, countStrikes, createHandAnimation, handSwingAmount, startPunch } from '../../world-hand-animation.js';
 import { pickaxeMiningPose } from '../../world-pickaxe-animation.js';
@@ -118,7 +120,7 @@ import {
     applyThirdPersonEatPose,
     createAppleCrumbSystem,
 } from '../player/player-eat-animation.js';
-import { GRASS_STEP_SAMPLES, createGrassStepPicker, STEP_MAX_MOVED, stepDistanceThisFrame, stepPitch, stepSoundFor } from '../../world-step-sounds.js';
+import { GRASS_STEP_SAMPLES, STEP_MAX_MOVED, stepDistanceThisFrame, stepPitch } from '../../world-step-sounds.js';
 import { advanceGait, createGait, gaitPose } from '../../world-gait.js';
 import { materialSoundName } from '../../world-block-materials.js';
 import { createWaterAudioState, waterSoundFor } from '../../world-water-sounds.js';
@@ -128,7 +130,6 @@ import {
     pickEmitters,
 } from '../../world-point-lights.js';
 import { damageSoundFor } from '../../world-damage-sounds.js';
-import { ambientAvailability, createAmbientState, stepAmbient } from '../../world-ambient-sounds.js';
 import { createWaterfallSoundState, scanWaterfall, updateWaterfallSound, waterfallGain } from '../../world-waterfall.js';
 import {
     TOUCH_HOLD_MS,
@@ -147,7 +148,7 @@ import { touchLayoutState, touchStickRadius } from '../../world-touch-layout.js'
 import { compactTouchHotbar } from '../../world-touch-hotbar.js';
 import { findFreeTouchRect, overlappingTouchPieces, touchMoveAllowed } from '../../world-touch-collision.js';
 import { createTouchImmersive, isPortraitViewport } from '../../world-touch-immersive.js';
-import { canVibrate, createHapticState, hapticPattern, vibrationEnabled } from '../../world-haptics.js';
+import { vibrationEnabled } from '../../world-haptics.js';
 import {
     TOUCH_EDIT_EVENT, TOUCH_EDIT_MARGIN, TOUCH_PIECES, TOUCH_RESET_EVENT,
     clampOffsetPx, emptyTouchPositions, loadTouchPositions, offsetPercent, offsetPixels,
@@ -1344,78 +1345,33 @@ class World {
 }
 
 // =====================================================================
-// 5A. CRIATURAS PASSIVAS — Mofim
+// 5A. CRIATURAS PASSIVAS — Mofim (e ovelha, logo abaixo)
 // =====================================================================
-// Modelo, spawn, vagar e medo vivem em world-creature.js; aqui só se conectam
-// os pedaços do jogo que o módulo não conhece (Three, catálogo, chunk, hash).
-const CreatureSystem = createCreatureSystemClass({
+// A lógica do bicho vive em world-creature.js / world-sheep.js; a ligação com
+// o jogo (áudio, catálogo, qualidade, vento, spân de item) concentra-se em
+// src/entities/. O estado mutável do jogo entra por getters, sem dependência
+// circular.
+const CreatureSystem = createCreatureSystem({
     THREE, ID, BLOCKS, CHUNK_SIZE, floorDiv, hash2,
-    // O chilreio chega mais fraco com a distância; `startle` (levou golpe ou viu
-    // o jogador de perto) sai mais alto e mais agudo que o chamado de passeio.
-    onChirp: ({ reason, distance }) => {
-        const falloff = clamp01(1 - distance / 16);
-        if (falloff < 0.12) return;
-        audio.play('mofim-chirp', {
-            gainScale: falloff * (reason === 'idle' ? 0.55 : 0.95),
-            rate: reason === 'startle' ? 1.22 : (reason === 'panic' ? 1.1 : 1),
-        });
-    },
-    // Pó do rastro: sai de graça na qualidade alta, pela metade em 0,75 e não
-    // sai em Baixa (escala 0,5) — partícula é a primeira coisa que se corta.
-    // Escala 0 dá passo vazio — com Partículas desligadas nenhum pó nasce.
-    dustQuality: () => (GAME_SETTINGS.particles === 'off' ? 0 : dustScaleFor(gfx.mode)),
-    // O pó é soprado pelo mesmo vento que verga o capim: mesma direção (uma por
-    // mundo) e mesma intensidade (a fase do ambiente, com rampa).
-    wind: () => ({
+    audio, spawnItemEntity,
+    getParticlesSetting: () => GAME_SETTINGS.particles,
+    getGfxMode: () => gfx.mode,
+    getWind: () => ({
         x: windDirection.x,
         z: windDirection.z,
         level: windState.level,
         time: windState.time,
     }),
-    // Mofim derrubado: o corpo some e deixa pó luminoso no lugar. Um punhado
-    // (ou dois, conforme o bicho) — três pós + uma tábua viram uma lanterna.
-    onDeath: entity => {
-        const count = 1 + (entity.id % 2);
-        spawnItemEntity(ID.MOFIM_DUST, count,
-            new THREE.Vector3(entity.x, entity.y + 0.35, entity.z),
-            new THREE.Vector3(0, 0.45, 0), 0.3);
-    },
 });
 
 // =====================================================================
 // 5A-2. CRIATURAS DE DIA — Ovelha
 // =====================================================================
-// Modelo, nascimento no pasto e passeio vivem em world-sheep.js; aqui só se
-// conectam as peças do jogo que o módulo não conhece (Three, catálogo, chunk).
-// Neste primeiro recorte ela só existe e vaga: ainda não foge, não pasta e não
-// dá lã.
-const SheepSystem = createSheepSystemClass({
+// Modelo, nascimento no pasto e passeio vivem em world-sheep.js; a ligação com
+// o jogo (balido, morte com lã/carne) concentra-se em src/entities/.
+const SheepSystem = createSheepSystem({
     THREE, ID, BLOCKS, CHUNK_SIZE, floorDiv, hash2,
-    // Balido: o chamado de passeio sai discreto; o "cheguei perto" sai mais
-    // agudo e mais alto. Nos dois casos o volume cai com a distância, e longe
-    // demais o som some — três ovelhas balindo juntas já é o bastante.
-    onBleat: ({ reason, distance }) => {
-        const falloff = clamp01(1 - distance / SHEEP_BLEAT_RANGE);
-        if (falloff < 0.08) return;
-        const near = reason === 'near';
-        audio.play(near ? 'sheep-bleat-near' : 'sheep-bleat', {
-            gainScale: falloff * (near ? 0.9 : 0.6),
-            rate: near ? 1.12 : 1,
-        });
-    },
-    // Morreu: solta a lã (se ainda tinha velo) e a carne — sempre. O balido sai
-    // grave e comprido, como quem não gostou nada do último golpe.
-    onDeath: ({ entity, drops }) => {
-        const onde = new THREE.Vector3(entity.x, entity.visualY + 0.4, entity.z);
-        const impulso = new THREE.Vector3(0, 0.45, 0);
-        if (drops?.wool > 0) {
-            spawnItemEntity(ID[SHEEP_WOOL_ITEMS[drops.coat]], drops.wool, onde, impulso, 0.3);
-        }
-        if (drops?.mutton > 0) {
-            spawnItemEntity(ID.MUTTON, drops.mutton, onde, impulso, 0.3, 0, { noMerge: true });
-        }
-        audio.play('sheep-bleat-near', { gainScale: 0.8, rate: 0.82 });
-    },
+    audio, spawnItemEntity,
 });
 
 // =====================================================================
@@ -1677,11 +1633,7 @@ const spriteMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
 const ITEM_SIZE = 0.28;
 const itemEntities = [];
 const itemGeometryCache = {};
-const zombieEyeTarget = new THREE.Vector3();
-const zombieCanSee = createZombieVisibility(THREE, {
-    getBlock: (x, y, z) => world.getBlock(x, y, z),
-    isIgnoredBlock: (type, x, y, z) => !world.isSolidForPhysics(x, y, z, type),
-});
+const { eyeTarget: zombieEyeTarget, canSee: zombieCanSee } = createZombieVisibilitySystem({ THREE, world });
 
 const _pickupCenter = new THREE.Vector3();
 const _pickupRay = new THREE.Vector3();
@@ -3374,33 +3326,11 @@ function updateSky() {
 // 5E2. AMBIENTE (VENTO E GRILOS)
 // =====================================================================
 // O ambiente não é trilha: são fases curtas e espaçadas (silêncio, vento,
-// grilos, às vezes os dois). Quem decide a fase é world-ambient-sounds.js; aqui
-// só se descobre o que existe no lugar/hora e se aplica o resultado com fade.
-const ambientState = createAmbientState();
-let ambientApplied = { wind: 0, crickets: 0 };
-
-function applyAmbientLevels(levels) {
-    // evita reescrever o grafo de áudio a cada quadro: só quando muda de verdade
-    if (Math.abs(levels.wind - ambientApplied.wind) < 0.01
-        && Math.abs(levels.crickets - ambientApplied.crickets) < 0.01) return;
-    ambientApplied = { wind: levels.wind, crickets: levels.crickets };
-    audio.setAmbientLevels(ambientApplied);
-}
-
-function updateAmbient(dt) {
-    // menu, pausa, morte e aba escondida: silêncio. A fase congela, então voltar
-    // não recomeça o sorteio do zero.
-    if (!playing() || dead || document.hidden) {
-        applyAmbientLevels({ wind: 0, crickets: 0 });
-        return;
-    }
-    const availability = ambientAvailability({
-        height: player.pos.y,
-        night: worldSky.day < 0.35,
-        seaLevel: WATER_LEVEL,
-    });
-    applyAmbientLevels(stepAmbient(ambientState, dt, { availability }));
-}
+// grilos, às vezes os dois). A descoberta do que existe no lugar/hora, a
+// aplicação com fade e o som dos passos/batidas concentram-se no motor de áudio
+// (src/audio/sound-engine.js). A criação do motor e do controlador de vibração
+// acontece logo abaixo da definição de `dead` (todos os estados que ele lê já
+// existem; o que ainda não existe entra por getter).
 
 // ---------------------------------------------------------------------
 // Vento visível: o capim balança com o mesmo vento que se ouve.
@@ -3414,7 +3344,7 @@ let windDirection = { x: 1, z: 0 };
 function updateGrassWind(dt) {
     if (!playing() || dead || document.hidden) return;
     windState.time += dt;
-    windState.level = windStep(windState.level, windTargetFor(ambientApplied), dt);
+    windState.level = windStep(windState.level, windTargetFor(soundEngine.getAmbientLevels()), dt);
     updateWindSway(tallGrassMaterials, windState.time, windState.level);
 }
 
@@ -3559,24 +3489,6 @@ let touchScale = 1;
 // multiplicada pela opção "Sensibilidade do olhar" (80% de fábrica). É lida a
 // cada mudança de opção, então mexer no ESC gira na hora, sem recarregar.
 let touchLookScale = touchLookSensitivity(GAME_SETTINGS);
-
-// Vibração: só no modo toque, só com a opção ligada e só onde o aparelho sabe
-// vibrar (o Safari do iPhone não sabe). Padrão e folga mínima vêm de
-// world-haptics.js; aqui só se chama `navigator.vibrate`.
-const hapticState = createHapticState();
-let hapticOn = vibrationEnabled(GAME_SETTINGS);
-
-function haptic(event) {
-    if (!touchMode || !hapticOn || !canVibrate(navigator)) return;
-    const pattern = hapticPattern(event, hapticState, { now: performance.now() });
-    if (pattern) navigator.vibrate(pattern);
-}
-
-// Cancelar é diferente de "não vibrar": um padrão longo (dano) pode estar no
-// meio quando o jogador pausa ou morre, e ele não pode continuar no bolso.
-function stopHaptics() {
-    if (canVibrate(navigator)) navigator.vibrate(0);
-}
 
 // --- posição livre dos controles ------------------------------------------
 // Cada peça guarda um deslocamento em % da tela (world-touch-positions.js). O
@@ -3797,7 +3709,7 @@ function applyTouchLayout(settings = GAME_SETTINGS) {
     document.body.classList.toggle('touch-left', state.lefty);
     document.body.classList.toggle('touch-right', !state.lefty);
     document.body.style.setProperty('--touch-scale', String(state.size));
-    hapticOn = vibrationEnabled(settings);
+    haptics.setHapticOn(vibrationEnabled(settings));
     touchLookScale = touchLookSensitivity(settings);
 }
 
@@ -3905,7 +3817,8 @@ const cameraRight = new THREE.Vector3();
 const jumpState = createJumpState();
 const waterAudio = createWaterAudioState();
 const audio = getSharedAudio();
-const nextGrassStep = createGrassStepPicker();
+// O `nextGrassStep` (escolha do arquivo de grama) vive no motor de áudio
+// (src/audio/sound-engine.js); aqui só se pré-carregam os arquivos.
 void audio.preload(GRASS_STEP_SAMPLES);
 
 let selectedSlot = 0;
@@ -3922,6 +3835,39 @@ let health = MAX_HEALTH, hunger = MAX_HUNGER, saturation = 5, exhaustion = 0;
 let breath = MAX_BREATH, breathTimer = 0;
 let regenTimer = 0, starveTimer = 0, invuln = 0, hurtFlash = 0;
 let dead = false;
+
+// Vibração: só no modo toque, só com a opção ligada e só onde o aparelho sabe
+// vibrar (o Safari do iPhone não sabe). A síntese dos padrões e a ligação com
+// o aparelho concentram-se em src/audio/haptics.js; aqui só se cria o
+// controlador e se desentam as funções que o jogo chama no ponto de cada
+// acontecimento.
+const haptics = createHaptics({
+    touchMode,
+    navigator,
+    initialOn: vibrationEnabled(GAME_SETTINGS),
+});
+const { haptic, stopHaptics } = haptics;
+
+// Motor de áudio: ambiente (vento/gritos), batida de mineração e passos. Todo
+// estado mutável do jogo entra por getter (audio, player, world, mira, fase),
+// então o motor não depende de `game.js` e não há dependência circular.
+const soundEngine = createSoundEngine({
+    getAudio: () => audio,
+    getPlayer: () => player,
+    getWorld: () => world,
+    getCurrentHit: () => currentHit,
+    ID,
+    getDay: () => worldSky.day,
+    WATER_LEVEL,
+    playing,
+    isDead: () => dead,
+    isHidden: () => document.hidden,
+    isSprinting: () => isSprinting,
+    isCrouching: () => isCrouching,
+    haptic,
+});
+const { applyAmbientLevels, updateAmbient, playMiningHits, playFootsteps } = soundEngine;
+
 let hungerStageShown = 'ok';
 const eat = { active: false, progress: 0, slot: -1, id: 0, lastStage: 0 };
 const pendingAppleCrumbBites = [];
@@ -4692,16 +4638,9 @@ function updatePhysics(dt) {
     playFootsteps(passos);
 }
 
-// Batida de cada golpe enquanto o bloco não cai. A cadência vem da fase do
-// braço (countStrikes), então o som casa com o movimento sem cronômetro extra.
-function playMiningHits(strikes) {
-    if (!strikes || !currentHit) return;
-    // Grama alta cai no primeiro quadro: a batida só atrapalharia o som de quebra.
-    if (currentHit.type === ID.TALL_GRASS) return;
-    const sound = materialSoundName(currentHit.type, 'hit');
-    if (!sound) return;
-    for (let i = 0; i < strikes; i++) audio.play(sound, { rate: stepPitch() });
-}
+// A batida de cada golpe (playMiningHits) e o som dos passos (playFootsteps)
+// vivem no motor de áudio (src/audio/sound-engine.js); a passada em si —
+// fase, amplitude e quantos passos soam no quadro — é do jogo.
 
 // Onde os pés estão agora, para medir quanto se andou no quadro.
 const footPos = { x: null, z: null };
@@ -4734,23 +4673,6 @@ function updateGait(dt, inWater) {
     advanceLocomotion(locomotion, passos, isSprinting && hunger >= SPRINT_MIN_HUNGER && !isCrouching && !inWater, dt);
     const pisa = stepDistanceThisFrame({ moved, dt, onGround: player.onGround, inWater });
     return pisa > 0 ? passos : 0;
-}
-
-// Passos: o som vem do bloco sob os pés; a cadência já veio da passada.
-function playFootsteps(steps) {
-    if (!steps) return;
-    const type = world.getBlock(
-        Math.floor(player.pos.x), Math.floor(player.pos.y - 0.05), Math.floor(player.pos.z));
-    const sound = stepSoundFor(type);
-    if (!sound) return;
-    for (let i = 0; i < steps; i++) {
-        audio.play(sound, {
-            sample: type === ID.GRASS ? nextGrassStep() : sound,
-            gainScale: isSprinting ? 1.15 : (isCrouching ? 0.6 : 1),
-            rate: stepPitch(),
-        });
-    }
-    haptic('step');
 }
 
 // =====================================================================
@@ -5327,6 +5249,9 @@ async function init() {
     // Zumbis locais: população pequena enquanto a malha detalhada é avaliada.
     // Multiplayer ainda não compartilha entidades hostis, portanto fica desativado nele.
     if (!online) {
+        // A população de zumbis (criação, remoção, lógica de spawn) concentra-se
+        // em src/entities/zombie-entity.js; `canStand` fica aqui porque o URL de
+        // teste de inspeção também o usa.
         const canOccupy = (x, y, z) => {
             for (const dx of [-0.3, 0.3]) for (const dz of [-0.3, 0.3]) {
                 if (!world.getChunk(floorDiv(Math.floor(x + dx), CHUNK_SIZE), floorDiv(Math.floor(z + dz), CHUNK_SIZE))) return false;
@@ -5342,36 +5267,9 @@ async function init() {
             }
             return canOccupy(x, y, z);
         };
-        zombiePopulation = createZombiePopulation({
-            createZombie: position => {
-                const model = createZombieModel(THREE);
-                scene.add(model.root);
-                let zombie;
-                zombie = createZombieTest({ model, position, canStand, canOccupy,
-                    onHit: damage => takeDamage(damage, 'mob'),
-                    onDeathComplete: () => zombiePopulation.remove(zombie) });
-                zombie.model = model;
-                return zombie;
-            },
-            removeZombie: zombie => { scene.remove(zombie.model.root); zombie.model.dispose(); },
-            spawnCandidate: ({ x, z, player: p, day, random }) => {
-                const bx = Math.floor(x), bz = Math.floor(z);
-                const chunk = world.getChunk(floorDiv(bx, CHUNK_SIZE), floorDiv(bz, CHUNK_SIZE));
-                if (!chunk || world.lightDirty.has(chunk)) return null;
-                // Amostra várias alturas perto do jogador e a superfície, permitindo cavernas.
-                const heights = [world.generator.heightAt(bx, bz) + 1];
-                for (let i = 0; i < 12; i++) heights.push(Math.floor(p.y) + Math.floor(random() * 33) - 16);
-                for (const y of heights) {
-                    if (y < 1 || y + 2 >= WORLD_HEIGHT) continue;
-                    const block = world.getBlock(bx, y, bz), above = world.getBlock(bx, y + 1, bz);
-                    if (WaterSystem.isBlock(block) || WaterSystem.isBlock(above)) continue;
-                    const index = idx(bx - chunk.cx * CHUNK_SIZE, y, bz - chunk.cz * CHUNK_SIZE);
-                    const safe = canStand(x, y, z);
-                    if (zombieSpawnAllowed({ distance: Math.hypot(x-p.x, y-p.y, z-p.z),
-                        blockLight: chunk.blockLight[index], skyLight: chunk.skyLight[index], day, safe, lightReady: true })) return { x, y, z };
-                }
-                return null;
-            },
+        zombiePopulation = createZombiePopulationSystem({
+            THREE, scene, world, ID, BLOCKS, CHUNK_SIZE, WORLD_HEIGHT,
+            floorDiv, idx, WaterSystem, collidesInWorld, takeDamage,
         });
         // URL especial continua permitindo um exemplar perto para inspeção.
         if (urlParams.get('zumbiTeste') === '1') {
@@ -6098,19 +5996,19 @@ function animate() {
         sheepSystem.update(dt, { pos: player.pos, vel: player.vel, crouching: isCrouching }, true,
             { day: worldSky.day });
         if (zombiePopulation) {
-            zombiePopulation.update(dt, player.pos, worldSky.day, { spawn: urlParams.get('zumbiTeste') !== '1' });
-            // A morte concluída em update() remove o próprio zumbi da população.
-            for (const zombie of [...zombiePopulation.entities]) {
-                const target = zombieEyeTarget.set(player.pos.x, player.pos.y + player.eye, player.pos.z);
-                const creative = isCreative();
-                const { dying, jump, knock } = zombie.state;
-                const visible = !dead && !creative && !dying && !jump && !knock &&
-                    zombieCanSee(zombie, target, now, world.sightRevision);
-                zombie.update(dt, { x: target.x, y: target.y, z: target.z,
-                    hasLineOfSight: visible, creative, dead,
-                    box: { min: { x: player.pos.x - PLAYER_RADIUS, y: player.pos.y, z: player.pos.z - PLAYER_RADIUS },
-                        max: { x: player.pos.x + PLAYER_RADIUS, y: player.pos.y + player.height, z: player.pos.z + PLAYER_RADIUS } } });
-            }
+            // A visão, a mira e o passo de cada zumbi concentram-se em
+            // src/entities/zombie-entity.js (updateZombiePopulation).
+            updateZombiePopulation({
+                zombiePopulation,
+                eyeTarget: zombieEyeTarget,
+                canSee: zombieCanSee,
+                player,
+                now,
+                sightRevision: world.sightRevision,
+                dead,
+                creative: isCreative(),
+                PLAYER_RADIUS,
+            }, dt, worldSky.day, urlParams.get('zumbiTeste') !== '1');
         }
         updateContactShadows();
         updateSurvival(dt);
