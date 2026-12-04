@@ -15,6 +15,7 @@ test('quatro cadeias de dois pivôs preservam a sola e o casco bipartido',()=>{
     for(const coat of ['white','gray','black'])for(const sheared of [false,true]){
         const m=system.createModel(coat,{sheared});
         assert.equal(m.legs.length,4);assert.equal(m.knees.length,4);
+        m.group.updateMatrixWorld(true);
         for(let i=0;i<4;i++){
             const hip=m.legs[i],knee=m.knees[i],hoof=m.hooves[i];
             assert.equal(knee.parent,hip);assert.equal(hoof.parent,knee);
@@ -69,6 +70,7 @@ test('sola realmente nivelada no modelo adulto e juvenil, sem penetrar o chão',
             }
         }
         applySheepLegPose(m,0,0,0);
+        m.group.updateMatrixWorld(true);
         for(const hoof of m.hooves)near(new THREE.Box3().setFromObject(hoof).min.y,0);
     }
 });

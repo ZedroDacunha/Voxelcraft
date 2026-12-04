@@ -2000,7 +2000,6 @@ export function createSheepSystemClass({
                 const vida = idlePoseFor(at, e.id, { pasto: e.pastoAmount });
                 const respiro = e.body ? vida.breath : 0;
                 if (e.body) e.body.position.y = e.bodyY + respiro + bodyBobY;
-                for(let r=0;r<e.ruff.length;r++)e.ruff[r].position.y=SHEEP_RUFF_PARTS[r].y+bodyBobY;
                 for (let tufo = 0; tufo < e.tufts.length; tufo++) {
                     e.tufts[tufo].position.y = SHEEP_TUFTS[tufo].y + respiro + bodyBobY;
                 }
@@ -2044,7 +2043,8 @@ export function createSheepSystemClass({
                     // Parada, ela também espia em volta — mas o susto manda.
                     e.head.rotation.y = e.lookYaw + vida.look * (1 - e.lookAmount);
                     e.head.rotation.z = e.lookTilt;
-                    e.head.position.y = pose.y + bodyBobY*(1-envelope);
+                    // A cabeça estabilizada preserva a altura de pasto e de alerta.
+                    e.head.position.y = pose.y;
                     e.head.position.z = pose.z;
 
                     // Pescoço: estica o necessário para ligar o corpo à cabeça.
