@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
-import { planZombieStep, zombieStepPosition } from '../world-zombie-step.js';
+import { planZombieStep, zombieStepPosition, zombieStepVisualY, zombieLandingDip } from '../world-zombie-step.js';
 import { createZombieTest } from '../world-zombie-test.js';
 
 // Um degrau de 1 bloco, com o corpo aproximando pela esquerda.
@@ -73,4 +73,14 @@ test('desce um bloco apenas com espaço e apoio no destino', async () => {
     assert.ok(started);
     assert.equal(z.state.y, 0);
     assert.ok(floor(z.state.x, z.state.y));
+});
+
+test('transição visual tem extremos exatos, aceleração suave e amortecimento curto', () => {
+    const jump = planZombieStep(start, { x: 1, z: 0 }, occupy, stand);
+    assert.equal(zombieStepVisualY(jump, 0), 0);
+    assert.equal(zombieStepVisualY(jump, 1), 1);
+    assert.ok(zombieStepVisualY(jump, .02) < zombieStepPosition(jump, .02).y);
+    assert.equal(zombieLandingDip(0), 0);
+    assert.ok(zombieLandingDip(.05) > 0);
+    assert.ok(zombieLandingDip(.1) < 1e-8);
 });

@@ -41,3 +41,22 @@ export function zombieStepPosition(step, progress) {
         y: step.from.y + (step.to.y - step.from.y) * vertical,
         z: step.from.z + (step.to.z - step.from.z) * forward };
 }
+
+// Curvas visuais não modificam o trajeto físico validado pelo planejador.
+export const ZOMBIE_LANDING_TIME = .10;
+export const ZOMBIE_STEP_VISUAL_TIME = .16;
+export function zombieStepVisualY(step, progress) {
+    const p = Math.max(0, Math.min(1, progress));
+    const t = step.descending ? Math.max(0, (p - .55) / .45) : Math.min(1, p / .45);
+    // Sobe com impulso e desacelera; desce acelerando e freia no contato.
+    // A janela de 160 ms suaviza o meio do movimento sem atrasar o pé na borda.
+    const span = ZOMBIE_STEP_VISUAL_TIME / (.65 * .45);
+    const blend = Math.min(1, span);
+    const eased = t * t * (3 - 2 * t);
+    const vertical = t + (eased - t) * blend;
+    return step.from.y + (step.to.y - step.from.y) * vertical;
+}
+export function zombieLandingDip(elapsed) {
+    const p = Math.max(0, Math.min(1, elapsed / ZOMBIE_LANDING_TIME));
+    return .055 * Math.sin(Math.PI * p);
+}

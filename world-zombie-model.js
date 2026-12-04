@@ -462,35 +462,45 @@ brainBlood.visible=true;
 backpack.visible=true; curvedStraps.visible=false; fixedStraps.visible=true;
 
  const container = new THREE.Group(); container.add(model.root);
- function animate(time, walking = true, attention = 0, headTurn = 0, attackTime = -1, chaseTime = time) {
-  const phase = time * 3.15, cycle = Math.sin(phase), drag = Math.sin(phase - .28);
+ // O pivô dos quadris permanece no root; o grupo superior inclui braços,
+ // cabeça e mochila, evitando que a torção separe as peças do casaco.
+ const upperBody = new THREE.Group(); upperBody.name = 'zombie-upper-body';
+ upperBody.position.y = 12 * u;
+ model.root.add(upperBody);
+ for (const part of [model.torso, model.leftArm, model.rightArm, approvedHead.head]) {
+  model.root.remove(part); part.position.y -= upperBody.position.y; upperBody.add(part);
+ }
+ function animate(time, walking = true, attention = 0, headTurn = 0, attackTime = -1, chaseTime = time, pose = null) {
+  const phase = pose?.phase ?? time * 3.15, cycle = Math.sin(phase), drag = Math.sin(phase - .28);
+  const motion = pose?.amplitude ?? (walking ? 1 : 0);
   const jerk = walking ? Math.pow(Math.max(0, Math.sin(time * 1.22 - .9)), 18) : 0;
-  model.leftLeg.rotation.x = walking ? cycle * .26 : 0;
-  model.rightLeg.rotation.x = walking ? -drag * .22 : 0;
-  model.leftArm.rotation.x = -.42 + (walking ? cycle * .09 : 0);
-  model.rightArm.rotation.x = -.57 - (walking ? drag * .075 : 0);
+  model.leftLeg.rotation.x = cycle * .26 * motion;
+  model.rightLeg.rotation.x = -drag * .22 * motion;
+  model.leftArm.rotation.x = -.42 + cycle * .09 * motion;
+  model.rightArm.rotation.x = -.57 - drag * .075 * motion;
   model.leftArm.rotation.z = .045; model.rightArm.rotation.z = -.035;
   approvedHead.head.rotation.z = -.055 + (walking ? .018 * Math.sin(phase * .5) + .026 * jerk : 0);
   approvedHead.head.rotation.x = .055 + (walking ? .018 * Math.sin(phase) : 0);
   const a = Math.max(0, Math.min(1, attention));
-  if (walking && a > 0) {
+  if (motion > 0 && a > 0) {
    const smooth = x => { x = Math.max(0, Math.min(1, x)); return x*x*(3-2*x); };
    const step = (p, duty) => { p = ((p % 1) + 1) % 1; return p < duty ? 1 - 2*smooth(p/duty) : -1 + 2*smooth((p-duty)/(1-duty)); };
-   const chasePhase = chaseTime * 4.05, p = chasePhase / (Math.PI * 2);
-   model.leftLeg.rotation.x += (.34*step(p,.60) - model.leftLeg.rotation.x)*a;
-   model.rightLeg.rotation.x += (.26*step(p+.5,.76) - model.rightLeg.rotation.x)*a;
+   const chasePhase = pose?.phase ?? chaseTime * 4.05, p = chasePhase / (Math.PI * 2);
+   model.leftLeg.rotation.x += (.34*step(p,.60)*motion - model.leftLeg.rotation.x)*a;
+   model.rightLeg.rotation.x += (.26*step(p+.5,.76)*motion - model.rightLeg.rotation.x)*a;
   }
   model.leftArm.rotation.x += (-.86 - model.leftArm.rotation.x) * a;
   model.rightArm.rotation.x += (-1.02 - model.rightArm.rotation.x) * a;
-  if (walking && a > 0) {
-   const cp = chaseTime * 4.05, fade = Math.min(1, chaseTime / .55) * a;
+  if (motion > 0 && a > 0) {
+   const cp = pose?.phase ?? chaseTime * 4.05, fade = (pose ? motion : Math.min(1, chaseTime / .55)) * a;
    model.leftArm.rotation.x += (.09 * Math.sin(cp - .28) + .025 * Math.sin(chaseTime * 1.27)) * fade;
    model.rightArm.rotation.x += (-.08 * Math.sin(cp - .62) + .022 * Math.sin(chaseTime * 1.63 + .8)) * fade;
    model.leftArm.rotation.z += (.03 + .012 * Math.sin(chaseTime * 1.1)) * fade;
    model.rightArm.rotation.z += (-.025 + .009 * Math.sin(chaseTime * 1.4 + .5)) * fade;
   }
-  approvedHead.head.rotation.y = headTurn;
-  approvedHead.head.rotation.x += (.015 - approvedHead.head.rotation.x) * a;
+  upperBody.rotation.y = pose?.twist ?? 0;
+  approvedHead.head.rotation.y = headTurn - upperBody.rotation.y;
+  approvedHead.head.rotation.x += (.015 - approvedHead.head.rotation.x) * a + (pose?.headPitch ?? 0);
   model.root.rotation.x = .075 * a;
   if (attackTime >= 0) {
    const smooth = x => { x = Math.max(0, Math.min(1, x)); return x*x*(3-2*x); };
@@ -500,14 +510,23 @@ backpack.visible=true; curvedStraps.visible=false; fixedStraps.visible=true;
    model.rightArm.rotation.x = mix(mix(mix(-1.02,-.78,wind),-1.39,reachR),-1.02,recover);
    model.root.rotation.x = mix(mix(.075,.19,reachL),.075,recover);
   }
-  const cp = chaseTime * 4.05, balanceFade = Math.min(1, chaseTime / .8) * a;
-  const normalSway = walking ? .018 * Math.sin(phase * .5) : 0;
-  const chaseSway = walking ? .029 * Math.sin(cp * .5) + .007 * Math.sin(cp * .5 + .8) : 0;
-  model.root.rotation.z = normalSway * (1 - balanceFade) + chaseSway * balanceFade;
-  const normalBob = walking ? .004 * (1 - Math.cos(phase * 2)) : 0;
-  const chaseBob = walking ? .004 * (1 - Math.cos(cp * 2)) + .0015 * (1 - Math.cos(cp)) : 0;
+  const cp = pose?.phase ?? chaseTime * 4.05, balanceFade = (pose ? a : Math.min(1, chaseTime / .8) * a);
+  const normalSway = .018 * Math.sin(phase * .5) * motion;
+  const chaseSway = (.029 * Math.sin(cp * .5) + .007 * Math.sin(cp * .5 + .8)) * motion;
+  model.root.rotation.z = normalSway * (1 - balanceFade) + chaseSway * balanceFade + (pose?.bank ?? 0);
+  const normalBob = .012 * (1 - Math.cos(phase * 2)) * motion;
+  const chaseBob = (.014 * (1 - Math.cos(cp * 2)) + .003 * (1 - Math.cos(cp))) * motion;
   model.root.position.y = normalBob * (1 - balanceFade) + chaseBob * balanceFade;
-  if (walking && attackTime < 0) model.root.rotation.x += .008 * Math.sin(cp + .4) * balanceFade;
+  if (attackTime < 0) {
+   model.root.rotation.x += .008 * Math.sin(cp + .4) * balanceFade * motion + (pose?.stepPitch ?? 0);
+   const impulse = pose?.stepImpulse ?? 0, dip = pose?.landingDip ?? 0;
+   model.leftLeg.rotation.x -= impulse * .85;
+   model.rightLeg.rotation.x += impulse * .48;
+   model.leftLeg.rotation.x -= dip * 2; model.rightLeg.rotation.x -= dip * 2;
+   model.leftArm.rotation.x += impulse * .17; model.rightArm.rotation.x -= impulse * .13;
+  }
+  const hurt = pose?.hurt ?? 0;
+  model.root.scale.set(1 + .05 * hurt, 1 - .09 * hurt, 1 + .05 * hurt);
  }
  const materials = new Set();
  container.traverse(object => {
@@ -522,6 +541,7 @@ backpack.visible=true; curvedStraps.visible=false; fixedStraps.visible=true;
  // Queda provisória segue a mesma curva dos outros mobs; o pivô do corpo
  // continua dentro do grupo de posição e a mochila acompanha o tronco.
  function animateDeath(pose) {
+  upperBody.rotation.set(0, 0, 0);
   model.root.rotation.set(0, 0, pose.roll);
   model.root.position.set(0, .30 * Math.sin(Math.abs(pose.roll)) * pose.scale, 0);
   model.root.scale.setScalar(pose.scale);
