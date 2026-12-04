@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three/three.module.js';
-import { createSheepSystemClass, applySheepFacePose, applySheepFaceFlash, headPoseFor, neckPoseFor, idlePoseFor } from '../world-sheep.js';
+import { createSheepSystemClass, applySheepFacePose, applySheepFaceFlash, applySheepChewPose, SHEEP_CHEW_SECONDS, headPoseFor, neckPoseFor, idlePoseFor } from '../world-sheep.js';
 import { createSheepFaceCanvas } from '../src/textures/sheep-face-textures.js';
 import { ID,BLOCKS } from '../world-catalog.js';
 const canvas=document.querySelector('#view'),renderer=new THREE.WebGLRenderer({canvas,antialias:true});
@@ -40,6 +40,8 @@ renderer.setAnimationLoop(ms=>{
     model.ears.forEach((ear,i)=>ear.rotation.z=ear.userData.baseZ+(i===idle.earSide?idle.ear:0)-ear.userData.side*.45*hurt);
     const phase=(time-blinkAt)/.18,forced=phase>=0&&phase<=1?Math.sin(Math.PI*phase):0;
     applySheepFacePose(model,time,dt,look,mode==='fear',progress,hurt,forced);applySheepFaceFlash(model,hurt);
+    const chewing=mode==='graze'&&progress>=.72&&hurt===0?Math.max(0,SHEEP_CHEW_SECONDS-(time-grazeAt-2.16)):0;
+    applySheepChewPose(model,chewing);
     // Camera follows the lowered face while preserving the actual geometry.
     const targetY=pose.y+.12;
     camera.position.set(Math.sin(yaw)*1.65,targetY+.26,pose.z+Math.cos(yaw)*1.65);camera.lookAt(0,targetY,pose.z+.08);

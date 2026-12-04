@@ -5962,7 +5962,7 @@ function animate() {
         // de 1). Mansa, mas desconfiada: o jogador chegando rápido (e não
         // agachado) faz o bando parar e encarar.
         sheepSystem.update(dt, { pos: player.pos, vel: player.vel, crouching: isCrouching }, true,
-            { day: worldSky.day });
+            { day: worldSky.day, heldItemId: inventory.slots[selectedSlot]?.id ?? 0 });
         if (zombiePopulation) {
             // A visão, a mira e o passo de cada zumbi concentram-se em
             // src/entities/zombie-entity.js (updateZombiePopulation).

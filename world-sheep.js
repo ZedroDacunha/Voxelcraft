@@ -35,6 +35,7 @@ import { getWoolTexture, WOOL_PALETTES } from './src/textures/wool-textures.js';
 import { getSheepFaceTexture } from './src/textures/sheep-face-textures.js';
 import { getSheepLegTexture } from './src/textures/sheep-leg-textures.js';
 import { groundDustKind } from './world-creature-dust.js';
+import { ID as CATALOG_ID } from './world-catalog.js';
 
 /** Quantas ovelhas cabem no mundo ao mesmo tempo. */
 export const SHEEP_LIMIT = 6;
@@ -91,6 +92,48 @@ export const SHEEP_ALERT_TIME = 1.8;
 export const SHEEP_ALERT_HEAD_LIFT = 0.45;
 export const SHEEP_FLEE_TIME = 3.5;
 export const SHEEP_FLEE_SPEED = 1.55;
+
+// Parte 2: alimento exibido, não consumido. Mantém os ids reais do catálogo.
+export const SHEEP_CHEW_SECONDS = 2.8;
+export const SHEEP_CHEW_HZ = 3;
+export const SHEEP_ATTRACT_RADIUS = 7.8;
+export const SHEEP_ATTRACT_STOP = 2.2;
+export const SHEEP_ATTRACT_SPEED = .72;
+export function isSheepAttractedItem(itemId, ids = CATALOG_ID) {
+    return Number.isInteger(itemId) && itemId > 0 &&
+        (itemId === ids.APPLE || itemId === ids.TALL_GRASS ||
+         itemId === ids.WHEAT_SEEDS || itemId === ids.WHEAT);
+}
+export function sheepInterestFor(itemId, distance, playerSpeed, crouching, ids = CATALOG_ID) {
+    return isSheepAttractedItem(itemId, ids) && distance <= SHEEP_ATTRACT_RADIUS &&
+        (crouching || playerSpeed < SHEEP_ALERT_SPEED);
+}
+// Freia antes do círculo de segurança e limita o passo até sua borda.
+// O limite radial é conservador mesmo quando o corpo ainda está girando.
+export function sheepApproachDistance(distance, requested, stop = SHEEP_ATTRACT_STOP) {
+    return Math.min(Math.max(0, requested), Math.max(0, distance - stop));
+}
+export function applySheepChewPose(e, timer = e.chewingTimer) {
+    const remaining = Math.max(0, Math.min(SHEEP_CHEW_SECONDS, Number(timer) || 0));
+    const elapsed = SHEEP_CHEW_SECONDS - remaining;
+    const strength = Math.min(1, elapsed / .16, remaining / .22);
+    const phase = elapsed * Math.PI * 2 * SHEEP_CHEW_HZ;
+    if (e.jaw) {
+        e.jaw.position.x = .012 * Math.sin(phase) * strength;
+        e.jaw.position.y = .665 - SHEEP_NECK_Y - (.006 + .009 * Math.cos(phase)) * strength;
+        e.jaw.rotation.z = .065 * Math.sin(phase) * strength;
+    }
+    if (e.muzzle) {
+        e.muzzle.position.x = .004 * Math.sin(phase) * strength;
+        e.muzzle.position.y = .73 - SHEEP_NECK_Y - .003 * (1 + Math.cos(phase)) * strength;
+    }
+    return .025 * Math.sin(phase) * strength;
+}
+function cancelSheepInterest(e) {
+    e.curious = false;
+    e.chewingTimer = 0;
+    applySheepChewPose(e, 0);
+}
 /** Espera entre dois golpes na mesma ovelha (segundos). */
 export const SHEEP_HIT_COOLDOWN = HIT_COOLDOWN;
 /** O susto pega nas companheiras até esta distância (blocos). */
@@ -1164,6 +1207,8 @@ export function createSheepSystemClass({
             this.queueRegrow(cell.x, gy, cell.z, at);
             // Tosquiada, cada pastagem adianta o crescimento da lã.
             if (entity.sheared) entity.woolAt -= SHEEP_WOOL_GRAZE_BONUS;
+            // Só uma mordida que realmente alterou grama em terra arma o ciclo.
+            entity.chewingTimer = SHEEP_CHEW_SECONDS;
             return true;
         }
 
@@ -1349,6 +1394,7 @@ export function createSheepSystemClass({
                 grazeT: null,
                 grazeFor: 0,
                 bit: false,
+                chewingTimer: 0, curious: false,
                 hopFrom: y, hopT: SHEEP_HOP_TIME,
                 glideFrom: y, glideT: SHEEP_GLIDE_TIME,
                 coat: coat.key,
@@ -1416,6 +1462,7 @@ export function createSheepSystemClass({
         alert(entity, at, from, { delay = 0, spread = true } = {}) {
             const start = at + Math.max(0, Number(delay) || 0);
             if (start < entity.alertUntil) return false;
+            cancelSheepInterest(entity);
             entity.alertAt = start;
             entity.alertUntil = start + SHEEP_ALERT_TIME;
             entity.alertFrom = from ? { x: from.x, z: from.z } : null;
@@ -1444,6 +1491,7 @@ export function createSheepSystemClass({
          * parte (a ovelha não morre, ela sai de perto).
          */
         flee(entity, at, from) {
+            cancelSheepInterest(entity);
             entity.fleeUntil = at + SHEEP_FLEE_TIME;
             entity.fleeFrom = from ? { x: from.x, z: from.z } : { x: entity.x - 1, z: entity.z };
             entity.alertUntil = 0;
@@ -1458,6 +1506,7 @@ export function createSheepSystemClass({
             for (const other of this.entities) {
                 if (other === entity || other.herd !== entity.herd) continue;
                 if (Math.hypot(other.x - entity.x, other.z - entity.z) > SHEEP_SCARE_SPREAD) continue;
+                cancelSheepInterest(other);
                 if (at < other.fleeUntil) continue;
                 other.fleeUntil = at + SHEEP_FLEE_TIME;
                 other.fleeFrom = entity.fleeFrom;
@@ -1479,6 +1528,17 @@ export function createSheepSystemClass({
          * `onDeath`). `null` quando não há ovelha na mira, o golpe anterior
          * ainda está no cooldown ou o corpo já está caindo.
          */
+        takeHit(entity, options = {}) {
+            // Também protege golpes que entram diretamente pelo kit comum.
+            // O callback roda somente quando o cooldown aceita o golpe.
+            return super.takeHit(entity, { ...options, onHurt: (target, hit) => {
+                this.flee(target, hit.at, hit.from);
+                applySheepFaceFlash(target,1);
+                applySheepFacePose(target,hit.at,0,0,true,-1,1);
+                options.onHurt?.(target, hit);
+            } });
+        }
+
         hitAt(origin, direction, options = {}) {
             const target = creatureInReach(this.entities, origin, direction, options);
             if (!target) return null;
@@ -1490,12 +1550,7 @@ export function createSheepSystemClass({
                 flash: SHEEP_HURT_FLASH,
                 cooldown: SHEEP_HIT_COOLDOWN,
                 knockback: SHEEP_KNOCKBACK,
-                // Ovelha que leva golpe corre para longe levando o bando.
-                onHurt: entity => {
-                    this.flee(entity, at, origin);
-                    applySheepFaceFlash(entity,1);
-                    applySheepFacePose(entity,at,0,0,true,-1,1);
-                },
+                // takeHit já cancela a mastigação e dispara a fuga do bando.
                 // Sem vida: solta o que tinha (lã, se ainda tiver velo, e carne).
                 dropsFor: entity => sheepDropsFor({
                     coat: entity.coat,
@@ -1511,7 +1566,7 @@ export function createSheepSystemClass({
             return { entity: golpe.entity, herd: target.herd, killed: golpe.killed, drops: golpe.drops };
         }
 
-        update(dt, player, active, { day = 1 } = {}) {
+        update(dt, player, active, { day = 1, heldItemId = player?.heldItemId } = {}) {
             if (!active) return;
             const at = now();
             const stepDustQuality=onFootstep?Math.max(0,Number(dustQuality())||0):0;
@@ -1536,6 +1591,7 @@ export function createSheepSystemClass({
                 // Caindo: o corpo tomba de lado, encolhe no fim e sai do mundo.
                 // Nada de pasto, susto ou passo enquanto isso.
                 if (e.dying) {
+                    cancelSheepInterest(e);
                     const pose = this.stepDying(e, dt);
                     e.group.rotation.z = pose.roll;
                     e.group.scale.setScalar(pose.scale);
@@ -1596,32 +1652,49 @@ export function createSheepSystemClass({
                 // relógio (adiantado pelas pastagens) chega.
                 if (e.sheared && at >= e.woolAt) this.setSheared(e, false, at);
 
-                // Pasto: para, abaixa a cabeça, morde (no meio do tempo) e sobe.
+                const fugindo = at < e.fleeUntil;
+                const encarando = !fugindo && at >= e.alertAt && at < e.alertUntil;
+                // A atração não supera nem um susto ainda aguardando sua reação.
+                const wasCurious = e.curious;
+                e.curious = !fugindo && at >= e.alertUntil &&
+                    (playerPos.y == null || Math.abs(playerPos.y-e.y) <= 2.5) &&
+                    sheepInterestFor(heldItemId,distanceToPlayer,playerSpeed,crouching,ID);
+                if (wasCurious && !e.curious && !fugindo && !encarando) e.turnAt = at;
+                if (e.curious && e.grazeT !== null) {
+                    e.grazeT = null;
+                    e.grazeAt = at + grazeDelayFor(hash2(e.id,Math.round(at),733),false);
+                }
+
+                // Pasto: mantém o relógio, a única mordida e o recrescimento.
                 if (e.grazeT !== null) {
                     e.grazeT += dt;
                     const progress = e.grazeT / e.grazeFor;
                     if (!e.bit && progress >= SHEEP_GRAZE_BITE) {
                         e.bit = true;
-                        this.eatAhead(e, at);
+                        if (!fugindo && !encarando && at >= e.alertUntil) this.eatAhead(e, at);
                     }
                     if (e.grazeT >= e.grazeFor) {
                         e.grazeT = null;
                         e.grazeAt = at + grazeDelayFor(hash2(e.id, Math.round(at), 733), false);
                     }
-                } else if (at >= e.grazeAt) {
+                } else if (!e.curious && at >= e.grazeAt) {
                     e.grazeT = 0;
                     e.grazeFor = SHEEP_GRAZE_TIME_MIN
                         + hash2(e.id, Math.round(at), 811) * (SHEEP_GRAZE_TIME_MAX - SHEEP_GRAZE_TIME_MIN);
                     e.bit = false;
                 }
-                const fugindo = at < e.fleeUntil;
-                // Encarar só vale a partir da **reação** (`alertAt`): o susto é
-                // marcado antes, mas a ovelha leva um instante para reagir.
-                const encarando = !fugindo && at >= e.alertAt && at < e.alertUntil;
-                const pastando = e.grazeT !== null && !encarando && !fugindo;
+                const pastando = e.grazeT !== null && !encarando && !fugindo && !e.curious;
+                // Reserva os 2,8 s para a subida e o período de cabeça erguida;
+                // enquanto ainda está mordendo, o timer fica armado.
+                const chewing = e.chewingTimer > 0 && !fugindo && at >= e.alertUntil &&
+                    (!pastando || e.grazeT/e.grazeFor >= 1-SHEEP_GRAZE_DIP);
+                if (fugindo || at < e.alertUntil) cancelSheepInterest(e);
+                else if (chewing) e.chewingTimer = Math.max(0,e.chewingTimer-dt);
+                const chewEar = applySheepChewPose(e,chewing?e.chewingTimer:0);
+                const looking = encarando || e.curious;
                 // 0 = cabeça no pasto, 1 = cabeça erguida olhando: a passagem é
                 // suave, então ela "levanta a cabeça" em vez de dar um pulo.
-                e.lookAmount += ((encarando ? 1 : 0) - e.lookAmount) * Math.min(1, SHEEP_LOOK_SMOOTH * dt);
+                e.lookAmount += ((looking ? 1 : 0) - e.lookAmount) * Math.min(1, SHEEP_LOOK_SMOOTH * dt);
                 // Recuo do golpe (se houver) anda por baixo do passo normal.
                 this.stepKnock(e, dt);
 
@@ -1643,6 +1716,15 @@ export function createSheepSystemClass({
                     if (e.alertFrom) {
                         const querRumo = angleTo(e.x, e.z, e.alertFrom.x, e.alertFrom.z);
                         e.heading = turnTowardAngle(e.heading, querRumo, SHEEP_BODY_TURN_SPEED * dt);
+                    }
+                } else if (e.curious) {
+                    // O alvo do rebanho não é sobrescrito pela isca.
+                    rumoX=playerPos.x-e.x;rumoZ=playerPos.z-e.z;
+                    const gap=Math.max(0,Math.hypot(rumoX,rumoZ)-SHEEP_ATTRACT_STOP);
+                    pressa=Math.min(SHEEP_ATTRACT_SPEED,gap*2.2);
+                    if (gap<.025) {
+                        pressa=0;
+                        e.heading=turnTowardAngle(e.heading,Math.atan2(rumoX,rumoZ),SHEEP_BODY_TURN_SPEED*dt);
                     }
                 } else if (!pastando) {
                     // Hora de sortear outro trecho de pasto (ou de voltar para o
@@ -1666,13 +1748,14 @@ export function createSheepSystemClass({
                     const dz = rumoZ || Math.cos(e.heading);
                     const passo = walkStep(e.heading, dx, dz, e.speed, dt);
                     e.heading = passo.heading;
-                    if (passo.distance > 0) {
-                        andou = this.stepHeading(e, passo.distance);
+                    const safeStep=e.curious? sheepApproachDistance(Math.hypot(e.x-playerPos.x,e.z-playerPos.z),passo.distance):passo.distance;
+                    if (safeStep > 0) {
+                        andou = this.stepHeading(e, safeStep);
                         // Barrada (água, encosta, buraco): a fuga acaba ali e o
                         // pasto sorteia outro alvo, em vez de empurrar a parede.
                         if (!andou) {
                             if (fugindo) e.fleeUntil = 0;
-                            else e.turnAt = at;
+                            else if (!e.curious) e.turnAt = at;
                         }
                     }
                 }
@@ -1719,13 +1802,14 @@ export function createSheepSystemClass({
                 // Olhar: a cabeça vira primeiro e o corpo acompanha devagar. A
                 // inclinação de curiosidade entra junto e tudo volta suave
                 // quando o susto passa.
-                const querOlhar = encarando && e.alertFrom
+                const lookTarget=e.curious?playerPos:encarando?e.alertFrom:null;
+                const querOlhar = lookTarget
                     ? Math.max(-SHEEP_LOOK_MAX_YAW, Math.min(SHEEP_LOOK_MAX_YAW,
-                        wrapAngle(angleTo(e.x, e.z, e.alertFrom.x, e.alertFrom.z) - e.heading)))
+                        wrapAngle(angleTo(e.x, e.z, lookTarget.x, lookTarget.z) - e.heading)))
                     : 0;
                 const suave = Math.min(1, SHEEP_LOOK_SMOOTH * dt);
                 e.lookYaw += (querOlhar - e.lookYaw) * suave;
-                e.lookTilt += ((encarando ? SHEEP_LOOK_TILT : 0) - e.lookTilt) * suave;
+                e.lookTilt += ((looking ? SHEEP_LOOK_TILT : 0) - e.lookTilt) * suave;
 
                 // Vida parada: respiração, cauda, orelha e o espiar. Só a lã se
                 // mexe — as patas continuam plantadas no chão.
@@ -1746,7 +1830,7 @@ export function createSheepSystemClass({
                     e.ears[orelha].rotation.z = repouso
                         // No golpe, as duas orelhas deitam de vez.
                         - lado * HURT_EAR_FLAT * trancada
-                        + (orelha === vida.earSide ? vida.ear : 0);
+                        + (orelha === vida.earSide ? vida.ear : 0) + lado * chewEar;
                 }
 
                 // Cabeça: balanço curto junto com a passada e, no pasto, o
@@ -1769,7 +1853,7 @@ export function createSheepSystemClass({
                         // No susto a cabeça sobe (focinho para cima, olhando
                         // quem chegou) e na fuga ela desce um pouco, como quem
                         // corre de cabeça baixa.
-                        - SHEEP_ALERT_HEAD_LIFT * e.lookAmount
+                        - SHEEP_ALERT_HEAD_LIFT * e.lookAmount * (e.curious?.45:1)
                         + 0.18 * (fugindo ? 1 : 0);
                     // A cabeça olha: vira no rumo do jogador e inclina de lado.
                     // Parada, ela também espia em volta — mas o susto manda.
