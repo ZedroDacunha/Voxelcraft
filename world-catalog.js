@@ -131,10 +131,10 @@ export const BLOCKS = {
         tiles: { top: TILE.WOOD_END, side: TILE.WOOD, front: TILE.WOOD_DOOR_UPPER, bottom: TILE.WOOD_END },
     },
     ...createMineralBlocks(ID, TILE),
-    [ID.SAND]: { name: 'Areia', hardness: 0.5, drop: ID.SAND, tool: 'shovel', tiles: allFaces(TILE.SAND) },
+    [ID.SAND]: { hasGravity: true, name: 'Areia', hardness: 0.5, drop: ID.SAND, tool: 'shovel', tiles: allFaces(TILE.SAND) },
     // Cascalho: granulado mineral. Mais duro que a areia, mas ainda cavável
     // com a pá e quebrável à mão (como a areia e a terra) — não pede ferramenta.
-    [ID.GRAVEL]: { name: 'Cascalho', hardness: 0.6, drop: ID.GRAVEL, tool: 'shovel', tiles: allFaces(TILE.GRAVEL) },
+    [ID.GRAVEL]: { hasGravity: true, name: 'Cascalho', hardness: 0.6, drop: ID.GRAVEL, tool: 'shovel', tiles: allFaces(TILE.GRAVEL) },
     [ID.TALL_GRASS]: { name: 'Grama alta', hardness: 0, drop: null, collectible: false, tool: null,
         render: 'instanced', solid: false, opaque: false, tiles: allFaces(TILE.GRASS_TOP) },
     [ID.TORCH]: { name: 'Tocha', hardness: 0.3, drop: ID.TORCH, tool: null, light: 14, render: 'torch', solid: false, tiles: allFaces(TILE.TORCH_FLAME) },
@@ -521,3 +521,6 @@ export function matchRecipe(inv, craftN) {
     return null;
 }
 
+
+/** Blocos granulares que perdem apoio após uma edição do mundo. */
+export function isGravityBlock(id) { return BLOCKS[id]?.hasGravity === true; }

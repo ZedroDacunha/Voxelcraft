@@ -52,7 +52,7 @@ export function createBreakParticleSystem({
      * o golpe num bicho, passe `color` — e, se quiser um estouro mais junto que
      * o de um bloco, `count`, `spread` e `speed` (0..1 na prática).
      */
-    function spawn(x, y, z, blockType, { color = null, count = particlesPerBreak, spread = 1, speed = 1 } = {}) {
+    function spawn(x, y, z, blockType, { color = null, count = particlesPerBreak, spread = 1, speed = 1, impact = false } = {}) {
         if (!enabled()) return;
         if (particles.length >= maxParticles) return;
         const scene = getScene();
@@ -70,7 +70,7 @@ export function createBreakParticleSystem({
                 (Math.random() * 3 + 1) * speed,
                 (Math.random() - 0.5) * 3 * speed,
             );
-            const remnant = isBlock && i % 4 === 0;
+            const remnant = isBlock && !impact && i % 4 === 0;
             let scale = 1;
             if (isBlock) {
                 // Distribui as origens pelos oito octantes do bloco quebrado.
@@ -87,6 +87,12 @@ export function createBreakParticleSystem({
                 scale = (remnant ? 1.4 : 0.7) + Math.random() * 0.45;
                 mesh.scale.setScalar(scale);
                 mesh.rotation.y = Math.random() * Math.PI;
+                if (impact) {
+                    const angle = i / total * Math.PI * 2;
+                    mesh.position.set(x + 0.5 + Math.cos(angle) * 0.46, y + 0.06, z + 0.5 + Math.sin(angle) * 0.46);
+                    velocity.set(Math.cos(angle) * speed * 1.7, 0.5 + Math.random() * speed, Math.sin(angle) * speed * 1.7);
+                    scale *= 0.55; mesh.scale.setScalar(scale);
+                }
             } else {
                 mesh.position.set(
                     x + (Math.random() - 0.5) * spread,

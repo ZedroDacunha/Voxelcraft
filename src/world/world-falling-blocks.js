@@ -1,283 +1,176 @@
-// Física de blocos com gravidade: o cascalho (`GRAVEL`) perde o apoio quando o
-// voxel imediatamente abaixo fica não sólido (ar ou água) e cai em tempo real
-// até encontrar um suporte, solidificando-se no grid ou se transformando em
-// item dropado quando não há onde encaixar.
-//
-// O módulo é puro e desacoplado: recebe o `THREE`, as tabelas de catálogo e
-// funções de fábrica por parâmetro e opera apenas através dos métodos do
-// `world` (`getBlock`, `setBlock`, `scene`). Não toca no estado do jogo e não
-// cria dependência circular com `game.js` — o game.js desempenha o THREE, a
-// geometria, o material e os callbacks de som/item/empurrão.
-
-/** Teto de blocos caindo simultaneamente: protege o FPS em grandes escavações. */
+// Física granular compartilhada: fila de desprendimento, queda varrida e assentamento.
 export const MAX_FALLING_BLOCKS = 96;
-
-/** Aceleração gravitacional (blocos/s²). A mesma do jogador, para consistência. */
 export const FALLING_BLOCK_GRAVITY = 30;
-
-/** Velocidade terminal (negativa = para baixo). Evita que a queda fique irreal. */
 export const TERMINAL_VELOCITY = -24;
-
-/** Intervalo do tick de suporte: evita que uma torre inteira caia no mesmo frame. */
-export const GRAVITY_TICK_MS = 60;
-
-/** Quantos blocos iniciam queda por tick (a reação em cadeia é escalonada). */
+export const WATER_TERMINAL_VELOCITY = -6;
+export const GRAVITY_TICK_MS = 45;
 export const GRAVITY_STARTS_PER_TICK = 2;
+export const DETACH_MS = 60;
+export const SETTLE_SECONDS = 0.105;
 
-/**
- * Cria o sistema de blocos cadentes. `deps` entra por parâmetro para manter o
- * módulo testável em Node sem DOM: `THREE` e `buildCubeGeo` podem ser nulos
- * (a lógica de física continua a mesma, só sem o mesh visível).
- *
- * @param {object} deps
- * @param {object} deps.BLOCKS         Tabela de blocos.
- * @param {object} deps.ID             Identificação dos tipos (precisa de GRAVEL).
- * @param {number} deps.WORLD_HEIGHT   Altura máxima do mundo.
- * @param {object|null} deps.THREE     THREE (opcional; nulo em testes sem DOM).
- * @param {Function|null} deps.buildCubeGeo  Fábrica da geometria do bloco.
- * @param {object|null} deps.material  Material compartilhado (do jogo).
- * @param {Function} [deps.playSound]  Toca um som por nome.
- * @param {Function} [deps.spawnDrop]  Cria um item dropado em (x, y, z).
- * @param {Function} [deps.onLanded]   Chamado ao solidificar: empurra entidades.
- * @param {Function} [deps.now]        Relógio (padrão `performance.now`).
- */
-export function createFallingBlocksSystem(deps) {
-    const {
-        BLOCKS, ID, WORLD_HEIGHT,
-        THREE = null, buildCubeGeo = null, material = null,
-        playSound = () => {}, spawnDrop = () => {}, onLanded = () => {},
-        now = () => performance.now(),
-    } = deps;
-
-    // Células marcadas para verificação de gravidade (reação em cadeia escalonada).
-    const queue = [];
-    const queued = new Set();
-    // Blocos em queda: { x, z, cellY, center, vy, mesh }.
-    const falling = [];
-    let geometry = null;
-    let nextGravityStepAt = 0;
-
-    /** Geometria compartilhada entre todos os blocos cadentes (zero vazamento). */
-    function geometryFor() {
-        if (!THREE || !buildCubeGeo) return null;
-        if (!geometry) geometry = buildCubeGeo(BLOCKS[ID.GRAVEL].tiles, 1);
-        return geometry;
-    }
-
-    /**
-     * Células que o cascalho **atravessa** enquanto cai: ar e água
-     * (substituíveis). Qualquer outro bloco é uma barreira.
-     */
-    function canFallThrough(type) {
-        if (type === 0) return true;
-        return BLOCKS[type]?.render === 'liquid';
-    }
-
-    /**
-     * Um voxel é **suporte sólido válido** (sobre ele o cascalho se solidifica)
-     * quando é cheio e não líquido. Não-cheios (folhagem, etc.) ocupam espaço
-     * (barreira) mas não são suporte: o cascalho não encaixa sobre eles.
-     */
+export function createFallingBlocksSystem({
+    BLOCKS, ID, WORLD_HEIGHT, THREE = null, buildCubeGeo = null, material = null,
+    playSound = () => {}, spawnDrop = () => {}, onLanded = () => {},
+    onImpact = () => {}, onWaterEntry = () => {}, remesh = () => {},
+    sampleLight = () => {}, now = () => performance.now(),
+}) {
+    const queue = [], queued = new Set(), falling = [], pool = [], geometries = new Map();
+    const isGravityBlock = type => BLOCKS[type]?.hasGravity === true;
+    const canFallThrough = type => type === 0 || BLOCKS[type]?.render === 'liquid';
     function isSolidSupport(type) {
-        if (type === 0) return false;
         const b = BLOCKS[type];
-        return b ? (b.render !== 'liquid' && b.solid !== false) : false;
+        return !!b && b.solid !== false && !b.render && type !== ID.FURNACE;
     }
-
-    /** Um GRAVEL tem apoio quando a célula abaixo é suporte sólido. */
-    function isSupported(world, x, y, z) {
-        if (y <= 0) return false;
-        return isSolidSupport(world.getBlock(x, y - 1, z));
-    }
-
-    function enqueue(x, y, z) {
+    const isSupported = (world, x, y, z) => y > 0 && isSolidSupport(world.getBlock(x, y - 1, z));
+    function scheduleGravityCheck(world, x, y, z, delay = DETACH_MS) {
+        if (y < 0 || y >= WORLD_HEIGHT || !isGravityBlock(world.getBlock(x, y, z)) || isSupported(world, x, y, z)) return;
         const key = `${x},${y},${z}`;
         if (queued.has(key)) return;
         queued.add(key);
-        queue.push({ x, y, z, key });
+        queue.push({ x, y, z, key, due: now() + delay });
     }
-
-    /**
-     * Verifica a coluna de cascalho a partir de (x, y, z) e acima: cada célula
-     * GRAVEL sem apoio entra na fila, e a verificação só para no primeiro
-     * GRAVEL apoiado ou no fim da coluna. A verificação real (início da queda)
-     * acontece no tick, escalonada.
-     */
-    function scheduleGravityCheck(world, x, y, z) {
-        let cy = y;
-        while (cy < WORLD_HEIGHT) {
-            const type = world.getBlock(x, cy, z);
-            if (type !== ID.GRAVEL) break;
-            if (isSupported(world, x, cy, z)) break;
-            enqueue(x, cy, z);
-            cy++;
-        }
+    function acquire(type) {
+        if (!THREE || !buildCubeGeo) return null;
+        let geo = geometries.get(type);
+        if (!geo) { geo = buildCubeGeo(BLOCKS[type].tiles, 1); geometries.set(type, geo); }
+        const mesh = pool.pop() ?? new THREE.Mesh(geo, material?.clone?.() ?? material);
+        mesh.geometry = geo;
+        mesh.scale.set(1, 1, 1);
+        mesh.rotation.set(0, 0, 0);
+        return mesh;
     }
-
-    /** Remove o voxel estático e cria a entidade cadente na coluna (x, z). */
-    function startFall(world, x, y, z) {
-        if (falling.length >= MAX_FALLING_BLOCKS) return false;
-        if (!world.setBlock(x, y, z, 0)) return false;
-        const geo = geometryFor();
-        const mesh = geo && THREE ? new THREE.Mesh(geo, material) : null;
-        if (mesh) {
-            mesh.position.set(x + 0.5, y + 0.5, z + 0.5);
-            world.scene?.add(mesh);
-        }
-        falling.push({ x, z, cellY: y, center: y + 0.5, vy: 0, mesh });
-        // A célula acima perdeu o apoio: reage em cadeia (no tick seguinte).
-        scheduleGravityCheck(world, x, y + 1, z);
+    function release(world, b) {
+        if (b.mesh) { world.scene?.remove(b.mesh); pool.push(b.mesh); b.mesh = null; }
+    }
+    function startFall(world, cell) {
+        const { x, y, z } = cell, type = world.getBlock(x, y, z);
+        if (!isGravityBlock(type) || isSupported(world, x, y, z) || !world.setBlock(x, y, z, 0)) return false;
+        const mesh = acquire(type);
+        if (mesh) { mesh.position.set(x + 0.5, y + 0.5, z + 0.5); world.scene?.add(mesh); }
+        const b = { x, z, type, originY: y, cellY: y, center: y + 0.5, vy: 0,
+            age: 0, settle: 0, landing: false, wet: false, mesh };
+        falling.push(b);
+        remesh(world, x, y, z);
+        scheduleGravityCheck(world, x, y + 1, z, GRAVITY_TICK_MS);
         return true;
     }
-
-    /**
-     * Encaixa o bloco no grid na célula de destino, ou dropa o item. Só
-     * solidifica quando a célula é livre **e** o voxel abaixo é suporte
-     * sólido — sobre não-cheio (barreira, não suporte) vira item.
-     */
-    function land(world, block) {
-        const target = world.getBlock(block.x, block.cellY, block.z);
-        const below = block.cellY > 0 ? world.getBlock(block.x, block.cellY - 1, block.z) : 0;
-        if (canFallThrough(target) && isSolidSupport(below)) {
-            world.setBlock(block.x, block.cellY, block.z, ID.GRAVEL);
-            playSound('place-gravel');
-            onLanded(world, block.x, block.cellY, block.z);
-        } else {
-            // Célula ocupada ou suporte não sólido: não sobrescreve; vira item.
-            spawnDrop(block.x, block.cellY, block.z);
-        }
-        if (block.mesh && world.scene) world.scene.remove(block.mesh);
-        block.mesh = null;
+    function drop(world, b, y) {
+        spawnDrop(b.x, Math.max(0, y), b.z, b.type);
+        release(world, b);
     }
-
-    /** Acha a barreira mais alta abaixo de `fromY` (ou -1 se não há). */
     function findSupportBelow(world, x, fromY, z) {
-        for (let y = fromY - 1; y >= 0; y--) {
-            const type = world.getBlock(x, y, z);
-            if (!canFallThrough(type)) return y;
-        }
+        for (let y = fromY - 1; y >= 0; y--) if (!canFallThrough(world.getBlock(x, y, z))) return y;
         return -1;
     }
-
-    /**
-     * Célula do bloco caindo **mais próximo abaixo** de `b` na mesma coluna,
-     * ou -1 se não há. O bloco não pode ultrapassar o que está abaixo dele,
-     * senão dois cascalhos da mesma torre tentarem ocupar a mesma célula.
-     */
-    function cellBelow(b) {
-        let best = -1;
-        for (const o of falling) {
-            if (o === b || o.cellY >= b.cellY) continue;
-            if (o.x === b.x && o.z === b.z && o.cellY > best) best = o.cellY;
-        }
-        return best;
+    function commit(world, b, effects = true) {
+        const y = b.cellY, target = world.getBlock(b.x, y, b.z);
+        if (y < 0 || !canFallThrough(target) || !isSupported(world, b.x, y, b.z)
+            || !world.setBlock(b.x, y, b.z, b.type)) { drop(world, b, y); return; }
+        onLanded(world, b.x, y, b.z, b.type);
+        if (effects && !b.landing) impact(world, b);
+        remesh(world, b.x, y, b.z);
+        release(world, b);
     }
-
-    /**
-     * Avança a simulação: inicia as quedas da fila (tick escalonado) e aplica
-     * a física aos blocos caindo.
-     *
-     * @param {object} world  World do jogo (getBlock/setBlock/scene).
-     * @param {number} dt     Delta-tempo em segundos.
-     */
+    function impact(world, b) {
+        const height = Math.max(0, b.originY - b.cellY);
+        const strength = Math.min(1, Math.sqrt(height / 12));
+        playSound(b.type === ID.SAND ? 'place-sand' : 'place-gravel',
+            { gainScale: 0.45 + 0.55 * strength, rate: 1.1 - 0.25 * strength });
+        onImpact(world, b.x, b.cellY, b.z, b.type, strength);
+    }
+    function draw(world, b) {
+        const mesh = b.mesh;
+        if (!mesh) return;
+        if (b.landing) {
+            const t = Math.min(1, b.settle / SETTLE_SECONDS);
+            const sy = 1 - 0.12 * (1 - t) ** 2;
+            mesh.scale.set(1 + (1 - sy) * 0.12, sy, 1 + (1 - sy) * 0.12);
+            mesh.position.set(b.x + 0.5, b.cellY + sy / 2, b.z + 0.5);
+            mesh.rotation.set(0, 0, 0);
+        } else {
+            const wobble = Math.sin(b.age * 18 + b.x * 1.7 + b.z) * 0.035 * Math.exp(-b.age * 0.8);
+            mesh.rotation.set(wobble, 0, -wobble * 0.7);
+            mesh.position.set(b.x + 0.5 + wobble * 0.25, b.center, b.z + 0.5);
+        }
+        sampleLight(world, b.x, Math.max(0, Math.min(WORLD_HEIGHT - 1, Math.floor(b.center))), b.z, mesh);
+    }
+    function advance(world, b, dt) {
+        b.age += dt;
+        if (b.landing) {
+            if (!canFallThrough(world.getBlock(b.x, b.cellY, b.z))) { drop(world, b, b.cellY); return true; }
+            if (!isSupported(world, b.x, b.cellY, b.z)) { b.landing = false; b.settle = 0; b.vy = 0; b.mesh?.scale.set(1, 1, 1); }
+            else { b.settle += dt; if (b.settle >= SETTLE_SECONDS) { commit(world, b); return true; } draw(world, b); return false; }
+        }
+        const wet = BLOCKS[world.getBlock(b.x, Math.floor(b.center - 0.49), b.z)]?.render === 'liquid';
+        if (wet && !b.wet) onWaterEntry(world, b.x, b.center, b.z, b.type);
+        b.wet = wet;
+        const terminal = wet ? WATER_TERMINAL_VELOCITY : TERMINAL_VELOCITY;
+        b.vy = wet ? terminal + (b.vy - terminal) * Math.exp(-5 * dt) : Math.max(terminal, b.vy - FALLING_BLOCK_GRAVITY * dt);
+        let next = b.center + b.vy * dt;
+        // Colisão varrida com a base do cubo, não com o centro: sem atravessar chão.
+        let floor = -Infinity;
+        for (const other of falling) {
+            if (other === b || other.x !== b.x || other.z !== b.z || other.originY >= b.originY) continue;
+            floor = Math.max(floor, other.center + 1);
+        }
+        for (let y = Math.floor(b.center - 0.5); y >= Math.floor(next - 0.5); y--) {
+            if (y < 0) { if (next < 0.5 && floor < 0.5) { drop(world, b, 0); return true; } break; }
+            if (!canFallThrough(world.getBlock(b.x, y, b.z))) {
+                const target = y + 1;
+                if (target + 0.5 < floor) break;
+                b.cellY = target; b.center = target + 0.5; b.vy = 0;
+                if (!isSupported(world, b.x, target, b.z) || !canFallThrough(world.getBlock(b.x, target, b.z))) {
+                    drop(world, b, target); return true;
+                }
+                b.landing = true; b.settle = 0; impact(world, b); draw(world, b); return false;
+            }
+        }
+        if (next < floor) { next = Math.min(b.center, floor); b.vy = 0; }
+        b.center = next; b.cellY = Math.max(0, Math.floor(next - 0.5 + 1e-7));
+        draw(world, b);
+        return false;
+    }
     function update(world, dt) {
+        if (!(dt > 0)) return;
         const t = now();
-        // 1. Reação em cadeia: inicia (escalonadamente) os blocos sem apoio.
-        if (t >= nextGravityStepAt) {
-            nextGravityStepAt = t + GRAVITY_TICK_MS;
-            for (let i = 0; i < GRAVITY_STARTS_PER_TICK && queue.length; i++) {
-                const cell = queue.pop();
-                queued.delete(cell.key);
-                if (world.getBlock(cell.x, cell.y, cell.z) !== ID.GRAVEL) continue;
-                if (isSupported(world, cell.x, cell.y, cell.z)) continue;
-                startFall(world, cell.x, cell.y, cell.z);
-            }
+        let starts = 0;
+        for (let i = 0; i < queue.length && starts < GRAVITY_STARTS_PER_TICK && falling.length < MAX_FALLING_BLOCKS;) {
+            const c = queue[i];
+            if (c.due > t) { i++; continue; }
+            queue.splice(i, 1); queued.delete(c.key);
+            if (startFall(world, c)) starts++;
         }
-
-        // 2. Física dos blocos cadentes.
-        for (let i = falling.length - 1; i >= 0; i--) {
-            const b = falling[i];
-            b.vy = Math.max(TERMINAL_VELOCITY, b.vy - FALLING_BLOCK_GRAVITY * dt);
-            b.center += b.vy * dt;
-
-            // Quando o centro cruza a fronteira inferior da célula atual, o
-            // bloco desce para a célula abaixo (se for atravessável) ou pousa
-            // (se for uma barreira: suporte sólido ou não-cheio).
-            let guard = 0;
-            while (b.center < b.cellY && guard++ < WORLD_HEIGHT) {
-                const belowY = b.cellY - 1;
-                if (belowY < 0) {
-                    // Caiu abaixo do chão do mundo: vira item, não desaparece.
-                    spawnDrop(b.x, 0, b.z);
-                    if (b.mesh && world.scene) world.scene.remove(b.mesh);
-                    falling.splice(i, 1);
-                    break;
-                }
-                if (canFallThrough(world.getBlock(b.x, belowY, b.z))) {
-                    // Não ultrapassar outro bloco caindo abaixo na mesma coluna:
-                    // fica suspenso e desce quando o de baixo pousar.
-                    const below = cellBelow(b);
-                    if (below !== -1 && belowY <= below) break;
-                    b.cellY = belowY;
-                    continue;
-                }
-                // Barreira: pousa na célula atual (acima da barreira).
-                b.center = b.cellY + 0.5;
-                land(world, b);
-                falling.splice(i, 1);
-                break;
-            }
-            if (i < falling.length && falling[i] === b && b.mesh && THREE) {
-                b.mesh.position.y = b.center;
+        // Mais antigos/baixos primeiro; subpassos mantêm a varredura estável.
+        for (let remaining = Math.min(dt, 0.25); remaining > 1e-8;) {
+            const step = Math.min(remaining, 1 / 60); remaining -= step;
+            for (let i = 0; i < falling.length;) {
+                if (advance(world, falling[i], step)) falling.splice(i, 1);
+                else i++;
             }
         }
     }
-
-    /**
-     * Assenta todos os blocos ainda caindo antes de serializar o save, para
-     * nenhum cascalho se perder entre o início e o fim da queda.
-     */
     function settleForSave(world) {
-        for (let i = falling.length - 1; i >= 0; i--) {
-            const b = falling[i];
-            const barrierY = findSupportBelow(world, b.x, b.cellY, b.z);
-            if (barrierY < 0) {
-                spawnDrop(b.x, 0, b.z);
-                if (b.mesh && world.scene) world.scene.remove(b.mesh);
-                falling.splice(i, 1);
-                continue;
+        // Mantém ordem de baixo para cima por coluna; inclui a fila ainda estática.
+        while (falling.length || queue.length) {
+            falling.sort((a, b) => a.cellY - b.cellY);
+            while (falling.length) {
+                const b = falling.shift();
+                b.cellY = findSupportBelow(world, b.x, Math.min(WORLD_HEIGHT, Math.floor(b.center + 0.5)), b.z) + 1;
+                commit(world, b, false);
             }
-            b.cellY = barrierY + 1;
-            b.center = b.cellY + 0.5;
-            land(world, b);
-            falling.splice(i, 1);
+            const c = queue.shift();
+            if (c) { queued.delete(c.key); startFall(world, c); }
         }
     }
-
-    /** Limpa os recursos exclusivos do sistema (geometria) e remove os meshes. */
     function dispose(world) {
-        for (const b of falling) {
-            if (b.mesh && world?.scene) world.scene.remove(b.mesh);
-        }
-        falling.length = 0;
-        queue.length = 0;
-        queued.clear();
-        if (geometry && THREE) geometry.dispose();
-        geometry = null;
+        for (const b of falling) release(world, b);
+        falling.length = queue.length = 0; queued.clear();
+        for (const mesh of pool) if (mesh.material !== material) mesh.material?.dispose?.();
+        pool.length = 0;
+        for (const geo of geometries.values()) geo.dispose();
+        geometries.clear();
     }
-
-    return {
-        scheduleGravityCheck,
-        update,
-        settleForSave,
-        dispose,
-        get activeCount() { return falling.length; },
-        get pendingCount() { return queue.length; },
-        // Explícitos para testes.
-        canFallThrough,
-        isSolidSupport,
-        isSupported,
-        findSupportBelow,
-        _falling: falling,
-    };
+    return { scheduleGravityCheck, update, settleForSave, dispose,
+        get activeCount() { return falling.length; }, get pendingCount() { return queue.length; },
+        canFallThrough, isSolidSupport, isSupported, findSupportBelow, _falling: falling };
 }

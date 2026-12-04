@@ -184,7 +184,7 @@ test('assentamento sem suporte vira item (não se perde no save)', () => {
     const drops = [];
     const { gravity, step } = createGravity(world, { spawnDrop: (x, y, z) => drops.push([x, y, z]) });
     gravity.scheduleGravityCheck(world, 0, 0, 0);
-    step(0.05);
+    step(0.06);
     assert.equal(gravity.activeCount, 1);
 
     gravity.settleForSave(world);
@@ -197,7 +197,7 @@ test('gravidade acelera até a velocidade terminal (não ultrapassa o limite)', 
     const { gravity, step } = createGravity(world);
     world.setBlock(0, 0, 0, ID.GRAVEL);
     gravity.scheduleGravityCheck(world, 0, 0, 0);
-    step(0.05); // inicia a queda
+    step(0.06); // inicia a queda
     const b = gravity._falling[0];
     assert.ok(b, 'a entidade da queda foi criada');
     // Aplica física pura para ver a velocidade.
@@ -206,4 +206,42 @@ test('gravidade acelera até a velocidade terminal (não ultrapassa o limite)', 
         b.vy = Math.max(TERMINAL_VELOCITY, b.vy - FALLING_BLOCK_GRAVITY * 0.05);
     }
     assert.equal(b.vy, TERMINAL_VELOCITY, 'a velocidade chega e fica no terminal');
+});
+
+test('pilha mista preserva cada material e cai de baixo para cima', () => {
+    const world = fakeWorld();
+    world.setBlock(0, 10, 0, ID.STONE);
+    world.setBlock(0, 15, 0, ID.SAND);
+    world.setBlock(0, 16, 0, ID.GRAVEL);
+    world.setBlock(0, 17, 0, ID.SAND);
+    const { gravity, step, settle } = createGravity(world);
+    gravity.scheduleGravityCheck(world, 0, 15, 0);
+    step(0.03);
+    assert.equal(gravity.activeCount, 0);
+    step(0.03);
+    assert.equal(gravity.activeCount, 1);
+    settle();
+    assert.deepEqual([11, 12, 13].map(y => world.getBlock(0, y, 0)), [ID.SAND, ID.GRAVEL, ID.SAND]);
+});
+
+test('areia sobre porta fechada vira item do tipo correto', () => {
+    const world = fakeWorld(), drops = [];
+    world.setBlock(0, 10, 0, ID.WOOD_DOOR_TOP);
+    world.setBlock(0, 15, 0, ID.SAND);
+    const { gravity, settle } = createGravity(world, { spawnDrop: (...args) => drops.push(args) });
+    gravity.scheduleGravityCheck(world, 0, 15, 0);
+    settle();
+    assert.deepEqual(drops, [[0, 11, 0, ID.SAND]]);
+    assert.equal(world.getBlock(0, 10, 0), ID.WOOD_DOOR_TOP);
+});
+
+test('salvamento também assenta a fila antes do desprendimento', () => {
+    const world = fakeWorld();
+    world.setBlock(0, 10, 0, ID.STONE);
+    world.setBlock(0, 15, 0, ID.SAND);
+    const { gravity } = createGravity(world);
+    gravity.scheduleGravityCheck(world, 0, 15, 0);
+    gravity.settleForSave(world);
+    assert.equal(world.getBlock(0, 11, 0), ID.SAND);
+    assert.equal(gravity.pendingCount, 0);
 });
