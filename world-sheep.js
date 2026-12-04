@@ -31,6 +31,7 @@ import {
 } from './world-mob-hit.js';
 import { floorDiv as defaultFloorDiv } from './world-grid.js';
 import { hash2 as defaultHash2 } from './world-math.js';
+import { getWoolTexture, WOOL_PALETTES } from './src/textures/wool-textures.js';
 
 /** Quantas ovelhas cabem no mundo ao mesmo tempo. */
 export const SHEEP_LIMIT = 6;
@@ -366,18 +367,18 @@ export const SHEEP_LEG_SPOTS = Object.freeze([
  * "fofinho". Mexer aqui muda a silhueta sem tocar em mais nada.
  */
 export const SHEEP_TUFTS = Object.freeze([
-    // laterais da frente e de trás
-    Object.freeze({ x: -0.26, y: 0.62, z: 0.36, sx: 0.24, sy: 0.22, sz: 0.2 }),
-    Object.freeze({ x: 0.24, y: 0.6, z: 0.34, sx: 0.22, sy: 0.2, sz: 0.2 }),
-    Object.freeze({ x: -0.24, y: 0.6, z: -0.32, sx: 0.22, sy: 0.2, sz: 0.2 }),
-    Object.freeze({ x: 0.24, y: 0.62, z: -0.3, sx: 0.2, sy: 0.22, sz: 0.22 }),
-    // flancos (mais altos, para a barriga não virar um bloco reto)
-    Object.freeze({ x: -0.3, y: 0.62, z: 0.02, sx: 0.18, sy: 0.3, sz: 0.34 }),
-    Object.freeze({ x: 0.3, y: 0.62, z: -0.02, sx: 0.18, sy: 0.3, sz: 0.34 }),
-    // lombo
-    Object.freeze({ x: -0.12, y: 0.9, z: -0.12, sx: 0.22, sy: 0.16, sz: 0.24 }),
-    Object.freeze({ x: 0.14, y: 0.9, z: 0.06, sx: 0.2, sy: 0.16, sz: 0.2 }),
-    Object.freeze({ x: 0.02, y: 0.88, z: -0.4, sx: 0.2, sy: 0.18, sz: 0.18 }),
+    // Ombros e traseiro: sobreposição com o núcleo, assimetria discreta.
+    Object.freeze({ x: -0.25, y: 0.65, z: 0.31, sx: 0.29, sy: 0.29, sz: 0.29 }),
+    Object.freeze({ x: 0.25, y: 0.63, z: 0.30, sx: 0.28, sy: 0.27, sz: 0.30 }),
+    Object.freeze({ x: -0.25, y: 0.64, z: -0.32, sx: 0.28, sy: 0.29, sz: 0.30 }),
+    Object.freeze({ x: 0.26, y: 0.66, z: -0.30, sx: 0.28, sy: 0.30, sz: 0.31 }),
+    // Flancos largos e arredondados, com barriga baixa mas patas livres.
+    Object.freeze({ x: -0.30, y: 0.62, z: 0.00, sx: 0.25, sy: 0.36, sz: 0.43 }),
+    Object.freeze({ x: 0.30, y: 0.63, z: -0.02, sx: 0.26, sy: 0.34, sz: 0.42 }),
+    // Lombo em camadas, sem torre de cubinhos.
+    Object.freeze({ x: -0.13, y: 0.86, z: -0.10, sx: 0.30, sy: 0.23, sz: 0.36 }),
+    Object.freeze({ x: 0.14, y: 0.87, z: 0.08, sx: 0.29, sy: 0.22, sz: 0.35 }),
+    Object.freeze({ x: 0.02, y: 0.85, z: -0.37, sx: 0.32, sy: 0.23, sz: 0.28 }),
 ]);
 
 /**
@@ -387,9 +388,9 @@ export const SHEEP_TUFTS = Object.freeze([
  * que o alcança. Somar as fatias (0,68 / 0,20 / 0,12) é o que o teste confere.
  */
 export const SHEEP_COATS = [
-    { key: 'white', label: 'branca', wool: 0xe9e4d6, upTo: 0.68 },
-    { key: 'gray', label: 'cinza', wool: 0x9a9a94, upTo: 0.88 },
-    { key: 'black', label: 'preta', wool: 0x3a3a3c, upTo: 1 },
+    { key: 'white', label: 'branca', wool: WOOL_PALETTES.white.tint, upTo: 0.68 },
+    { key: 'gray', label: 'cinza', wool: WOOL_PALETTES.gray.tint, upTo: 0.88 },
+    { key: 'black', label: 'preta', wool: WOOL_PALETTES.black.tint, upTo: 1 },
 ];
 
 /** Cor da lã sorteada para um número em [0, 1). */
@@ -789,6 +790,33 @@ export function grazeDelayFor(roll, first = false) {
     return min + r * (max - min);
 }
 
+// Molde voxel chanfrado: seis faces planas, faixas de bevel nas arestas e
+// cantos arredondados. Os nomes e escalas dos meshes continuam os mesmos.
+export function createWoolVolumeGeometry(THREE, clipped = false) {
+    const radius = clipped ? .09 : .18;
+    const core = .5 - radius;
+    const geometry = new THREE.BoxGeometry(1, 1, 1, 3, 3, 3);
+    const pos = geometry.attributes.position, normal = geometry.attributes.normal;
+    const uv = geometry.attributes.uv;
+    const snap = v => Math.abs(v) > .49 ? Math.sign(v) * .5 : Math.sign(v) * core;
+    const bound = v => Math.max(-core, Math.min(core, v));
+    for (let i = 0; i < pos.count; i++) {
+        const x = snap(pos.getX(i)), y = snap(pos.getY(i)), z = snap(pos.getZ(i));
+        const bx = bound(x), by = bound(y), bz = bound(z);
+        const dx = x - bx, dy = y - by, dz = z - bz;
+        const len = Math.hypot(dx, dy, dz);
+        pos.setXYZ(i, bx + radius * dx / len, by + radius * dy / len, bz + radius * dz / len);
+        normal.setXYZ(i, dx / len, dy / len, dz / len);
+        // A lã cortada lê como fibra mais curta e densa, sem outro material.
+        const repeat = clipped ? 1.65 : 1;
+        const map = v => (v < .1 ? 0 : v > .9 ? 1 : v < .5 ? radius : 1 - radius) * repeat;
+        uv.setXY(i, map(uv.getX(i)), map(uv.getY(i)));
+    }
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    return geometry;
+}
+
 export function createSheepSystemClass({
     THREE,
     ID,
@@ -826,8 +854,10 @@ export function createSheepSystemClass({
                 glint: new THREE.MeshLambertMaterial({ color: 0xf4f4f4 }),
                 hoof: new THREE.MeshLambertMaterial({ color: 0x4a4038 }),
             };
+            this.woolVolume = createWoolVolumeGeometry(THREE);
+            this.clippedVolume = createWoolVolumeGeometry(THREE, true);
             this.coatMaterials = new Map(SHEEP_COATS.map(coat => [
-                coat.key, new THREE.MeshLambertMaterial({ color: coat.wool }),
+                coat.key, new THREE.MeshLambertMaterial({ color: coat.wool, map: getWoolTexture(THREE, coat.key) }),
             ]));
         }
 
@@ -867,9 +897,11 @@ export function createSheepSystemClass({
             const wool = woolMaterial
                 ?? this.coatMaterials.get(coatKey)
                 ?? this.coatMaterials.get('white');
+            const fleeceGeometry = sheared ? this.clippedVolume : this.woolVolume;
             const part = (x, y, z, sx, sy, sz, material, name) => {
                 const mesh = this.addPart(group, material, x, y, z, sx, sy, sz);
                 mesh.name = name;
+                if (material === wool) mesh.geometry = fleeceGeometry;
                 return mesh;
             };
 
@@ -878,8 +910,8 @@ export function createSheepSystemClass({
             // corte de cabelo, e não outro bicho. Com lã, o corpo é o miolo mais
             // os nove tufos.
             const body = sheared
-                ? { x: 0, y: 0.61, z: 0, sx: 0.5, sy: 0.42, sz: 0.74 }
-                : { x: 0, y: 0.62, z: 0, sx: 0.54, sy: 0.46, sz: 0.78 };
+                ? { x: 0, y: 0.60, z: 0, sx: 0.49, sy: 0.42, sz: 0.72 }
+                : { x: 0, y: 0.64, z: 0, sx: 0.62, sy: 0.52, sz: 0.86 };
             // O miolo da lã é guardado: é ele (com os tufos) que respira.
             const torso = part(body.x, body.y, body.z, body.sx, body.sy, body.sz, wool, 'body');
             const tufts = sheared ? [] : SHEEP_TUFTS.map(tuft => part(
@@ -896,13 +928,16 @@ export function createSheepSystemClass({
             const neck = this.addPart(group, wool, 0, inicio.y, inicio.z,
                 SHEEP_NECK_WIDTH, 1, SHEEP_NECK_DEPTH);
             neck.name = 'neck';
+            neck.geometry = this.clippedVolume; // extremidades ainda alcançam a cabeça e o ombro
             neck.rotation.x = inicio.rotationX;
             neck.scale.y = inicio.length;
 
             // A gola em volta do ombro: as três peças que escondem onde o
             // pescoço entra no corpo (e dão o peito fofo).
             const ruff = SHEEP_RUFF_PARTS.map(pedaco => part(
-                pedaco.x, pedaco.y, pedaco.z, pedaco.sx, pedaco.sy, pedaco.sz, wool, 'ruff',
+                pedaco.x * (sheared ? .84 : 1), pedaco.y, pedaco.z,
+                pedaco.sx * (sheared ? .86 : 1.12), pedaco.sy * (sheared ? .72 : 1.30),
+                pedaco.sz * (sheared ? .78 : 1.18), wool, 'ruff',
             ));
 
             const head = new THREE.Group();
@@ -913,11 +948,12 @@ export function createSheepSystemClass({
             const naCabeca = (x, y, z, sx, sy, sz, material, name) => {
                 const mesh = this.addPart(head, material, x, y - SHEEP_NECK_Y, z - SHEEP_NECK_Z, sx, sy, sz);
                 mesh.name = name;
+                if (material === wool && name !== 'ear') mesh.geometry = fleeceGeometry;
                 return mesh;
             };
 
             naCabeca(0, 0.8, 0.52, 0.36, 0.32, 0.32, wool, 'skull');
-            if (!sheared) naCabeca(0, 0.99, 0.48, 0.2, 0.12, 0.18, wool, 'topknot');
+            if (!sheared) naCabeca(-0.015, 0.982, 0.48, 0.29, 0.136, 0.24, wool, 'topknot');
             naCabeca(0, 0.73, 0.7, 0.24, 0.16, 0.06, this.materials.skin, 'muzzle');
 
             const eyes = [];
@@ -958,8 +994,8 @@ export function createSheepSystemClass({
 
             const tailY = sheared ? 0.74 : 0.78;
             const tail = sheared
-                ? part(0, tailY, -0.48, 0.12, 0.14, 0.1, wool, 'tail')
-                : part(0, tailY, -0.5, 0.14, 0.16, 0.12, wool, 'tail');
+                ? part(0, tailY, -0.43, 0.12, 0.14, 0.14, wool, 'tail')
+                : part(0, tailY, -0.49, 0.17, 0.18, 0.18, wool, 'tail');
 
             return {
                 group, head, neck, ruff, tufts, eyes, glints, ears, legs, tail,

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Velo da ovelha · VoxelCraft</title>
+<style>
+*{box-sizing:border-box}body{background:#17211d;color:#e9e8dc;font:16px/1.5 system-ui,sans-serif;margin:0 auto;padding:24px;max-width:1080px}
+h1{font-size:28px;margin:0}p{color:#b9c4b7}#samples{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}figure{margin:0}#samples canvas{width:100%;height:auto;image-rendering:pixelated;border:1px solid #4c5b50;border-radius:5px}figcaption{margin:6px 0 14px}
+.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:14px 0}select,button{font:inherit;background:#33463a;color:inherit;border:1px solid #718275;border-radius:4px;padding:5px 10px}#model{display:block;width:100%;height:clamp(260px,48vw,460px);border-radius:8px;background:#849889}.labels{display:grid;grid-template-columns:1fr 1fr;text-align:center;padding:7px}
+@media(max-width:480px){body{padding:12px}#samples{gap:6px}}
+</style>
+<main><h1>Velo da ovelha</h1><p>Textura real em mosaico 2×2, e os modelos do jogo antes e depois da tosquia.</p>
+<section id="samples" aria-label="Texturas da lã"></section>
+<div class="controls"><label>Cor <select id="coat"><option value="white">Branca</option><option value="gray">Cinza</option><option value="black">Preta</option></select></label>
+<label>Luz <select id="light"><option value="day">Dia</option><option value="dusk">Entardecer</option><option value="night">Noite</option></select></label>
+<label>Pose <select id="pose"><option value="idle">Repouso</option><option value="graze">Pastando</option></select></label><button id="spin">Pausar rotação</button></div>
+<canvas id="model" aria-label="Comparação 3D"></canvas><div class="labels"><strong>Velo completo</strong><strong>Tosquiada</strong></div></main>
+<script type="module" src="./ovelha-la-preview.js"></script></html>

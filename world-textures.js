@@ -1,4 +1,5 @@
 import { sandPixel, gravelPixel } from './src/textures/block-textures.js';
+import { woolPixel } from './src/textures/wool-textures.js';
 import { soilPixel, grassTopPixel, grassSidePixel } from './world-ground-textures.js';
 import { trunkBarkPixel, trunkEndPixel } from './world-trunk-textures.js';
 import { leafPixel } from './world-leaf-textures.js';
@@ -303,25 +304,10 @@ export function createTilePixelSource() {
                 else if (fleck < 0.025) c -= 19;
                 return [c + j(5), c + j(5), c + 2 + j(5)];
             }
-            // Lã: cor chapada com fiapos curtos de 2 px e uma trama leve na
-            // diagonal. Mancha grande vira sujeira, e ruído puro vira areia —
-            // o que faz ler como lã é a trama curta e regular.
-            case TILE.WOOL_WHITE:
-            case TILE.WOOL_GRAY:
-            case TILE.WOOL_BLACK: {
-                const base = tile === TILE.WOOL_WHITE ? [234, 230, 219]
-                    : tile === TILE.WOOL_GRAY ? [150, 150, 145]
-                        : [58, 58, 62];
-                const tuft = hash2(Math.floor(x / 2), Math.floor(y / 2), 7717);
-                const fuzz = hash2(x, y, 9091);
-                let shade = 1 + (tuft - 0.5) * 0.13;
-                if (fuzz > 0.92) shade += 0.09;
-                else if (fuzz < 0.08) shade -= 0.09;
-                // Trama: uma linha clara e uma escura a cada oito pixels.
-                if ((x + y) % 8 === 0) shade -= 0.05;
-                else if ((x + y) % 8 === 4) shade += 0.04;
-                return base.map(channel => Math.max(0, Math.min(255, Math.round(channel * shade))));
-            }
+            // Mesma lã da ovelha, filtrada para os 32 texels do atlas.
+            case TILE.WOOL_WHITE: return woolPixel('white', x, y);
+            case TILE.WOOL_GRAY: return woolPixel('gray', x, y);
+            case TILE.WOOL_BLACK: return woolPixel('black', x, y);
             // Cama: colchão na cor da lã e travesseiro branco. O desenho é
             // nosso: trama curta de lã, um vinco de 2 px e o "rolo" da borda. A
             // lateral repete o claro do topo nas primeiras linhas e escurece no
@@ -750,19 +736,15 @@ export function createTextureTools(THREE) {
         }
 
         if (kind === 'wool') {
-            // Novelho de lã: quadrado macio com as beiradas irregulares e duas
-            // mechas claras. A cor vem do mat (branca, cinza, preta).
-            const bases = { white: [236, 232, 221], gray: [152, 152, 146], black: [62, 62, 68] };
-            const base = bases[mat] ?? bases.white;
-            const light = base.map(c => Math.min(255, c + 22));
-            const dark = base.map(c => Math.max(0, c - 30));
+            // Fardo irregular de 16 px: mesma fibra, sombra de volume na borda.
             for (let y = 2; y <= 13; y++) for (let x = 2; x <= 13; x++) {
-                const edge = x === 2 || x === 13 || y === 2 || y === 13;
-                if (edge && hash2(x, y, 4471) < 0.42) continue; // beirada felpuda
-                const fuzz = hash2(x, y, 6151);
-                put(x, y, edge ? dark : fuzz > 0.86 ? light : dark);
+                const dx = Math.abs(x - 7.5), dy = Math.abs(y - 7.5);
+                const edge = Math.max(dx, dy) > 4.5;
+                if (dx + dy > 9.5 || (edge && hash2(x, y, 4471) < .24)) continue;
+                const rgb = woolPixel(mat, x * 2, y * 2);
+                const shade = edge ? .83 : .92 + .08 * (1 - y / 13);
+                put(x, y, rgb.map(c => Math.round(c * shade)));
             }
-            for (const [x, y] of [[5, 5], [6, 5], [5, 6], [10, 9], [9, 10], [10, 10]]) put(x, y, light);
             return (spriteCache[key] = g);
         }
 
