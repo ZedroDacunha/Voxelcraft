@@ -1,4 +1,5 @@
 import { windDustSpeed, windGust } from './world-wind.js';
+import { ID } from './world-catalog.js';
 
 /**
  * Rastro de pó luminoso do Mofim.
@@ -42,6 +43,16 @@ export const DUST_SPREAD_AIR = 0.26;
 /** Degraus de transparência (4 materiais em vez de um por partícula). */
 export const DUST_FADE_STEPS = 4;
 const DUST_OPACITY = [0.85, 0.6, 0.35, 0.15];
+export const GROUND_DUST_LIFETIME = .42;
+export const GROUND_DUST_COLORS = Object.freeze([0x8c795a,0x9c7956,0xd3bd90,0x91847a]);
+export function groundDustKind(block) {
+    if(block===ID.GRASS)return 0;
+    if(block===ID.DIRT)return 1;
+    if(block===ID.SAND)return 2;
+    if(block===ID.GRAVEL)return 3;
+    return -1;
+}
+const GROUND_OPTIONS = GROUND_DUST_COLORS.map((_,ground)=>Object.freeze({ground}));
 
 /**
  * Quanto do rastro o modo gráfico comporta.
@@ -52,7 +63,7 @@ const DUST_OPACITY = [0.85, 0.6, 0.35, 0.15];
  */
 export function dustScaleFor(mode) {
     const m = Number(mode);
-    if (m === 0.5) return 0;
+    if (m === 0 || m === 0.5) return 0;
     if (m === 0.75) return 0.5;
     return 1;
 }
@@ -104,6 +115,9 @@ export function createCreatureDust({
             depthWrite: false,
         }));
     }
+    // Mesma geometria e mesmas vagas do Mofim; quatro rampas de cor fixas.
+    const groundMaterials=GROUND_DUST_COLORS.map(color=>DUST_OPACITY.map(opacity=>
+        new THREE.MeshBasicMaterial({color,transparent:true,opacity:opacity*.68,depthWrite:false,fog:true})));
     const slots = [];
     let cursor = 0;
     let prepared = false;
@@ -118,7 +132,7 @@ export function createCreatureDust({
             mesh.visible = false;
             mesh.scale.setScalar(DUST_SIZE);
             scene.add(mesh);
-            slots.push({ mesh, vx: 0, vy: 0, vz: 0, life: 0, phase: 0 });
+            slots.push({ mesh, vx: 0, vy: 0, vz: 0, life: 0, phase: 0, duration: lifetime, ground: -1, size: DUST_SIZE });
         }
     }
 
@@ -128,10 +142,11 @@ export function createCreatureDust({
      * `air` só muda o espalhamento: no chão o pó fica junto aos pés; no ar abre
      * mais, porque o bicho passou voando e o rastro é a coisa que se vê.
      */
-    function emit(x, y, z, count, { air = false, burst = false } = {}) {
+    function emit(x, y, z, count, { air = false, burst = false, ground = -1 } = {}) {
         prepare();
-        if (!prepared) return 0;
-        const spread = air ? DUST_SPREAD_AIR : DUST_SPREAD_GROUND;
+        if (!prepared || !slots.length) return 0;
+        const terrain=ground>=0&&ground<groundMaterials.length;
+        const spread = terrain ? .055 : air ? DUST_SPREAD_AIR : DUST_SPREAD_GROUND;
         let born = 0;
         for (let i = 0; i < count; i++) {
             const slot = slots[cursor];
@@ -139,19 +154,22 @@ export function createCreatureDust({
             const mesh = slot.mesh;
             mesh.position.set(
                 x + (random() - 0.5) * spread * 2,
-                y + random() * spread,
+                y + random() * (terrain?.025:spread),
                 z + (random() - 0.5) * spread * 2,
             );
             // Subida com folga: o pó do rasante sobe mais que o do passo.
             slot.vx = (random() - 0.5) * DUST_DRIFT * 2;
-            slot.vy = DUST_RISE * (0.5 + random()) * (air || burst ? 1.6 : 1);
+            slot.vy = terrain ? .12+random()*.16 : DUST_RISE * (0.5 + random()) * (air || burst ? 1.6 : 1);
             slot.vz = (random() - 0.5) * DUST_DRIFT * 2;
-            slot.life = lifetime;
+            slot.ground=terrain?ground:-1;
+            slot.duration=terrain?GROUND_DUST_LIFETIME:lifetime;
+            slot.life=slot.duration;
+            slot.size=terrain?.36+random()*.16:DUST_SIZE;
             // Fase da rajada por partícula: o pó inteiro subindo em sincronia
             // pareceria uma placa, não poeira.
             slot.phase = random() * Math.PI * 2;
-            mesh.material = materials[0];
-            mesh.scale.setScalar(DUST_SIZE);
+            mesh.material = terrain?groundMaterials[ground][0]:materials[0];
+            mesh.scale.setScalar(slot.size);
             mesh.visible = true;
             born++;
         }
@@ -166,6 +184,11 @@ export function createCreatureDust({
      * freia o empurrão do nascimento, mas não pode frear o vento — senão o pó
      * pararia no ar e a poeira "andando sozinha" pareceria bug.
      */
+    function emitGround(x,y,z,count,kind) {
+        const options=GROUND_OPTIONS[kind];
+        return options?emit(x,y,z,count,options):0;
+    }
+
     function update(dt, wind = null) {
         if (!(dt > 0)) return;
         const dirX = Number(wind?.x) || 0;
@@ -189,15 +212,16 @@ export function createCreatureDust({
             const arrasto = Math.exp(-1.8 * dt);
             slot.vx *= arrasto;
             slot.vz *= arrasto;
-            const fade = dustFade(slot.life, lifetime);
+            const fade = dustFade(slot.life, slot.duration);
             // Degrau de transparência: 4 materiais no total (o [0] é o mais
             // opaco), e trocar de material aqui é só trocar uma referência — o
             // programa do shader é o mesmo, nada recompila.
             const brilho = Math.min(DUST_FADE_STEPS - 1, Math.max(0, Math.floor(fade * DUST_FADE_STEPS)));
-            const material = materials[DUST_FADE_STEPS - 1 - brilho];
+            const palette=slot.ground>=0?groundMaterials[slot.ground]:materials;
+            const material = palette[DUST_FADE_STEPS - 1 - brilho];
             if (mesh.material !== material) mesh.material = material;
             // Encolhe enquanto desbota: dois sinais do mesmo desaparecimento.
-            mesh.scale.setScalar(DUST_SIZE * (0.35 + 0.65 * fade));
+            mesh.scale.setScalar(slot.size * (0.35 + 0.65 * fade));
         }
     }
 
@@ -209,8 +233,12 @@ export function createCreatureDust({
         cursor = 0;
     }
 
+    function clearGround() {
+        for(const slot of slots)if(slot.ground>=0){slot.life=0;slot.mesh.visible=false;}
+    }
+
     return {
-        emit,
+        emit, emitGround, clearGround,
         update,
         clear,
         get count() {

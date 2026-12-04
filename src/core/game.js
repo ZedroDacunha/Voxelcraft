@@ -1317,6 +1317,9 @@ const CreatureSystem = createCreatureSystem({
 const SheepSystem = createSheepSystem({
     THREE, ID, BLOCKS, CHUNK_SIZE, floorDiv, hash2,
     audio, spawnItemEntity,
+    getParticlesSetting: () => GAME_SETTINGS.particles,
+    getGfxMode: () => gfx.mode,
+    getCreatureDust: () => creatureSystem?.dust,
 });
 
 // =====================================================================
@@ -3953,7 +3956,10 @@ function applyGameSettings(settings, { quiet = false } = {}) {
     // cada quadro; as nuvens levam a notícia na hora (a malha pode já estar na
     // cena, e o valor persiste para quando o próximo mundo carregar).
     GAME_SETTINGS.particles = settings.particles;
-    if (settings.particles === 'off') world?.rain?.splashes.clear();
+    if (settings.particles === 'off') {
+        world?.rain?.splashes.clear();
+        creatureSystem?.dust.clear();
+    }
     GAME_SETTINGS.clouds = settings.clouds;
     GAME_SETTINGS.leaves = settings.leaves;
     GAME_SETTINGS.cameraBob = settings.cameraBob;

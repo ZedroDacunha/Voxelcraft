@@ -33,6 +33,8 @@ import { floorDiv as defaultFloorDiv } from './world-grid.js';
 import { hash2 as defaultHash2 } from './world-math.js';
 import { getWoolTexture, WOOL_PALETTES } from './src/textures/wool-textures.js';
 import { getSheepFaceTexture } from './src/textures/sheep-face-textures.js';
+import { getSheepLegTexture } from './src/textures/sheep-leg-textures.js';
+import { groundDustKind } from './world-creature-dust.js';
 
 /** Quantas ovelhas cabem no mundo ao mesmo tempo. */
 export const SHEEP_LIMIT = 6;
@@ -499,6 +501,21 @@ export function approachSpeed(current, target, dt, {
  * A fase da passada anda pela **distância**: dois passos por bloco rendem a
  * mesma cadência a 0,55 ou a 1,55 bloco/s — o pé nunca escorrega.
  */
+// Contato: a diagonal que começa o apoio cruza zero no seno da passada.
+// O casco fica exatamente sob o quadril no cruzamento. O bitmask evita
+// arrays/callbacks por frame e limita a dois contatos diagonais num engasgo.
+export const SHEEP_DUST_MIN_SPEED = .90;
+export function sheepFootstepMask(previous,next) {
+    if(!Number.isFinite(previous)||!Number.isFinite(next)||next<=previous)return 0;
+    const first=Math.floor(previous/Math.PI)+1,last=Math.floor(next/Math.PI);
+    if(last<first)return 0;
+    if(last>first)return 15;
+    return last%2===0?9:6;
+}
+export function sheepGroundStepMask(previous,next,distance,dt,fleeing,grounded,quality) {
+    if(!fleeing||!grounded||!(quality>0)||!(dt>0)||!(distance/dt>=SHEEP_DUST_MIN_SPEED))return 0;
+    return sheepFootstepMask(previous,next);
+}
 export function strideAdvance(phase, distance) {
     const andado = Math.max(0, Number(distance) || 0);
     return (Number(phase) || 0) + andado * SHEEP_STRIDE_PER_BLOCK;
@@ -858,6 +875,32 @@ export function applySheepFaceFlash(e, flash) {
         mat.emissive.setRGB(flash*.85,flash*.32,flash*.24);
 }
 
+// Casco de envelope unitário: dois dígitos chanfrados e ponte posterior.
+// A abertura real no terço frontal dá relevo inclusive vista de baixo.
+export function createSheepHoofGeometry(THREE) {
+    const source=createWoolVolumeGeometry(THREE,true);
+    const solid=source.toNonIndexed();source.dispose();
+    const positions=[],normals=[],uvs=[];
+    const p=solid.attributes.position,n=solid.attributes.normal,uv=solid.attributes.uv;
+    const add=(cx,cy,cz,sx,sy,sz)=>{
+        for(let i=0;i<p.count;i++){
+            positions.push(cx+p.getX(i)*sx,cy+p.getY(i)*sy,cz+p.getZ(i)*sz);
+            const nx=n.getX(i)/sx,ny=n.getY(i)/sy,nz=n.getZ(i)/sz,len=Math.hypot(nx,ny,nz);
+            normals.push(nx/len,ny/len,nz/len);
+            uvs.push(uv.getX(i)/1.65,uv.getY(i)/1.65);
+        }
+    };
+    add(-.266,0,0,.468,1,1);add(.266,0,0,.468,1,1);
+    // A ponte une atrás, sem tampar a fenda frontal nem criar z-fighting.
+    add(0,0,-.265,.16,.94,.45);
+    solid.dispose();
+    const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+    geometry.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
+    geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
+    geometry.computeBoundingBox();geometry.computeBoundingSphere();return geometry;
+}
+
 export function createSheepSystemClass({
     THREE,
     ID,
@@ -872,6 +915,8 @@ export function createSheepSystemClass({
     // Avisa quando ela morre, com o que ela solta. O módulo não conhece itens
     // nem cena: quem põe a lã e a carne no chão é o `game.js`.
     onDeath = null,
+    onFootstep = null,
+    dustQuality = () => 1,
 }) {
     const CreatureBase = createCreatureBaseClass({ THREE, BLOCKS, CHUNK_SIZE, floorDiv });
 
@@ -897,6 +942,15 @@ export function createSheepSystemClass({
             };
             this.woolVolume = createWoolVolumeGeometry(THREE);
             this.clippedVolume = createWoolVolumeGeometry(THREE, true);
+            this.hoofGeometry=createSheepHoofGeometry(THREE);
+            this.shinGeometry=this.clippedVolume.clone();
+            const shinPos=this.shinGeometry.attributes.position,shinUV=this.shinGeometry.attributes.uv;
+            // A canela termina dentro do topo do casco e não preenche a fenda.
+            for(let i=0;i<shinPos.count;i++){
+                shinPos.setY(i,.5+(shinPos.getY(i)-.5)*.82);
+                shinUV.setXY(i,shinUV.getX(i)/1.65,shinUV.getY(i)/1.65);
+            }
+            this.shinGeometry.computeBoundingBox();this.shinGeometry.computeBoundingSphere();
             // O focinho tem narinas somente na frente (+Z); laterais usam
             // uma amostra de pele sem marcas, evitando narinas repetidas.
             this.muzzleVolume = this.clippedVolume.clone();
@@ -948,7 +1002,10 @@ export function createSheepSystemClass({
             const eye=new THREE.MeshLambertMaterial({color:0x4e4032});
             const pupil=new THREE.MeshLambertMaterial({color:0x201c19});
             const glint=new THREE.MeshLambertMaterial({color:0xece6d8});
-            return {face,muzzle,inner,eye,pupil,glint,all:[face,muzzle,inner,eye,pupil,glint]};
+            // Mapas singleton; clones de material por animal isolam emissive.
+            const leg=new THREE.MeshLambertMaterial({map:getSheepLegTexture(THREE,coatKey,'leg')});
+            const hoof=new THREE.MeshLambertMaterial({map:getSheepLegTexture(THREE,coatKey,'hoof')});
+            return {face,muzzle,inner,eye,pupil,glint,leg,hoof,all:[face,muzzle,inner,eye,pupil,glint,leg,hoof]};
         }
 
         // Despawn/morte libera só materiais individuais; mapas e moldes
@@ -1060,13 +1117,13 @@ export function createSheepSystemClass({
                 const hip = new THREE.Group();
                 hip.name = 'leg';
                 hip.position.set(spot.x, SHEEP_LEG_HEIGHT, spot.z);
-                const shin = this.addPart(hip, wool, 0, -SHEEP_LEG_HEIGHT / 2, 0,
+                const shin = this.addPart(hip, face.leg, 0, -SHEEP_LEG_HEIGHT / 2, 0,
                     SHEEP_LEG_WIDTH, SHEEP_LEG_HEIGHT, SHEEP_LEG_WIDTH);
-                shin.name = 'shin';
-                const hoof = this.addPart(hip, this.materials.hoof, 0,
+                shin.name = 'shin';shin.geometry=this.shinGeometry;
+                const hoof = this.addPart(hip, face.hoof, 0,
                     -SHEEP_LEG_HEIGHT + SHEEP_HOOF_HEIGHT / 2, 0,
                     SHEEP_LEG_WIDTH + 0.01, SHEEP_HOOF_HEIGHT, SHEEP_LEG_WIDTH + 0.01);
-                hoof.name = 'hoof';
+                hoof.name = 'hoof';hoof.geometry=this.hoofGeometry;
                 group.add(hip);
                 return hip;
             });
@@ -1457,6 +1514,7 @@ export function createSheepSystemClass({
         update(dt, player, active, { day = 1 } = {}) {
             if (!active) return;
             const at = now();
+            const stepDustQuality=onFootstep?Math.max(0,Number(dustQuality())||0):0;
             const playerPos = player?.pos ?? { x: 0, z: 0 };
             const dayNow = Number.isFinite(Number(day)) ? Number(day) : 1;
             // A mesma conta do Mofim: o susto depende de o jogador estar perto e
@@ -1601,6 +1659,7 @@ export function createSheepSystemClass({
                 // corpo**: alvo muito para o lado, ela gira parada e anda depois.
                 e.speed = approachSpeed(e.speed, pressa, dt);
                 let andou = 0;
+                const previousX=e.x,previousZ=e.z;
                 if (e.speed > 1e-4) {
                     // Sem alvo (freando), o passo termina no rumo em que ela está.
                     const dx = rumoX || Math.sin(e.heading);
@@ -1630,12 +1689,32 @@ export function createSheepSystemClass({
                 // sai suave para a pata não congelar no meio do passo.
                 // A passada anda pela distância andada — correr não faz o pé
                 // escorregar, faz a perna passar mais rápido.
+                const previousStride=e.stride;
                 e.stride = strideAdvance(e.stride, andou);
                 const alvoAmplitude = andou ? 1 : 0;
                 e.walking += (alvoAmplitude - e.walking) * Math.min(1, 8 * dt);
                 const pose = legPose(e.stride);
                 for (let leg = 0; leg < e.legs.length; leg++) {
                     e.legs[leg].rotation.x = pose[leg] * e.walking;
+                }
+                const contacts=sheepGroundStepMask(previousStride,e.stride,andou,dt,fugindo,
+                    e.hopT>=SHEEP_HOP_TIME&&e.glideT>=SHEEP_GLIDE_TIME,stepDustQuality);
+                if(contacts&&distanceToPlayer<=18) {
+                    const c=Math.cos(e.heading),sn=Math.sin(e.heading);
+                    const last=Math.floor(e.stride/Math.PI);
+                    for(let i=0;i<SHEEP_LEG_SPOTS.length;i++)if(contacts&(1<<i)) {
+                        const spot=SHEEP_LEG_SPOTS[i];
+                        // Interpola a raiz até o instante de contato da diagonal.
+                        const even=i===0||i===3, crossing=(last%2===0)===even?last:last-1;
+                        const fraction=Math.max(0,Math.min(1,(crossing*Math.PI-previousStride)/(e.stride-previousStride)));
+                        const px=previousX+(e.x-previousX)*fraction+spot.x*c+spot.z*sn;
+                        const pz=previousZ+(e.z-previousZ)*fraction-spot.x*sn+spot.z*c;
+                        const bx=Math.floor(px),bz=Math.floor(pz),by=Math.floor(e.y-.01);
+                        const kind=groundDustKind(this.world.getBlock(bx,by,bz));
+                        // Não emite em água, pedra, ar, ou sob bloco que cobre o casco.
+                        if(kind>=0&&this.world.getBlock(bx,by+1,bz)===0)
+                            onFootstep(px,e.y+.018,pz,stepDustQuality>=1?2:1,kind);
+                    }
                 }
                 // Olhar: a cabeça vira primeiro e o corpo acompanha devagar. A
                 // inclinação de curiosidade entra junto e tudo volta suave
