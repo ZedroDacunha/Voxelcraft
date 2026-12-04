@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { BLOCKS, ID, ITEMS, TILE, TILE_PX } from '../world-catalog.js';
+import { atlasUV, BLOCKS, ID, ITEMS, TILE, TILE_PX } from '../world-catalog.js';
 import {
     BLOCK_MATERIALS, blockMaterialFor, materialSoundName,
 } from '../world-block-materials.js';
@@ -10,6 +10,8 @@ import { itemSuggestionNames } from '../world-chat-completion.js';
 import { createTilePixelSource, gravelPixel, sandPixel, stonePixel } from '../src/textures/block-textures.js';
 import { soilPixel } from '../world-ground-textures.js';
 import { createTextureTools } from '../src/textures/texture-atlas.js';
+import * as THREE from '../vendor/three/three.module.js';
+import { createBreakParticleSystem } from '../world-break-particles.js';
 import { TerrainGenerator } from '../world-terrain.js';
 import { CHUNK_SIZE, WORLD_HEIGHT } from '../world-save-settings.js';
 
@@ -62,10 +64,11 @@ test('o cascalho tem a família de material própria e som de passo/quebra/coloc
 
 // ---- textura procedural: determinismo, variação e continuidade --------------
 
-test('a textura do cascalho é determinística e variada entre seixos', () => {
+test('dois bakes independentes de cascalho concordam em todos os texels', async () => {
+    const { gravelPixel: otherBake } = await import('../src/textures/block-textures.js?segundo-bake');
     const cores = new Set();
     for (let y = 0; y < TILE_PX; y++) for (let x = 0; x < TILE_PX; x++) {
-        assert.deepEqual(gravelPixel(x, y), gravelPixel(x, y), 'determinística');
+        assert.deepEqual(gravelPixel(x, y), otherBake(x, y));
         cores.add(gravelPixel(x, y).join(','));
     }
     // Variação tonal rica: além dos 5 tons da paleta, o relevo e o grão criam
@@ -83,19 +86,33 @@ test('a textura do cascalho é seamless: as bordas se conectam em ladrilho', () 
     }
 });
 
-test('a textura do cascalho tem contraste equilibrado com a pedra e a terra', () => {
-    const media = (read) => {
-        let r = 0, g = 0, b = 0, n = 0;
+test('a emenda do atlas não cria uma faixa e os texels vizinhos formam seixos', () => {
+    const light = (x, y) => gravelPixel(x, y).reduce((a, b) => a + b) / 3;
+    for (const [dx, dy] of [[1, 0], [0, 1]]) {
+        let seam = 0, interior = 0, distant = 0;
         for (let y = 0; y < TILE_PX; y++) for (let x = 0; x < TILE_PX; x++) {
-            const c = read(x, y); r += c[0]; g += c[1]; b += c[2]; n++;
+            const here = light(x, y);
+            const jump = Math.abs(here - light(x + dx, y + dy));
+            if (x + dx === TILE_PX || y + dy === TILE_PX) seam += jump;
+            else interior += jump;
+            distant += Math.abs(here - light(x + 3 * dx, y + 3 * dy));
         }
-        return [r / n, g / n, b / n];
-    };
-    const cascalho = media((x, y) => gravelPixel(x, y));
-    // É mais claro e mais quente que a pedra (cinza neutra/fria) e menos
-    // alaranjado que a terra — mantém a identidade mineral sem brigar.
-    assert.ok(cascalho[0] > cascalho[2], 'o cascalho puxa para o quente (taupe/bege)');
-    assert.ok(cascalho[0] > 120 && cascalho[0] < 200, 'não é cinza chapado nem branco');
+        const step = interior / (TILE_PX * (TILE_PX - 1));
+        assert.ok(seam / TILE_PX < 1.5 * step, 'contraste excessivo na junta');
+        assert.ok(step < 0.7 * distant / TILE_PX ** 2, 'granulação domina a forma');
+    }
+});
+
+test('o chanfro desce da face iluminada para a sombra de contato em três seixos', () => {
+    const light = ([x, y]) => gravelPixel(x, y).reduce((a, b) => a + b) / 3;
+    for (const points of [
+        [[6, 3], [9, 5], [9, 6]],
+        [[3, 15], [5, 17], [5, 18]],
+        [[4, 20], [6, 22], [7, 23]],
+    ]) {
+        const [lit, flank, crack] = points.map(light);
+        assert.ok(lit > flank + 20 && flank > crack + 20);
+    }
 });
 
 test('a textura do cascalho tem contraste interno: oclusão, tons médios e realces sem estourar', () => {
@@ -158,6 +175,7 @@ test('a textura do cascalho se distingue tonal/cromatamente de pedra, terra e ar
 
     const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
+    assert.ok(cascalho[0] > 120 && cascalho[0] < 200, 'luminosidade do agregado');
     // Distinção de pedra: o cascalho é mais quente (R > B) e mais escuro
     // que a pedra neutra/fria e monolítica.
     assert.ok(cascalho[0] - cascalho[2] > pedra[0] - pedra[2] + 8, 'mais quente que a pedra');
@@ -194,6 +212,37 @@ test('o ícone 3D do cascalho separa topo, lado claro e lado escuro', () => {
     // O ícone tem detalhe de verdade (não é cor chapada): muitas cores.
     const cores = new Set(icon.flat().filter(Boolean).map(c => c.join(',')));
     assert.ok(cores.size > 20, `ícone chapado: ${cores.size} cores`);
+});
+
+test('as lascas de cascalho reutilizam o material do mundo com recortes do tile', () => {
+    const scene = new THREE.Scene();
+    const terrain = new THREE.MeshLambertMaterial({ map: new THREE.Texture() });
+    const particles = createBreakParticleSystem({
+        THREE, getScene: () => scene, getBlockColor: () => 0xffffff,
+        getTerrainMaterial: () => terrain, getImmersionAt: () => 0,
+    });
+    particles.spawn(0, 0, 0, ID.GRAVEL, { count: 2 });
+    const [a, b] = scene.children;
+    assert.equal(a.material, terrain);
+    assert.equal(b.geometry, a.geometry);
+    const uv = a.geometry.attributes.uv;
+    const tile = atlasUV(TILE.GRAVEL);
+    const origins = new Set();
+    for (let i = 0; i < uv.count; i += 4) {
+        const xs = [], ys = [];
+        for (let j = i; j < i + 4; j++) {
+            xs.push((uv.getX(j) - tile.u0) * TILE_PX / tile.uWidth);
+            ys.push((uv.getY(j) - tile.v0) * TILE_PX / tile.vHeight);
+        }
+        for (const axis of [xs, ys]) {
+            assert.ok(Math.min(...axis) > 0 && Math.max(...axis) < TILE_PX);
+            assert.ok(Math.abs(Math.max(...axis) - Math.min(...axis) - 3) < 1e-4);
+        }
+        origins.add([Math.min(...xs), Math.min(...ys)].join(','));
+    }
+    assert.equal(origins.size, 6);
+    particles.spawn(1, 0, 0, ID.STONE, { count: 1 });
+    assert.equal(scene.children.at(-1).material.map, null);
 });
 
 // ---- geração natural no terreno ----------------------------------------------

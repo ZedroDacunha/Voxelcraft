@@ -3431,6 +3431,7 @@ const breakParticles = createBreakParticleSystem({
     THREE,
     getScene: () => scene,
     getBlockColor: type => inventoryAssets.blockColors[type],
+    getTerrainMaterial: () => world.material,
     isSolidAt: (x, y, z) => world.isSolidForPhysics(x, y, z),
     getImmersionAt: (x, y, z, halfHeight) => waterImmersionAt(world, x, y, z, halfHeight, WaterSystem),
     // Opção Partículas: desligada, a quebra e o golpe não lançam nada novo.
