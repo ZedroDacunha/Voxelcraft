@@ -1,7 +1,9 @@
 # GUIA DE ARTE — Voxelcraft
 
 As regras que fazem a arte do jogo ser **nossa**. Valem para todo ícone novo:
-ferramentas, itens, minérios, blocos do inventário.
+ferramentas, itens, minérios, blocos do inventário — **e para a arte do mundo**:
+os blocos, a grama, a areia, a pedra, o minério e o solo por onde o jogador
+anda.
 
 > Origem: em 06/11/2026 as ferramentas tinham sido **transcritas pixel a pixel**
 > do sprite clássico (256/256 iguais). Funcionava — e era cópia. Este guia é o que
@@ -17,6 +19,23 @@ ferramentas, itens, minérios, blocos do inventário.
 > [`MELHORIA-20261107-machado-ajustes.md`](docs/melhorias/MELHORIA-20261107-machado-ajustes.md)).
 > A **pá** ainda é o desenho autoral do #122 — é a próxima.
 > Regra prática: **a forma pode ser próxima; a cor e o detalhe são nossos.**
+>
+> **Revisão de 27/11/2026 — o mundo entra na régua.** A direção de arte do
+> **mundo** (grama, areia, cascalho, pedra, madeira, minério) passou a ser
+> **realista e tátil**: acabamento orgânico, granulado e variado, com os materiais
+> naturais comunicando a sua composição física. As decisões já tomadas para a
+> grama ([`BUG-20261105-textura-da-grama.md`](docs/bugs/BUG-20261105-textura-da-grama.md)),
+> para a areia ([`MELHORIA-20261203-textura-areia.md`](docs/melhorias/MELHORIA-20261203-textura-areia.md)),
+> para o granulado do terreno
+> ([`MELHORIA-20261203-granulado-no-terreno.md`](docs/melhorias/MELHORIA-20261203-granulado-no-terreno.md))
+> e para o cascalho
+> ([`MELHORIA-20261127-gravidade-cascalho.md`](docs/melhorias/MELHORIA-20261127-gravidade-cascalho.md))
+> são a referência central e passam a valer como regra permanente. **As regras da
+> Parte I — ícones e ferramentas — não mudam:** a identidade autoral validada por
+> `tests/art-style.test.mjs` (silhueta, contorno tingido, cabo de tábua, sem couro,
+> sem acento, paleta de família) continua intacta.
+
+## Parte I — Ícones e ferramentas
 
 ## 1. A grade
 
@@ -200,3 +219,189 @@ os outros).
 O Voxelcraft é um jogo próprio, inspirado no gênero voxel — **não é um produto
 oficial** e não tem vínculo com a Mojang ou a Microsoft. Ver o aviso no
 [`README.md`](README.md).
+
+---
+
+## Parte II — A arte do mundo: realismo tátil voxel
+
+A parte da arte que o jogador **anda sobre** e **mira de longe** segue uma direção
+diferente da dos ícones: o mundo não é desenhado em grade 16×16, mas sim
+**pintado pixel a pixel em 32×32** (a resolução real do atlas de terreno) e montado
+num atlas de texturas. A regra geral de identidade da Parte I continua valendo —
+a arte é nossa, inspirada no gênero, não cópia — mas o acabamento busca o
+**realismo tátil**: cada material tem de parecer **composição física real**, com
+granulado, variação e profundidade, e não um bloco liso ou plástico.
+
+## 12. Filosofia visual — realismo tátil voxel
+
+**O acabamento é orgânico, granulado e variado.** A grama e a areia aprovadas
+são a referência central: não são manchas de cor única; carregam grãos, tufos,
+cristas, sombras internas e pontos de luz que comunicam o material. **Abandona-se
+o bloco liso/plástico**: um bloco de pedra, areia ou madeira que fique "chapado"
+(superfície de cor uniforme, sem micro-relevo) está fora da direção.
+
+**Cada material natural comunica a sua composição física:**
+
+| material | o que o olho tem de ler |
+| --- | --- |
+| **grama / capim / folhas** | fibras e **variação clorofiliana**: manchas de verde natural, musgo, oliva suave, pontos de luz e sombra **interna** (não só no contorno) |
+| **areia** | **grãos de quartzo** e **ondulações de vento** (*wind ripples*): cristas discretas que inclina a distribuição dos tons |
+| **pedra** | **estratificação** (camadas) e **microfissuras**: faixas de estrato, grão fino e respingos escuros/claros |
+| **cascalho** | **seixos e variação mineral**: malha de seixos com relevo, lacunas escuras e pontos claros de quartzo |
+| **madeira / folhagem** | **veios fibrosos com profundidade**: fibras longitudinais, sombras entre as fibras, marcas naturais |
+
+A leitura não depende de um pixel assinatura (como o acento amarelo que saiu das
+ferramentas): a identidade do material vem da **agrupação de tons** e do
+**micro-relevo**, que juntos contam a história física do bloco.
+
+**O detalhe fica preso ao material.** Como decidido em
+[`MELHORIA-20261203-granulado-no-terreno.md`](docs/melhorias/MELHORIA-20261203-granulado-no-terreno.md),
+o granulado que variava com a **posição na tela** saiu: a cor da superfície vem da
+**textura** e da **iluminação**, não de um ruído coordenado ao pixel. O que dá
+vida é o ruído **intra-textura**, determinístico e coordenado ao material.
+
+## 13. Regras técnicas de texturização procedural
+
+A arte do mundo é gerada **proceduralmente** em `<canvas>` (atlas montado por
+`createTextureTools`/`createAtlasTexture`, de [`texture-atlas.js`](src/textures/texture-atlas.js)),
+mas o **pixel a pixel** é uma função pura `(x, y) → RGBA` — testável em Node sem
+DOM (`createTilePixelSource`, em [`world-textures.js`](world-textures.js)). As regras
+que valem para todo novo tile de mundo:
+
+### 13.1 Micro-relevo e granulado determinístico
+
+- **PRNG com `seed` fixa, proibido `Math.random()` puro.** Toda variação vem de
+  `hash2(x, z, seed)` (e `mulberry32(seed)` / `Noise2D`) de
+  [`world-math.js`](world-math.js): com a mesma seed, a mesma textura, em todo
+  mundo e em toda recarga. `Math.random()` puro faria a arte mudar a cada
+  chamada — e não é reproduzível pelos testes.
+- **Múltiplas camadas de ruído fino.** Não um ruído só: empilha-se
+  - uma camada **grossa** (macrorrelevo do material: seixo, estrato, tufo),
+  - uma camada **fina** (**grãos claros**: microvariação de pixel a pixel),
+  - **micropontos de oclusão suave** (pontos esparsos de sombra/brilho que
+    quebram a uniformidade sem criar ruído visível em movimento).
+
+  A areia usa os dois campos de ruído (grupos de 2×2 + grãos individuais); a
+  pedra usa estrato + grão + respingo; o cascalho usa seixos + relevo radial +
+  grão; são as camadas combinadas que dão a textura tátil.
+
+### 13.2 Variação tonal orgânica e anti-saturação
+
+- **Proibido cores puras e estoupadas.** Nada de `(255,255,255)` puro, `(0,0,0)`
+  puro ou primárias saturadas: os tons vêm de **faixas calibradas** por família
+  (ver §14), com matiz e luminosidade calibrados.
+- **Calibrados para a iluminação do mundo.** As faixas de tons são pensadas
+  para a luz de [`world-sky.js`](src/world/world-sky.js) e
+  [`world-lighting.js`](src/world/world-lighting.js): sol, crepúsculo e tochas.
+  Uma textura muito clara no claro do dia estoura com o sol; muito escura nas
+  sombras vira um quadrado preto. O equilíbrio é desenhado para **não estourar o
+  branco ao meio-dia** e não cancelar nas sombras — a textura é o que sobrevive
+  à iluminação, e não o contrário.
+- **Variação orgânica, não banding.** A transição entre tons é feita com
+  camadas de ruído e deslocamento, não com faixas duras de valor fixo.
+
+### 13.3 Direcionalidade natural
+
+Cada material tem a sua **direção natural**, e o padrão direcional é discreto e
+orgânico — nunca uma grade ou um veio reto artificiais:
+
+- **areia** — *wind ripples*: onda periódica de fase variável que inclina
+  discretamente a distribuição dos tons (como a areia soterrada pelo vento);
+- **grama** — tufos e fibras: manchas alongadas, não manchas circulares;
+- **tronco** — veios **longitudinais** nas fibras, ao longo da madeira;
+- **pedra** — camadas **sedimentares** (estrato), horizontais com variação.
+
+### 13.4 Continuidade *seamless* obrigatória
+
+Texturas de terreno **repetíveis** fecham perfeitamente nas **4 bordas**:
+
+- o tile é desenhado como **ladrilho (mosaico)**: o campo de ruído e as cristas
+  envolvem por `% TILE_PX`, de modo que a emenda superior/inferior e
+  esquerda/direita se conectem;
+- validado em **mosaico 6×6 ou maior** (o teste mede a diferença entre pixels nas
+  costuras e no interior nos dois eixos);
+- **proibido** linhas de emenda ou padrão de grade visível quando blocos
+  iguais são colocados lado a lado. A areia e o cascalho já usam malha
+  envolvente (`% 4` / `% TILE_PX`) — é a regra geral.
+
+## 14. Guia de paletas e materiais do mundo
+
+As famílias abaixo definem a **paleta de referência** para os materiais do mundo.
+Os tons são **âncoras** (referência da implementação aprovada); o que vale é a
+**faixa** — variações dentro da família, sempre dentro das regras de §13.
+
+### 14.1 Orgânicos vivos
+
+| material | referência de tom | o que leva |
+| --- | --- | --- |
+| **grama** (topo e laterais) | verdes naturais: verde-musgo `#305830`, verde-claro `#508c40`, verde-oliva suave `#886440`, pontos de musgo/sombra interna | fibras, manchas clorofilianas, tufos; laterais misturam grama com terra e raízes |
+| **folhas** | verdes naturais: `#294c24`, `#508337`, `#9bb555`, pontos claros | ovais, **aberturas arejadas** (pixel transparente) e sombra interna; profundidade entre folhas |
+| **capim** (TALL_GRASS) | o mesmo verde da grama, em tufos mais altos | tufos em duas placas, vento vindo da raiz |
+
+### 14.2 Sedimentos e solos
+
+| material | referência de tom | o que leva |
+| --- | --- | --- |
+| **areia** | ocre suave `#c9b38b`, bege `#d4c0a0`, creme `#e8d7b6`, pontos de quartzo claro `#e8d7b6` | grãos de quartzo, **wind ripples**, dois campos de ruído; bege-quartzo predomina, ocre nas depressões |
+| **terra / solo** | terrosos: verde-acinzentado a marrom-oliva (variação natural) | grãos, raízes, manchas de solo e pontos de luz; varia com o bioma |
+| **cascalho** | cinza-ardósia `#68645f`, ardósia médio `#847f77`, **taupe** quente `#9c8f7e`, bege pedregulho `#b4a690`, pontos de quartzo claro `#d0ccc2` | seixos com relevo radial, lacunas escuras e granulação mineral; variação mineral visível |
+
+### 14.3 Rochas e minérios
+
+| material | referência de tom | o que leva |
+| --- | --- | --- |
+| **pedra** | base neutra esverdeada `#7c7d80`, com estratos e respingos | **estratificação** + grão fino + microfissuras; é a base que serve de fundo para todo minério |
+| **cobble** | cinza quente com sombras entre as pedras | seixos irregulares, lacunas escuras, relevo |
+| **carvão** | preto frio `#15151a` a cinza-azulado | pedaços densos, quase metade do bloco; relevo automático |
+| **cobre** | laranja queimado `#784028` a `#f0b078` | veios em escamas diagonais (lascas de metal), relevo automático |
+| **ferro** | pêssego `#96684c` a `#d8b08c` | pedaços arredondados, relevo automático |
+| **ouro** | amarelo quente `#c89018` a `#f8d860` | pepitas miúdas espalhadas, relevo automático |
+| **diamante** | ciano-gelo `#30979d` a `#d8f8ff` | estilhaços pequenos, relevo automático |
+
+**Os veios não são "adesivos".** O minério é a **pedra de verdade** (`stonePixel`,
+a mesma do bloco de pedra) com os veios por cima: o veio repousa **incrustado** na
+pedra, com a sua própria relevo (beirada de cima/esquerda clara, baixo/direita
+escura) — não é uma mancha de cor plana colada sobre um fundo qualquer. O fundo
+de um bloco de minério tem de combinar com a pedra ao lado, senão parece outro
+material com pintinhas.
+
+### 14.4 Madeiras e construção
+
+| material | referência de tom | o que leva |
+| --- | --- | --- |
+| **tronco** | veio claro `#b08252`, fibras `#9b7451`, sombra `#3d2617`, marcas naturais | **veios fibrosos com profundidade**: fibras longitudinais, sombra entre as fibras, marcas de tronco |
+| **topo do tronco** | anéis de crescimento claros sobre a madeira | anéis do tronco, sombra suave |
+| **tábuas** (PLANKS) | veio `#7b5b33`, sombra `#977443`, claro `#caa66a`, sombra do encaixe | tábuas com **encaixes com micro-sombra**, veio longitudinal e sombra entre as tábuas |
+| **porta** | madeira escura, veio e encaixe | fibras, encaixe da porta, sombra |
+| **lã / cama** | creme (não branco puro), cinza, preto-ardósia | tecido com grão suave, bordas e sombra; branco puro faz a peça desaparecer |
+| **forno / mesa de craft** | madeira escura + metal/grade | madeira com fibras, moldura e detalhes metálicos |
+| **vidro / água** | transparência limpa | transparência sem ruído de cor; a leitura vem da transparência, não de um veio |
+
+**Construção mantém a coerência de material:** a ferramenta na mão é da mesma
+tábua do chão (§3, regra 5); um bloco de construção construído de madeira tem a
+mesma fibra do tronco e das tábuas.
+
+## 15. Coerência 3D, ícones e interface
+
+**Contraste claro entre topo, face iluminada e face sombreada.** Os ícones
+isométricos 3D de bloco (`createBlockIconPixels`, montados no inventário) aplicam
+as **três intensidades de luz habituais** a um único desenho da textura do bloco:
+topo claro, face iluminada no meio, face sombreada escura. O relevo da textura
+do mundo e o relevo do ícone 3D são o **mesmo princípio**: a luz vem de cima e da
+esquerda, e a diferença entre as três faces é o que faz o bloco ler como
+**bloco 3D** e não como um plano.
+
+**Os ícones 16×16 da Parte I obedecem à mesma direção.** A tesoura, a picareta,
+o machado, a pá, a espada, as armaduras e as carnes continuam sob as regras da
+Parte I (§1–§11): silhueta própria, contorno tingido, cabo de tábua, sem couro,
+sem acento, paleta de família. **O realismo tátil da Parte II não relaxa a
+identidade autoral da Parte I** — os ícones são identidade de forma e cor; o mundo
+é identidade de matéria. A coerência entre os dois vem de **tons e materiais
+comuns**: o cabo da ferramenta usa a tábua do mundo, e o minério no inventário
+tem a cor do veio do bloco.
+
+**Testes que fecham a régua.** `tests/art-style.test.mjs` valida a identidade
+autoral dos ícones (silhueta, contorno, cabo, paleta); `tests/sand-texture.test.mjs`
+e os testes de arte/atlas validam a textura do mundo (continuidade *seamless*,
+leitura do ícone, versão de assets). Uma nova textura ou ícone entra pelo mesmo
+caminho: arte nossa, regras deste guia, testes passando.
