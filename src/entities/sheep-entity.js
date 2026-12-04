@@ -11,6 +11,7 @@
 
 import { SHEEP_BLEAT_RANGE, SHEEP_WOOL_ITEMS, createSheepSystemClass } from '../../world-sheep.js';
 import { clamp01 } from '../../world-math.js';
+import { dustScaleFor } from '../../world-creature-dust.js';
 
 /**
  * Cria a classe do sistema de ovelhas.
@@ -28,10 +29,12 @@ import { clamp01 } from '../../world-math.js';
  */
 export function createSheepSystem({
     THREE, ID, BLOCKS, CHUNK_SIZE, floorDiv, hash2,
-    audio, spawnItemEntity,
+    audio, spawnItemEntity, getParticlesSetting = () => 'on', getGfxMode = () => 1, getCreatureDust = () => null,
 }) {
     return createSheepSystemClass({
         THREE, ID, BLOCKS, CHUNK_SIZE, floorDiv, hash2,
+        dustQuality: () => getParticlesSetting()==='off'?0:dustScaleFor(getGfxMode()),
+        onFootstep: (x,y,z,count,kind) => getCreatureDust()?.emitGround(x,y,z,count,kind),
         // Balido: o chamado de passeio sai discreto; o "cheguei perto" sai mais
         // agudo e mais alto. Nos dois casos o volume cai com a distância, e longe
         // demais o som some — três ovelhas balindo juntas já é o bastante.
