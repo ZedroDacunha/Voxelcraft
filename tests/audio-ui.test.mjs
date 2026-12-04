@@ -598,3 +598,23 @@ test('grilos usam a gravação em laço sem iniciar uma camada já interrompida'
     assert.equal(active.started.length, 1);
     assert.deepEqual(fetchImpl.calls, ['assets/sounds/crickets.mp3']);
 });
+
+test('pitchScale juvenil eleva frequência e encurta a síntese sem mudar o ganho', async()=>{
+    const {audio,factory}=makeAudio({fetchImpl:makeFetch(()=>false)});
+    const recipe=SOUND_RECIPES['sheep-bleat-near'];
+    assert.ok(audio.play('sheep-bleat-near',{gainScale:.4}));
+    const context=factory.context,adult=context.oscillators[0];
+    const count=context.oscillators.length;
+    assert.ok(audio.play('sheep-bleat-near',{gainScale:.4,pitchScale:1.45}));
+    const lamb=context.oscillators[count];
+    assert.equal(adult.frequency.events[0][1],recipe.from);
+    assert.equal(lamb.frequency.events[0][1],recipe.from*1.45);
+    assert.ok(lamb.stopped[0]<adult.stopped[0]);
+    assert.equal(context.gains[1].gain.events[1][1],context.gains[count+1].gain.events[1][1]);
+});
+test('pitchScale juvenil também funciona com a amostra sonora carregada',async()=>{
+    const {audio,factory}=makeAudio();
+    await audio.preload(['sheep-bleat-near']);
+    assert.ok(audio.play('sheep-bleat-near',{gainScale:.4,pitchScale:1.45}));
+    assert.equal(factory.context.bufferSources.at(-1).playbackRate.value,1.45);
+});

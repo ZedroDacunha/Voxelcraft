@@ -151,6 +151,59 @@ export const SHEEP_KNOCKBACK = KNOCKBACK_DISTANCE;
  * O Mofim usa 0,45 (é baixinho); a ovelha tem o lombo bem mais alto.
  */
 export const SHEEP_BODY_OFFSET = 0.6;
+export const LAMB_GROWTH_SECONDS = 480;
+export const LAMB_GRAZE_BONUS = 12;
+export const LAMB_BIRTH_CHANCE = .45;
+export const LAMB_SCALE = .62;
+export const LAMB_FOLLOW_GAP = 1.0;
+export const LAMB_PITCH_SCALE = 1.45;
+export function lambBirthFor(size, roll) {
+    return size >= 3 && size <= 4 && roll < LAMB_BIRTH_CHANCE;
+}
+export function lambPitchScale(entity) {
+    return entity?.isBaby ? 1 + (LAMB_PITCH_SCALE - 1) * (1 - entity.growthProgress) : 1;
+}
+export function lambBounce(phase, walking, speed, growth) {
+    return .055 * Math.abs(Math.sin(phase)) * walking * Math.min(1, Math.max(0,speed)/.9) * (1-growth);
+}
+// Modelo adulto com velo reservado desde o nascimento. A forma muda
+// continuamente, sem reconstruir meshes, materiais ou texturas por quadro.
+export function applyLambGrowth(model, progress) {
+    const p=Math.max(0,Math.min(1,Number(progress)||0)), young=1-p;
+    const size=LAMB_SCALE+(1-LAMB_SCALE)*p;
+    model.growthProgress=p;model.isBaby=p<1;model.sizeScale=size;
+    model.group.scale.setScalar(size);
+    model.head.scale.setScalar(1+.28*young);
+    model.body.scale.set(.62-.065*young,.52-.10*young,.86-.085*young);
+    model.bodyY=.64-.01*young;
+    model.body.position.y=model.bodyY;
+    model.body.geometry=p<.65?model.shortFleeceGeometry:model.fullFleeceGeometry;
+    const fleece=Math.max(0,(p-.65)/.35);
+    for(let i=0;i<model.tufts.length;i++){
+        const mesh=model.tufts[i],base=SHEEP_TUFTS[i];
+        mesh.visible=fleece>0;
+        mesh.scale.set(base.sx*fleece,base.sy*fleece,base.sz*fleece);
+    }
+    const top=model.head.getObjectByName('topknot');
+    if(top){top.visible=fleece>0;top.scale.set(.29*fleece,.136*fleece,.24*fleece);}
+    for(let i=0;i<model.ruff.length;i++){
+        const mesh=model.ruff[i],base=SHEEP_RUFF_PARTS[i];
+        mesh.position.x=base.x*(1-.16*young);
+        mesh.scale.set(base.sx*(1.12-.26*young),base.sy*(1.30-.58*young),base.sz*(1.18-.40*young));
+    }
+    for(let i=0;i<model.legs.length;i++){
+        const leg=model.legs[i],spot=SHEEP_LEG_SPOTS[i],length=1+.10*young;
+        leg.position.set(spot.x*(1-.10*young),SHEEP_LEG_HEIGHT*length,spot.z*(1-.10*young));
+        leg.scale.set(.90+.10*p,length,.90+.10*p);
+    }
+    model.bodyOffset=SHEEP_BODY_OFFSET*size;
+    // Envelope local do corpo, orelhas e cabeça. O kit usa sua projeção AABB
+    // no mundo, ao invés do cone adulto, durante a fase juvenil.
+    model.hitboxHalfX=model.isBaby?(.46+.06*young)*size:0;
+    model.hitboxHalfZ=model.isBaby?(.79+.09*young)*size:0;
+    model.hitboxHeight=model.isBaby?(1.08+.10*young)*size:0;
+    return size;
+}
 /** Carne que ela solta ao morrer (a lã só sai de quem ainda tem velo). */
 export const SHEEP_MUTTON_MIN = 1;
 export const SHEEP_MUTTON_MAX = 2;
@@ -834,7 +887,8 @@ export function woolCountFor(roll) {
  * tem velo** — tosquiar antes de matar rende a lã na mão, matar uma tosquiada
  * não rende lã nenhuma. É a regra combinada com o jogador.
  */
-export function sheepDropsFor({ coat = 'white', sheared = false, woolRoll = 0, meatRoll = 0 } = {}) {
+export function sheepDropsFor({ coat = 'white', sheared = false, isBaby = false, woolRoll = 0, meatRoll = 0 } = {}) {
+    if (isBaby) return { coat, wool: 0, mutton: 0 };
     const rWool = Math.min(0.999999, Math.max(0, Number(woolRoll) || 0));
     const wool = sheared ? 0 : SHEEP_DEATH_WOOL_MIN + Math.floor(rWool * (SHEEP_DEATH_WOOL_MAX - SHEEP_DEATH_WOOL_MIN + 1));
     const r = Math.min(0.999999, Math.max(0, Number(meatRoll) || 0));
@@ -1061,7 +1115,8 @@ export function createSheepSystemClass({
             super.removeEntity(entity);
         }
 
-        createModel(coatKey = 'white', { sheared = false, woolMaterial = null, faceMaterials = null } = {}) {
+        createModel(coatKey = 'white', { sheared = false, woolMaterial = null, faceMaterials = null, isBaby = false, growthProgress = 0 } = {}) {
+            if (isBaby) sheared=false;
             const group = new THREE.Group();
             const wool = woolMaterial
                 ?? this.coatMaterials.get(coatKey)
@@ -1176,12 +1231,16 @@ export function createSheepSystemClass({
                 ? part(0, tailY, -0.43, 0.12, 0.14, 0.14, wool, 'tail')
                 : part(0, tailY, -0.49, 0.17, 0.18, 0.18, wool, 'tail');
 
-            return {
+            const model = {
                 group, head, neck, ruff, tufts, eyes, glints, pupils, lids, ears, legs, tail, muzzle, jaw, faceMaterials: face,
                 // Base da respiração: a lã sobe e desce em cima destes valores.
                 body: torso, bodyY: body.y, tailY,
                 coat: coatKey, sheared, woolMaterial: wool,
+                isBaby:false,growthProgress:1,sizeScale:1,age:LAMB_GROWTH_SECONDS,
+                fullFleeceGeometry:this.woolVolume,shortFleeceGeometry:this.clippedVolume,
             };
+            if(isBaby){applyLambGrowth(model,growthProgress);model.age=model.growthProgress*LAMB_GROWTH_SECONDS;}
+            return model;
         }
 
         // ------------------------------------------------------------ pastar
@@ -1194,7 +1253,8 @@ export function createSheepSystemClass({
          * é o que impede a ovelha de "comer" a praia.
          */
         eatAhead(entity, at) {
-            const cell = grazeCellFor({ x: entity.x, z: entity.z, heading: entity.heading });
+            const cell = grazeCellFor({ x: entity.x, z: entity.z, heading: entity.heading,
+                reach: SHEEP_GRAZE_REACH*(entity.sizeScale??1)*(entity.isBaby?1+.13*(1-entity.growthProgress):1) });
             const front = this.surfaceAt(cell.x, cell.z);
             if (front === null) return false;
             const gy = front - 1;
@@ -1209,6 +1269,7 @@ export function createSheepSystemClass({
             if (entity.sheared) entity.woolAt -= SHEEP_WOOL_GRAZE_BONUS;
             // Só uma mordida que realmente alterou grama em terra arma o ciclo.
             entity.chewingTimer = SHEEP_CHEW_SECONDS;
+            if(entity.isBaby) this.growLamb(entity,LAMB_GRAZE_BONUS);
             return true;
         }
 
@@ -1255,6 +1316,7 @@ export function createSheepSystemClass({
          * tosquia, então o custo de remontar não aparece.
          */
         setSheared(entity, sheared, at) {
+            if(entity.isBaby)return entity;
             const where = { x: entity.x, y: entity.visualY, z: entity.z, rot: entity.group.rotation.y };
             this.world.scene.remove(entity.group);
             const model = this.createModel(entity.coat, { sheared, woolMaterial: entity.woolMaterial, faceMaterials: entity.faceMaterials });
@@ -1277,7 +1339,7 @@ export function createSheepSystemClass({
          * mesmo alvo que o golpe acertaria, só que com tesoura na mão.
          */
         sheepInReach(origin, direction, options = {}) {
-            return creatureInReach(this.entities.filter(entity => !entity.sheared), origin, direction, options);
+            return creatureInReach(this.entities.filter(entity => !entity.sheared && !entity.isBaby), origin, direction, options);
         }
 
         /**
@@ -1314,6 +1376,8 @@ export function createSheepSystemClass({
                 // menor que o sorteado.
                 const size = herdSizeFor(hash2(seed, attempt, 271));
                 const herd = this.nextHerd++;
+                const wantsLamb=lambBirthFor(size,hash2(seed,attempt,1741));
+                let adultCount=0, parent=null;
                 for (let member = 0; member < size && this.entities.length < SHEEP_LIMIT; member++) {
                     const spot = member === 0
                         ? { x: point.x, z: point.z }
@@ -1325,7 +1389,10 @@ export function createSheepSystemClass({
                         // Uma companheira não nasce dentro de outra.
                         if (this.countNear(spot.x, spot.z, 1.2) > 0) continue;
                     }
-                    this.spawnSheep(spot, spotY, { at, seed, attempt, member, herd, leader: member === 0 });
+                    const baby=wantsLamb&&member===size-1&&adultCount>=2;
+                    this.spawnSheep(spot, spotY, { at, seed, attempt, member, herd, leader: member === 0,
+                        isBaby:baby, inheritedCoat:baby?parent.coat:null, motherId:baby?parent.id:null });
+                    if(!baby){adultCount++;parent??=this.entities[this.entities.length-1];}
                 }
                 if (this.entities.length >= SHEEP_LIMIT) return;
                 return;
@@ -1333,9 +1400,9 @@ export function createSheepSystemClass({
         }
 
         /** Põe uma ovelha no mundo, com o estado todo zerado. */
-        spawnSheep(spot, y, { at, seed, attempt, member, herd, leader }) {
-            const coat = coatFor(hash2(seed, attempt + member * 13, 173));
-            const model = this.createModel(coat.key, { woolMaterial: this.woolMaterialFor(coat.key) });
+        spawnSheep(spot, y, { at, seed, attempt, member, herd, leader, isBaby=false, inheritedCoat=null, motherId=null }) {
+            const coat = SHEEP_COATS.find(c=>c.key===inheritedCoat) ?? coatFor(hash2(seed, attempt + member * 13, 173));
+            const model = this.createModel(coat.key, { woolMaterial: this.woolMaterialFor(coat.key),isBaby });
             model.group.position.set(spot.x, y, spot.z);
             this.world.scene.add(model.group);
             const id = this.nextId++;
@@ -1351,6 +1418,7 @@ export function createSheepSystemClass({
                 // Rebanho: quem é do mesmo bando e quem manda nele.
                 herd,
                 leader,
+                motherId,
                 // Passada das patas: fase e quanto ela está andando (0..1),
                 // para as pernas voltarem devagar ao repouso quando ela para.
                 stride: hash2(seed, attempt + member, 307) * Math.PI * 2,
@@ -1386,7 +1454,7 @@ export function createSheepSystemClass({
                 // a mira tem de acertar.
                 health: SHEEP_HEALTH,
                 hurtUntil: 0,
-                bodyOffset: SHEEP_BODY_OFFSET,
+                bodyOffset: model.bodyOffset??SHEEP_BODY_OFFSET,
                 // Pasto: a primeira vem cedo (para o jogador ver), depois de
                 // vez em quando. `grazeT` é o relógio da pastagem em curso
                 // (null quando não está pastando) e `bit`, se já mordeu.
@@ -1408,12 +1476,29 @@ export function createSheepSystemClass({
          * Se a líder saiu de cena, a companheira mais antiga (menor id) assume —
          * sem isso o bando ficaria sem cabeça e cada uma voltaria a vagar só.
          */
+        growLamb(entity, seconds) {
+            if(!entity.isBaby||entity.dying)return;
+            entity.age=Math.min(LAMB_GROWTH_SECONDS,Math.max(entity.age,entity.growthProgress*LAMB_GROWTH_SECONDS)+Math.max(0,seconds));
+            applyLambGrowth(entity,entity.age/LAMB_GROWTH_SECONDS);
+        }
+
+        adultFor(entity) {
+            let best=null,dist=Infinity;
+            for(const other of this.entities){
+                if(other===entity||other.herd!==entity.herd||other.isBaby||other.dying)continue;
+                if(other.id===entity.motherId)return other;
+                const d=(other.x-entity.x)**2+(other.z-entity.z)**2;
+                if(d<dist){best=other;dist=d;}
+            }
+            entity.motherId=best?.id??null;return best;
+        }
+
         herdLeaderOf(entity) {
             // Quem está caindo não manda mais no bando.
             const bando = this.entities.filter(other => other.herd === entity.herd && !other.dying);
             const achada = bando.find(other => other.leader);
             if (achada) return achada === entity ? null : achada;
-            bando.sort((a, b) => a.id - b.id);
+            bando.sort((a, b) => Number(Boolean(a.isBaby))-Number(Boolean(b.isBaby)) || a.id - b.id);
             const nova = bando[0];
             if (!nova) return null;
             nova.leader = true;
@@ -1555,6 +1640,7 @@ export function createSheepSystemClass({
                 dropsFor: entity => sheepDropsFor({
                     coat: entity.coat,
                     sheared: entity.sheared,
+                    isBaby: entity.isBaby,
                     woolRoll: hash2(entity.id, 419),
                     meatRoll: hash2(entity.id, 421),
                 }),
@@ -1594,7 +1680,7 @@ export function createSheepSystemClass({
                     cancelSheepInterest(e);
                     const pose = this.stepDying(e, dt);
                     e.group.rotation.z = pose.roll;
-                    e.group.scale.setScalar(pose.scale);
+                    e.group.scale.setScalar(pose.scale*(e.sizeScale??1));
                     e.group.position.set(e.x, e.visualY, e.z);
                     // O clarão do golpe continua apagando enquanto o corpo cai:
                     // congelado, ele deixaria o cadáver aceso por 0,8 s.
@@ -1606,6 +1692,8 @@ export function createSheepSystemClass({
                     continue;
                 }
 
+                if(e.isBaby)this.growLamb(e,dt);
+                const mother=e.isBaby?this.adultFor(e):null;
                 // Susto: chegou perto correndo (ou andando rápido) e não está
                 // agachado → ela para, ergue a cabeça e encara. O bando encara
                 // junto.
@@ -1700,7 +1788,7 @@ export function createSheepSystemClass({
 
                 // Para onde ela quer ir e com que pressa. O rumo em si é o
                 // `walkStep` que decide — o corpo não gira num estalo.
-                let rumoX = 0, rumoZ = 0, pressa = 0;
+                let rumoX = 0, rumoZ = 0, pressa = 0, followingMother=false;
                 if (fugindo) {
                     // Golpe: corre para longe de quem bateu. Encurralada (água,
                     // parede), a fuga acaba ali.
@@ -1709,6 +1797,12 @@ export function createSheepSystemClass({
                     // A fuga guarda o ritmo dela: quem anda mais devagar também
                     // corre um pouco menos (ninguém vira pelotão).
                     pressa = SHEEP_FLEE_SPEED * ((e.walkSpeed ?? SHEEP_WANDER_SPEED) / SHEEP_WANDER_SPEED);
+                    if(mother){
+                        // Busca o lado protegido da adulta, oposto à ameaça.
+                        const ax=mother.x-(e.fleeFrom?.x??playerPos.x),az=mother.z-(e.fleeFrom?.z??playerPos.z),len=Math.hypot(ax,az)||1;
+                        rumoX=mother.x+ax/len*1.15-e.x;rumoZ=mother.z+az/len*1.15-e.z;
+                        pressa=Math.min(1.75,Math.hypot(rumoX,rumoZ)*2.5);
+                    }
                 } else if (encarando) {
                     // Susto de chegada: para de andar e vira para quem chegou —
                     // mas **devagar** (o corpo leva o seu tempo; a cabeça é que
@@ -1726,6 +1820,11 @@ export function createSheepSystemClass({
                         pressa=0;
                         e.heading=turnTowardAngle(e.heading,Math.atan2(rumoX,rumoZ),SHEEP_BODY_TURN_SPEED*dt);
                     }
+                } else if (!pastando && mother) {
+                    followingMother=true;
+                    rumoX=mother.x-e.x;rumoZ=mother.z-e.z;
+                    const gap=Math.max(0,Math.hypot(rumoX,rumoZ)-LAMB_FOLLOW_GAP);
+                    pressa=Math.min(.95,gap*1.8);
                 } else if (!pastando) {
                     // Hora de sortear outro trecho de pasto (ou de voltar para o
                     // lado da líder, se ficou para trás).
@@ -1748,7 +1847,8 @@ export function createSheepSystemClass({
                     const dz = rumoZ || Math.cos(e.heading);
                     const passo = walkStep(e.heading, dx, dz, e.speed, dt);
                     e.heading = passo.heading;
-                    const safeStep=e.curious? sheepApproachDistance(Math.hypot(e.x-playerPos.x,e.z-playerPos.z),passo.distance):passo.distance;
+                    let safeStep=e.curious? sheepApproachDistance(Math.hypot(e.x-playerPos.x,e.z-playerPos.z),passo.distance):passo.distance;
+                    if(followingMother)safeStep=sheepApproachDistance(Math.hypot(e.x-mother.x,e.z-mother.z),safeStep,LAMB_FOLLOW_GAP);
                     if (safeStep > 0) {
                         andou = this.stepHeading(e, safeStep);
                         // Barrada (água, encosta, buraco): a fuga acaba ali e o
@@ -1773,25 +1873,28 @@ export function createSheepSystemClass({
                 // A passada anda pela distância andada — correr não faz o pé
                 // escorregar, faz a perna passar mais rápido.
                 const previousStride=e.stride;
-                e.stride = strideAdvance(e.stride, andou);
+                e.stride = strideAdvance(e.stride, andou/(e.sizeScale??1));
                 const alvoAmplitude = andou ? 1 : 0;
                 e.walking += (alvoAmplitude - e.walking) * Math.min(1, 8 * dt);
                 const pose = legPose(e.stride);
                 for (let leg = 0; leg < e.legs.length; leg++) {
-                    e.legs[leg].rotation.x = pose[leg] * e.walking;
+                    e.legs[leg].rotation.x = pose[leg] * e.walking * (e.isBaby?1+.16*(1-e.growthProgress):1);
                 }
+                if(e.isBaby&&andou&&e.hopT>=SHEEP_HOP_TIME&&e.glideT>=SHEEP_GLIDE_TIME)
+                    e.visualY+=lambBounce(e.stride,e.walking,e.speed,e.growthProgress);
                 const contacts=sheepGroundStepMask(previousStride,e.stride,andou,dt,fugindo,
                     e.hopT>=SHEEP_HOP_TIME&&e.glideT>=SHEEP_GLIDE_TIME,stepDustQuality);
                 if(contacts&&distanceToPlayer<=18) {
                     const c=Math.cos(e.heading),sn=Math.sin(e.heading);
                     const last=Math.floor(e.stride/Math.PI);
                     for(let i=0;i<SHEEP_LEG_SPOTS.length;i++)if(contacts&(1<<i)) {
-                        const spot=SHEEP_LEG_SPOTS[i];
+                        const spot=e.isBaby?e.legs[i].position:SHEEP_LEG_SPOTS[i];
+                        const size=e.sizeScale??1;
                         // Interpola a raiz até o instante de contato da diagonal.
                         const even=i===0||i===3, crossing=(last%2===0)===even?last:last-1;
                         const fraction=Math.max(0,Math.min(1,(crossing*Math.PI-previousStride)/(e.stride-previousStride)));
-                        const px=previousX+(e.x-previousX)*fraction+spot.x*c+spot.z*sn;
-                        const pz=previousZ+(e.z-previousZ)*fraction-spot.x*sn+spot.z*c;
+                        const px=previousX+(e.x-previousX)*fraction+size*(spot.x*c+spot.z*sn);
+                        const pz=previousZ+(e.z-previousZ)*fraction+size*(-spot.x*sn+spot.z*c);
                         const bx=Math.floor(px),bz=Math.floor(pz),by=Math.floor(e.y-.01);
                         const kind=groundDustKind(this.world.getBlock(bx,by,bz));
                         // Não emite em água, pedra, ar, ou sob bloco que cobre o casco.
@@ -1886,7 +1989,8 @@ export function createSheepSystemClass({
                 // com o clarão do material (0,22 s).
                 const impacto = hurtFlashFor(e.hurtUntil, at, SHEEP_HURT_FLASH);
                 const amassado = hurtScaleFor(impacto);
-                e.group.scale.set(amassado.x, amassado.y, amassado.z);
+                const size=e.sizeScale??1;
+                e.group.scale.set(amassado.x*size, amassado.y*size, amassado.z*size);
             }
         }
     }

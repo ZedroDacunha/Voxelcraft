@@ -392,14 +392,14 @@ export function createAudioSystem({
     // Receitas de som podem pedir repetição (`repeat: 2, gap: 0.085`): o mesmo
     // tom toca de novo depois do intervalo. É o que transforma um bip em trinado
     // sem precisar de amostra.
-    function playTone(recipe, gainScale = 1, rate = 1) {
+    function playTone(recipe, gainScale = 1, rate = 1, durationScale = 1) {
         const count = Math.max(1, Math.round(recipe.repeat ?? 1));
         const gap = recipe.gap ?? 0;
-        for (let i = 0; i < count; i++) playToneOnce(recipe, gainScale, rate, i * gap);
+        for (let i = 0; i < count; i++) playToneOnce(recipe, gainScale, rate, i * gap * durationScale, durationScale);
         return true;
     }
 
-    function playToneOnce(recipe, gainScale, rate, offset = 0) {
+    function playToneOnce(recipe, gainScale, rate, offset = 0, durationScale = 1) {
         const context = state.context;
         const when = (context.currentTime ?? 0) + offset;
         const oscillator = context.createOscillator();
@@ -408,16 +408,16 @@ export function createAudioSystem({
         oscillator.frequency.setValueAtTime(recipe.from * rate, when);
         if (recipe.to !== recipe.from) {
             oscillator.frequency.exponentialRampToValueAtTime(
-                Math.max(20, recipe.to * rate), when + recipe.duration);
+                Math.max(20, recipe.to * rate), when + recipe.duration * durationScale);
         }
         const peak = Math.max(0.0001, recipe.gain * gainScale);
         gain.gain.setValueAtTime(0.0001, when);
-        gain.gain.linearRampToValueAtTime(peak, when + recipe.attack);
-        gain.gain.exponentialRampToValueAtTime(0.0001, when + recipe.duration);
+        gain.gain.linearRampToValueAtTime(peak, when + recipe.attack * durationScale);
+        gain.gain.exponentialRampToValueAtTime(0.0001, when + recipe.duration * durationScale);
         oscillator.connect(gain);
         gain.connect(state.master);
         oscillator.start(when);
-        oscillator.stop(when + recipe.duration + 0.02);
+        oscillator.stop(when + recipe.duration * durationScale + 0.02);
         return true;
     }
 
@@ -668,7 +668,8 @@ export function createAudioSystem({
         return task;
     }
 
-    function play(name, { gainScale = 1, rate = 1, sample = name } = {}) {
+    function play(name, { gainScale = 1, rate = 1, sample = name, pitchScale = 1 } = {}) {
+        const pitch=Number.isFinite(pitchScale)&&pitchScale>0?pitchScale:1;
         const recipe = SOUND_RECIPES[name];
         if (!recipe) {
             if (!warned.has(name)) {
@@ -680,12 +681,12 @@ export function createAudioSystem({
         if (effectiveVolume() <= 0) return false;
         if (!ensureContext()) return false;
         const synth = recipe.kind === 'noise'
-            ? () => playNoise(recipe, gainScale, rate)
-            : () => playTone(recipe, gainScale, rate);
+            ? () => playNoise(recipe, gainScale, rate*pitch)
+            : () => playTone(recipe, gainScale, rate*pitch, 1/pitch);
         if (assets.has(sample)) {
             const buffer = assets.get(sample);
             if (!buffer) return synth();
-            return sample === name ? playBuffer(buffer) : playBuffer(buffer, gainScale, rate);
+            return pitch!==1?playBuffer(buffer,gainScale,rate*pitch):sample === name ? playBuffer(buffer) : playBuffer(buffer, gainScale, rate);
         }
         // ainda não sabe se existe arquivo: toca a síntese agora e busca em
         // segundo plano, para o próximo som já usar o arquivo

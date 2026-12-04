@@ -9,7 +9,7 @@
 // O estado mutável do jogo (áudio, catálogo, spân de item) entra por parâmetro
 // ou getter, então não há dependência circular com `game.js`.
 
-import { SHEEP_BLEAT_RANGE, SHEEP_WOOL_ITEMS, createSheepSystemClass } from '../../world-sheep.js';
+import { SHEEP_BLEAT_RANGE, SHEEP_WOOL_ITEMS, createSheepSystemClass, lambPitchScale } from '../../world-sheep.js';
 import { clamp01 } from '../../world-math.js';
 import { dustScaleFor } from '../../world-creature-dust.js';
 
@@ -38,13 +38,14 @@ export function createSheepSystem({
         // Balido: o chamado de passeio sai discreto; o "cheguei perto" sai mais
         // agudo e mais alto. Nos dois casos o volume cai com a distância, e longe
         // demais o som some — três ovelhas balindo juntas já é o bastante.
-        onBleat: ({ reason, distance }) => {
+        onBleat: ({ reason, distance, entity }) => {
             const falloff = clamp01(1 - distance / SHEEP_BLEAT_RANGE);
             if (falloff < 0.08) return;
             const near = reason === 'near';
             audio.play(near ? 'sheep-bleat-near' : 'sheep-bleat', {
                 gainScale: falloff * (near ? 0.9 : 0.6),
                 rate: near ? 1.12 : 1,
+                pitchScale:lambPitchScale(entity),
             });
         },
         // Morreu: solta a lã (se ainda tinha velo) e a carne — sempre. O balido sai
@@ -58,7 +59,7 @@ export function createSheepSystem({
             if (drops?.mutton > 0) {
                 spawnItemEntity(ID.MUTTON, drops.mutton, onde, impulso, 0.3, 0, { noMerge: true });
             }
-            audio.play('sheep-bleat-near', { gainScale: 0.8, rate: 0.82 });
+            audio.play('sheep-bleat-near', { gainScale: 0.8, rate: 0.82, pitchScale:lambPitchScale(entity) });
         },
     });
 }

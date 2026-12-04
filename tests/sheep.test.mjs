@@ -1211,7 +1211,7 @@ test('de vez em quando ela bale sozinha, mesmo com o jogador longe', () => {
 
 test('a entidade da ovelha toca os dois balidos com o volume caindo pela distância', () => {
     const source = readFileSync(new URL('../src/entities/sheep-entity.js', import.meta.url), 'utf8');
-    assert.match(source, /onBleat: \(\{ reason, distance \}\) => \{/);
+    assert.match(source, /onBleat: \(\{ reason, distance, entity \}\) => \{/);
     assert.match(source, /const falloff = clamp01\(1 - distance \/ SHEEP_BLEAT_RANGE\)/);
     assert.match(source, /audio\.play\(near \? 'sheep-bleat-near' : 'sheep-bleat'/);
     assert.match(source, /gainScale: falloff \*/, 'o volume cai com a distância');
