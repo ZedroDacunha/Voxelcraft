@@ -20,7 +20,8 @@ function setup(readCeiling = () => -Infinity) {
 test('um lote e um material cobrem as quatro variantes e os limites de qualidade', () => {
     const { scene, geometry, rain, step } = setup();
     const drops = geometry.attributes.rainDrop;
-    assert.deepEqual(scene.children, [rain.mesh]);
+    assert.equal(scene.children.length, 2);
+    assert.ok(scene.children.includes(rain.mesh) && scene.children.includes(rain.splashes.mesh));
     assert.ok(geometry.isInstancedBufferGeometry && rain.mesh.material.forceSinglePass);
     assert.equal(geometry.groups.length, 0);
     assert.equal(rain.mesh.material.depthWrite, false);

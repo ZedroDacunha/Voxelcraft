@@ -4,12 +4,17 @@ import { mulberry32 } from '../../world-math.js';
 import { CHUNK_SIZE } from '../../world-save-settings.js';
 import { idx } from '../../world-grid.js';
 import { BLOCKS } from './world-catalog.js';
-import { getRainDropTexture, getRainDropVariantUV, RAIN_MATERIAL_PRESET } from '../textures/rain-textures.js';
+import { getRainDropTexture, getRainDropVariantUV, getRainSplashTexture, RAIN_MATERIAL_PRESET } from '../textures/rain-textures.js';
 
 const GRID = 49, HALF = 24, RADIUS = 22, HEIGHT = 24, MAX = 2200;
 const wrap = n => ((n % GRID) + GRID) % GRID;
 
-export function readRainCeiling(world, x, z) {
+export const RAIN_SURFACE_NONE = 0, RAIN_SURFACE_SOLID = 1, RAIN_SURFACE_WATER = 2;
+export const MAX_RAIN_SPLASHES = 420;
+export const RAIN_SPLASH_RADIUS = 16;
+
+export function readRainCeiling(world, x, z, kinds, slot) {
+    if (kinds) kinds[slot] = RAIN_SURFACE_NONE;
     const cx = Math.floor(x / CHUNK_SIZE), cz = Math.floor(z / CHUNK_SIZE);
     const chunk = world.getChunk(cx, cz);
     if (!chunk) return Infinity;
@@ -18,14 +23,32 @@ export function readRainCeiling(world, x, z) {
         const type = chunk.data[i];
         if (!type) continue;
         const block = BLOCKS[type];
-        if (block?.waterLevel) return y + block.waterLevel;
-        if (block && block.solid !== false) return y + 1;
+        if (block?.render === 'liquid') {
+            if (kinds) kinds[slot] = RAIN_SURFACE_WATER;
+            // Fonte livre usa a mesma altura nominal da malha de água (0,88).
+            // Água corrente mantém a altura do nível; quinas interpoladas
+            // pelo mesher são aproximações dentro da célula.
+            const above = y < chunk.maxY ? chunk.data[i + CHUNK_SIZE * CHUNK_SIZE] : 0;
+            return y + (block.waterSource && !above ? .88 : block.waterLevel);
+        }
+        if (block && block.solid !== false) {
+            if (kinds) kinds[slot] = RAIN_SURFACE_SOLID;
+            return y + 1;
+        }
     }
     return -Infinity;
 }
 
 export function createCeilingMap(read) {
     const heights = new Float64Array(GRID * GRID).fill(NaN);
+    const kinds = new Uint8Array(GRID * GRID);
+    function refresh(x, z, slot) {
+        kinds[slot] = RAIN_SURFACE_SOLID; // leitores antigos retornam apenas altura
+        const height = read(x, z, kinds, slot);
+        heights[slot] = height;
+        if (!Number.isFinite(height)) kinds[slot] = RAIN_SURFACE_NONE;
+        return height;
+    }
     let cx = Infinity, cz = Infinity;
     function invalidateRect(x, z, width) {
         const endX = Math.min(cx + HALF + 1, x + width);
@@ -46,10 +69,10 @@ export function createCeilingMap(read) {
             for (let j = back; j <= front; j++) {
                 const row = wrap(j) * GRID;
                 if (j < cz - HALF || j > cz + HALF || overlapR < overlapL) {
-                    for (let i = left; i <= right; i++) heights[row + wrap(i)] = read(i, j);
+                    for (let i = left; i <= right; i++) refresh(i, j, row + wrap(i));
                 } else {
-                    for (let i = left; i < overlapL; i++) heights[row + wrap(i)] = read(i, j);
-                    for (let i = overlapR + 1; i <= right; i++) heights[row + wrap(i)] = read(i, j);
+                    for (let i = left; i < overlapL; i++) refresh(i, j, row + wrap(i));
+                    for (let i = overlapR + 1; i <= right; i++) refresh(i, j, row + wrap(i));
                 }
             }
             cx = x; cz = z;
@@ -57,8 +80,14 @@ export function createCeilingMap(read) {
         get(x, z) {
             if (Math.abs(x - cx) > HALF || Math.abs(z - cz) > HALF) return Infinity;
             const i = wrap(z) * GRID + wrap(x);
-            if (Number.isNaN(heights[i])) heights[i] = read(x, z);
+            if (Number.isNaN(heights[i])) refresh(x, z, i);
             return heights[i];
+        },
+        kind(x, z) {
+            if (Math.abs(x - cx) > HALF || Math.abs(z - cz) > HALF) return RAIN_SURFACE_NONE;
+            const i = wrap(z) * GRID + wrap(x);
+            if (Number.isNaN(heights[i])) refresh(x, z, i);
+            return kinds[i];
         },
         invalidate(x, z) { invalidateRect(x, z, 1); },
         invalidateChunk(cx, cz) { invalidateRect(cx * CHUNK_SIZE, cz * CHUNK_SIZE, CHUNK_SIZE); },
@@ -98,9 +127,115 @@ export function rainDropLimit(quality) {
     return quality <= 1 ? 1200 : MAX;
 }
 
-export function createWorldRain({ scene, seed, readCeiling, texture = getRainDropTexture() }) {
+
+export function rainSplashLimit(quality) {
+    if (!(quality > .5)) return 0;
+    if (quality <= .75) return 90;
+    return quality <= 1 ? 220 : MAX_RAIN_SPLASHES;
+}
+
+// Um InstancedMesh para os dois materiais ópticos: o shader escolhe o slot
+// do atlas e a opacidade por instância. Nenhuma Matrix4/Vector3 é criada em update.
+export function createRainSplashes(scene, seed, texture = getRainSplashTexture()) {
+    const random = mulberry32(seed ^ 0x9c31);
+    const x = new Float32Array(MAX_RAIN_SPLASHES), y = new Float32Array(MAX_RAIN_SPLASHES);
+    const z = new Float32Array(MAX_RAIN_SPLASHES), age = new Float32Array(MAX_RAIN_SPLASHES);
+    const duration = new Float32Array(MAX_RAIN_SPLASHES), scale = new Float32Array(MAX_RAIN_SPLASHES);
+    const rotation = new Float32Array(MAX_RAIN_SPLASHES), kind = new Uint8Array(MAX_RAIN_SPLASHES);
+    const styles = new Float32Array(MAX_RAIN_SPLASHES * 2);
+    const geometry = new THREE.PlaneGeometry(1, 1);
+    const style = new THREE.InstancedBufferAttribute(styles, 2).setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute('splashStyle', style);
+    const material = new THREE.MeshBasicMaterial({ ...RAIN_MATERIAL_PRESET, map: texture, side: THREE.DoubleSide });
+    material.forceSinglePass = true;
+    material.onBeforeCompile = shader => {
+        shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
+            attribute vec2 splashStyle;
+            varying float splashAlpha;`)
+            .replace('#include <uv_vertex>', `#include <uv_vertex>
+                vMapUv.x = splashStyle.x * .5 + uv.x * .5;
+                splashAlpha = splashStyle.y;`);
+        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+            varying float splashAlpha;`)
+            .replace('#include <map_fragment>', '#include <map_fragment>\\ndiffuseColor.a *= splashAlpha;');
+    };
+    const mesh = new THREE.InstancedMesh(geometry, material, MAX_RAIN_SPLASHES);
+    mesh.name = 'Impactos da chuva';
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.count = 0; mesh.visible = false; mesh.frustumCulled = false; mesh.renderOrder = 4;
+    scene.add(mesh);
+    const matrices = mesh.instanceMatrix.array;
+    let count = 0, limit = 0;
+    function clear() {
+        count = limit = mesh.count = 0;
+        mesh.visible = false;
+    }
+    function remove(i) {
+        const last = --count;
+        if (i === last) return;
+        x[i] = x[last]; y[i] = y[last]; z[i] = z[last]; age[i] = age[last];
+        duration[i] = duration[last]; scale[i] = scale[last];
+        rotation[i] = rotation[last]; kind[i] = kind[last];
+    }
+    function begin(dt, eye, quality, intensity, day, ceilings) {
+        limit = rainSplashLimit(quality);
+        if (!limit || !(intensity > 0)) { clear(); return; }
+        count = Math.min(count, limit);
+        material.color.setRGB(.31 + .55 * day, .42 + .50 * day, .58 + .39 * day);
+        material.opacity = (.52 + .40 * day) * (1 - .17 * intensity);
+        for (let i = 0; i < count;) {
+            age[i] += dt;
+            const dx = x[i] - eye.x, dz = z[i] - eye.z;
+            // Edições invalidam também impactos ainda vivos: nunca fica um
+            // respingo flutuando sob o novo teto de uma construção.
+            const bx = Math.floor(x[i]), bz = Math.floor(z[i]);
+            if (age[i] >= duration[i] || dx * dx + dz * dz > RAIN_SPLASH_RADIUS ** 2 ||
+                (ceilings && (Math.abs(ceilings.get(bx, bz) + .02 - y[i]) > .001 ||
+                    ceilings.kind(bx, bz) !== kind[i]))) remove(i);
+            else i++;
+        }
+    }
+    function spawn(px, ceilingY, pz, surface) {
+        if (count >= limit || !Number.isFinite(ceilingY) ||
+            (surface !== RAIN_SURFACE_SOLID && surface !== RAIN_SURFACE_WATER)) return false;
+        const i = count++;
+        x[i] = px; y[i] = ceilingY + .02; z[i] = pz; age[i] = 0; kind[i] = surface;
+        duration[i] = surface === RAIN_SURFACE_WATER ? .26 + random() * .08 : .14 + random() * .06;
+        scale[i] = .8 + random() * .4;
+        rotation[i] = random() * Math.PI * 2;
+        return true;
+    }
+    function flush(eye) {
+        for (let i = 0; i < count; i++) {
+            const p = Math.min(1, age[i] / duration[i]), ease = 1 - (1 - p) ** 2;
+            const water = kind[i] === RAIN_SURFACE_WATER;
+            const width = scale[i] * (water ? .10 + .40 * ease : .13 + .24 * ease);
+            const height = water ? width : scale[i] * (.13 + .13 * ease);
+            const yaw = water ? rotation[i] : Math.atan2(eye.x - x[i], eye.z - z[i]) + Math.sin(rotation[i]) * .13;
+            const c = Math.cos(yaw), s = Math.sin(yaw), k = i * 16;
+            // Colunas da matriz: eixo X, eixo Y, normal, translação.
+            matrices[k] = c * width; matrices[k + 1] = 0; matrices[k + 2] = -s * width; matrices[k + 3] = 0;
+            matrices[k + 4] = water ? -s * height : 0;
+            matrices[k + 5] = water ? 0 : height;
+            matrices[k + 6] = water ? -c * height : 0; matrices[k + 7] = 0;
+            matrices[k + 8] = water ? 0 : s; matrices[k + 9] = water ? 1 : 0; matrices[k + 10] = water ? 0 : c; matrices[k + 11] = 0;
+            matrices[k + 12] = x[i]; matrices[k + 13] = y[i] + (water ? 0 : height * .5);
+            matrices[k + 14] = z[i]; matrices[k + 15] = 1;
+            styles[i * 2] = water ? 1 : 0;
+            styles[i * 2 + 1] = Math.min(1, .45 + p * 5) * (1 - p) ** 1.6;
+        }
+        mesh.count = count; mesh.visible = count > 0;
+        if (count) { mesh.instanceMatrix.needsUpdate = true; style.needsUpdate = true; }
+    }
+    function dispose() { clear(); scene.remove(mesh); geometry.dispose(); material.dispose(); }
+    return { mesh, begin, spawn, flush, clear, dispose, get count() { return count; } };
+}
+
+export function createWorldRain({ scene, seed, readCeiling, texture = getRainDropTexture(),
+    splashTexture = typeof document === 'undefined' ? new THREE.Texture() : getRainSplashTexture() }) {
     const ceilings = createCeilingMap(readCeiling);
     const weather = createRainWeather(seed);
+    const splashes = createRainSplashes(scene, seed, splashTexture);
     const random = mulberry32(seed ^ 0xbaca);
     const positions = new Float32Array(MAX * 4); // xyz e visibilidade no volume
     const styles = new Float32Array(MAX * 4); // janela UV, comprimento e resposta ao vento
@@ -151,16 +286,18 @@ export function createWorldRain({ scene, seed, readCeiling, texture = getRainDro
         const count = Math.round(rainDropLimit(quality) * intensity);
         geometry.instanceCount = count;
         mesh.visible = false;
-        if (!count) { previousCount = 0; return; }
+        if (!count) { previousCount = 0; splashes.clear(); return; }
         ceilings.center(eye.x, eye.z);
         const reset = Math.hypot(eye.x - lastX, eye.z - lastZ) >= RADIUS || Math.abs(eye.y - lastY) >= HEIGHT;
         const top = eye.y + 16, bottom = top - HEIGHT;
+        if (reset) splashes.clear();
+        splashes.begin(dt, eye, quality, intensity, day, ceilings);
         wind.set(windX, windZ);
         material.color.setRGB(0.23 + 0.55 * day, 0.32 + 0.52 * day, 0.48 + 0.44 * day);
         material.opacity = (0.42 + 0.4 * day) * Math.min(1, intensity * 4);
         for (let i = 0; i < count; i++) {
             const k = i * 4;
-            let x, y, z;
+            let x, y, z, wrapped = false;
             const spawn = reset || i >= previousCount;
             if (spawn) {
                 const angle = random() * Math.PI * 2, radius = RADIUS * Math.sqrt(random());
@@ -173,10 +310,18 @@ export function createWorldRain({ scene, seed, readCeiling, texture = getRainDro
                 const dx = x - eye.x, dz = z - eye.z, r2 = dx * dx + dz * dz;
                 if (r2 > RADIUS * RADIUS) {
                     const shift = 2 * RADIUS / Math.sqrt(r2);
-                    x -= dx * shift; z -= dz * shift;
+                    x -= dx * shift; z -= dz * shift; wrapped = true;
                 }
             }
-            const roof = ceilings.get(Math.floor(x), Math.floor(z));
+            const bx = Math.floor(x), bz = Math.floor(z);
+            const roof = ceilings.get(bx, bz);
+            const dx = x - eye.x, dz = z - eye.z;
+            // Só cruzamento descendente de uma gota visível, nunca spawn,
+            // reciclagem lateral, limite do volume, nem coluna desconhecida.
+            if (!spawn && !wrapped && positions[k + 3] && positions[k + 1] > roof && y <= roof &&
+                roof >= bottom && roof < top && dx * dx + dz * dz <= RAIN_SPLASH_RADIUS ** 2) {
+                splashes.spawn(x, roof, z, ceilings.kind(bx, bz));
+            }
             const floor = Math.max(bottom, roof);
             if (spawn && floor < top) y = top - random() * (top - floor);
             else if (y <= floor || y > top) y = top;
@@ -188,6 +333,7 @@ export function createWorldRain({ scene, seed, readCeiling, texture = getRainDro
         previousCount = count;
         lastX = eye.x; lastY = eye.y; lastZ = eye.z;
         drops.needsUpdate = true;
+        splashes.flush(eye);
     }
-    return { mesh, ceilings, weather, update };
+    return { mesh, ceilings, weather, splashes, update };
 }
