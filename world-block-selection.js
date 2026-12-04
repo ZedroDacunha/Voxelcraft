@@ -6,10 +6,10 @@ export function updateBlockSelection(center, hit) {
 
 // Usa os fragmentos da própria superfície, inclusive o recorte alfa das folhas.
 // Preserva os efeitos já instalados no material (iluminação e vento).
-export function configureBlockSelection(material, center) {
+export function configureBlockSelection(material, center, transformed = false) {
     const compile = material.onBeforeCompile;
     const key = material.customProgramCacheKey();
-    material.customProgramCacheKey = () => key + '-block-selection-v2';
+    material.customProgramCacheKey = () => key + (transformed ? '-block-selection-model' : '-block-selection-v2');
     material.onBeforeCompile = function (shader, renderer) {
         compile.call(this, shader, renderer);
         shader.uniforms.uSelectionCenter = { value: center };
@@ -21,7 +21,7 @@ varying vec3 vSelectionOffset;`).replace('#include <begin_vertex>', `#include <b
     vSelectionOffset = modelMatrix[3].xyz - uSelectionCenter + instanceMatrix[3].xyz + vec3(0.0, 0.5, 0.0);
 #else
     // Uma face na divisa pertence ao bloco atrás da sua normal.
-    vSelectionOffset = (modelMatrix[3].xyz - uSelectionCenter) + position - normal * 0.0001;
+    vSelectionOffset = (modelMatrix[3].xyz - uSelectionCenter) + ${transformed ? 'mat3(modelMatrix) * (position - normal * 0.0001)' : 'position - normal * 0.0001'};
 #endif`);
         shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
 varying vec3 vSelectionOffset;`).replace('#include <colorspace_fragment>', `#include <colorspace_fragment>

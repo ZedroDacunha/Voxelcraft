@@ -17,7 +17,7 @@ import {
     WATER_LEVEL, WALK_SPEED, CROUCH_SPEED, EYE_STAND, EYE_CROUCH,
 } from '../world/world-constants.js';
 import {
-    NO_ORIENTATION, NO_SHAPES, TORCH_PARTS, doorPartShape, variantTile,
+    NO_SHAPES, doorPartShape, variantTile,
 } from '../world/world-geometry.js';
 import { Inventory } from '../inventory/inventory-model.js';
 import { armorClick, canEquipArmor } from '../inventory/inventory-armor.js';
@@ -58,6 +58,7 @@ import { furnaceDistance, furnaceSoundFor } from '../../world-furnace-sounds.js'
 import { acquireMeshScratch, exactMeshBuffer, storeMeshScratch } from '../../world-mesh-buffers.js';
 import { createWorldSaveIndicator } from '../../world-save-indicator.js';
 import { createWorldClock } from '../../world-clock.js';
+import { createPlacedTorches } from '../world/world-placed-torches.js';
 import { createWorldRain, readRainCeiling } from '../world/world-rain.js';
 import { createWorldClouds, WORLD_CLOUD_CONFIG } from '../../world-clouds.js';
 import { createWorldSkySystem } from '../../world-sky.js';
@@ -74,7 +75,7 @@ import {
     PLAYER_INVENTORY_SIZE, START_TIME, WORLD_HEIGHT,
 } from '../../world-save-settings.js';
 import { configureBlockSelection, updateBlockSelection } from '../../world-block-selection.js';
-import { configureTorchFlicker, configureTorchFlameAnimation, updateWorldLightingEffects } from '../../world-lighting-effects.js';
+import { configureTorchFlicker, updateWorldLightingEffects } from '../../world-lighting-effects.js';
 import { FurnaceSmokeSystem } from '../../world-furnace-effects.js';
 import { canHarvest, damageTool as damageToolStack, getBreakTime } from '../../world-tool-rules.js';
 import { boxOverlapsXZ, woodDoorCollision, woodDoorPart, woodDoorType } from '../../world-door.js';
@@ -222,7 +223,7 @@ const inventoryAssets = createInventoryAssets(THREE);
 const mesher = createMesher(THREE, {
     BLOCKS, FACES, atlasUV, ATLAS_UV_PAD_PX, tileForBlockFace, DEFAULT_BLOCK_FACING, bedHandGeometry,
 });
-const { createTorchFlameTexture, buildTorchFlameGeometry, buildHeldTorchFlameGeometry, buildCubeGeo, buildSpriteGeo, buildHeldBedGeo } = mesher;
+const { buildCubeGeo, buildSpriteGeo, buildHeldBedGeo } = mesher;
 
 // =====================================================================
 // 1. CONFIGURAÇÃO
@@ -288,18 +289,12 @@ class Chunk {
         this.blockLight = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
         this.maxY = 0;
         this.mesh = null;
-        this.flameMesh = null;
+        this.torchModels = null;
         // Marcado quando algum valor de luz realmente muda, para evitar
         // remalhar os 9 chunks vizinhos a cada bloco editado.
         this.lightChanged = false;
     }
 }
-
-// createTorchFlameTexture, buildTorchFlameGeometry e buildHeldTorchFlameGeometry
-// são desempenados pelo mesher de `src/world/world-mesher.js` (const `mesher`).
-
-// TORCH_PARTS, NO_SHAPES, NO_ORIENTATION, doorPartShape e variantTile são
-// importados de ../world/world-geometry.js (extraídos do game.js).
 
 // As faces do cubo moram em `world-faces.js`: o mesher, as nuvens e a cama na
 // mão desenham a mesma caixa e precisam do mesmo canto no mesmo lugar.
@@ -377,12 +372,8 @@ class World {
             map: atlas, alphaTest: 0.5, transparent: false, depthWrite: true, vertexColors: true, side: THREE.DoubleSide,
         });
         
-        // Sem opt-out do tone mapping, de propósito: a chama é parte do mundo
-        // e acompanha o Brilho das opções como todo o resto (a 100% a gama é
-        // identidade, então a cor de sempre não muda).
-        this.torchFlameMaterial = new THREE.MeshBasicMaterial({ map: createTorchFlameTexture(), transparent: false, alphaTest: 0.5, depthWrite: true, side: THREE.DoubleSide });
+        this.placedTorches = createPlacedTorches(THREE, scene, selectionCenter);
         this.furnaceSmoke = new FurnaceSmokeSystem(THREE, scene);
-        configureTorchFlameAnimation(this.torchFlameMaterial);
         this.water = new WaterSystem(atlas);
         // A água e o terreno recebem a mesma direção solar e o mesmo ciclo do céu.
         const skyUniforms = this.water.surfaceMaterial.uniforms;
@@ -917,7 +908,6 @@ class World {
         this.blockedDirtySize = -1;
         this.dirty.delete(chunk);
         this.refreshChunkDecorations(chunk);
-        if (chunk.flameMesh) { this.scene.remove(chunk.flameMesh); chunk.flameMesh.geometry.dispose(); chunk.flameMesh = null; }
         if (chunk.mesh) {
             this.scene.remove(chunk.mesh);
             chunk.mesh.geometry.dispose();
@@ -993,7 +983,6 @@ class World {
         const solid = (nType, currentType, dir, shape) => {
             const currentRender = BLOCKS[currentType]?.render;
             const neighborRender = BLOCKS[nType]?.render;
-            if (currentRender === 'torch') return false;
             // Portas e camas ocupam mais de uma célula: quando o vizinho é a
             // outra metade, some só a face que está no plano da emenda. As
             // outras continuam aparecendo — a cama tem peça que para no meio da
@@ -1070,7 +1059,7 @@ class World {
             grown.set(array);
             return grown;
         };
-        const torchFlameCenters = [];
+        let torchCells;
         const tileUV = { u0: 0, v0: 0, uWidth: 0, vHeight: 0 };
 
         for (let y = 0; y <= chunk.maxY; y++) {
@@ -1081,6 +1070,10 @@ class World {
                     if (t === ID.SAND && this.animatedSandTargets.size > 0 && this.animatedSandTargets.has(`${chunk.cx * CS + lx},${y},${chunk.cz * CS + lz}`)) continue;
                     const block = BLOCKS[t];
                     if (block.render === 'instanced') continue;
+                    if (block.render === 'torch') {
+                        (torchCells ??= []).push([lx, y, lz, t]);
+                        continue;
+                    }
                     const tiles = block.tiles;
                     const renderMode = block.render;
                     const wx = chunk.cx * CS + lx, wz = chunk.cz * CS + lz;
@@ -1092,22 +1085,15 @@ class World {
                     // Uma cama é feita de várias caixas (pernas, travessa, colchão,
                     // aba e travesseiro) — o mesmo laço que já servia à tocha.
                     const shapes = renderMode === 'bed' ? bedShapes(bedPart(t), facing, bedColor(t))
-                        : renderMode === 'torch' ? TORCH_PARTS
                         : renderMode === 'door' ? [doorShape] : NO_SHAPES;
                     const shapeCount = shapes.length;
-                    const orientation = block.orientation || NO_ORIENTATION;
-                    if (renderMode === 'torch') {
-                        const lean = block.orientation ? (0.82 * 0.35 - 0.38) : 0;
-                        const phase = Math.abs(Math.sin(wx * 12.9898 + wz * 78.233) * 43758.5453) % (Math.PI * 2);
-                        torchFlameCenters.push([lx + 0.5 + orientation[0] * lean, y, lz + 0.5 + orientation[1] * lean, phase]);
-                    }
                     for (let shapeIndex = 0; shapeIndex < shapeCount; shapeIndex++) {
                         const shape = shapes[shapeIndex];
                         for (const f of FACES) {
                         const neighborX = lx + f.dir[0], neighborY = y + f.dir[1], neighborZ = lz + f.dir[2];
                         const neighborType = blockAt(neighborX, neighborY, neighborZ);
                         const leafLayerFace = renderMode === 'cutout' && BLOCKS[neighborType]?.render === 'cutout' && isLayeredLeafFace(f.dir);
-                        if (renderMode !== 'torch' && solid(neighborType, t, f.dir, shape)) continue;
+                        if (solid(neighborType, t, f.dir, shape)) continue;
                         const frontFace = tiles.front !== undefined && isFrontFace(f.dir, facing);
                         let faceTile = tileForBlockFace(tiles, f.kind, f.dir, facing);
                         const furnaceFlameFace = frontFace && t === ID.FURNACE && furnaces.get(`${wx},${y},${wz}`)?.burn > 0;
@@ -1131,7 +1117,7 @@ class World {
                         torchInfluence = growTypedArray(torchInfluence, vertexCount + 4);
                         furnaceFlame = growTypedArray(furnaceFlame, vertexCount + 4);
                         let target, targetOffset;
-                        if (renderMode === 'cutout' || renderMode === 'torch' || renderMode === 'door' || renderMode === 'bed') {
+                        if (renderMode === 'cutout' || renderMode === 'door' || renderMode === 'bed') {
                             cutoutIndices = growTypedArray(cutoutIndices, cutoutIndexCount + 6);
                             target = cutoutIndices; targetOffset = cutoutIndexCount; cutoutIndexCount += 6;
                         } else if (renderMode === 'liquid') {
@@ -1156,12 +1142,10 @@ class World {
                             }
                             const vertex = vertexCount + cornerIndex++;
                             const p = vertex * 3, uv = vertex * 2;
-                            const localY = shape ? shape.min[1] + c.pos[1] * (shape.max[1] - shape.min[1]) : c.pos[1];
-                            const wallOffset = renderMode === 'torch' && block.orientation ? (localY * 0.35 - 0.38) : 0;
                             const layerInset = leafLayerFace ? 0.008 : 0;
-                            positions[p] = lx + (shape ? shape.min[0] + c.pos[0] * (shape.max[0] - shape.min[0]) + orientation[0] * wallOffset : c.pos[0]) - f.dir[0] * layerInset;
+                            positions[p] = lx + (shape ? shape.min[0] + c.pos[0] * (shape.max[0] - shape.min[0]) : c.pos[0]) - f.dir[0] * layerInset;
                             positions[p + 1] = py - f.dir[1] * layerInset;
-                            positions[p + 2] = lz + (shape ? shape.min[2] + c.pos[2] * (shape.max[2] - shape.min[2]) + orientation[1] * wallOffset : c.pos[2]) - f.dir[2] * layerInset;
+                            positions[p + 2] = lz + (shape ? shape.min[2] + c.pos[2] * (shape.max[2] - shape.min[2]) : c.pos[2]) - f.dir[2] * layerInset;
                             normals[p] = nx; normals[p + 1] = f.dir[1]; normals[p + 2] = nz;
                             if (renderMode === 'liquid') {
                                 uvs[uv] = waterDepthAt(lx + c.pos[0], y, lz + c.pos[2]);
@@ -1185,6 +1169,7 @@ class World {
             }
         }
 
+        if (torchCells || chunk.torchModels) this.placedTorches.sync(chunk, torchCells);
         if (vertexCount === 0) { storeScratch(); return; }
 
         // Cópia do tamanho exato: a geometria não fica presa ao buffer grande do
@@ -1211,11 +1196,7 @@ class World {
         mesh.position.set(chunk.cx * CS, 0, chunk.cz * CS);
         this.scene.add(mesh);
         chunk.mesh = mesh;
-        if (torchFlameCenters.length) {
-            chunk.flameMesh = new THREE.Mesh(buildTorchFlameGeometry(torchFlameCenters), this.torchFlameMaterial);
-            chunk.flameMesh.position.set(chunk.cx * CS, 0, chunk.cz * CS);
-            this.scene.add(chunk.flameMesh);
-        }
+
     }
 
     refreshChunkDecorations(chunk) {
@@ -1298,7 +1279,7 @@ class World {
                         this.cancelFallingSand(animation.x, animation.targetBlockY, animation.z);
                     }
                 }
-                if (c.flameMesh) { this.scene.remove(c.flameMesh); c.flameMesh.geometry.dispose(); }
+                if (c.torchModels) this.placedTorches.remove(c);
                 if (c.mesh) {
                     this.scene.remove(c.mesh);
                     c.mesh.geometry.dispose();
@@ -1343,7 +1324,7 @@ class World {
         const genDeadline = t0 + FRAME_BUDGET_MS * 0.45;
         const meshDeadline = t0 + FRAME_BUDGET_MS;
         const torchTime = t0 * 0.001;
-        updateWorldLightingEffects(this.torchFlameMaterial, [this.chunkMaterial, this.cutoutMaterial, this.itemCutoutMaterial], torchTime);
+        updateWorldLightingEffects(null, [this.chunkMaterial, this.cutoutMaterial, this.itemCutoutMaterial], torchTime);
         const pcx = floorDiv(px, CHUNK_SIZE), pcz = floorDiv(pz, CHUNK_SIZE);
 
         if (pcx !== this.lastPcx || pcz !== this.lastPcz) {
@@ -6141,6 +6122,7 @@ function animate() {
         hurtEl.style.opacity = GAME_SETTINGS.hurtFlash === 'off' ? '0' : String(hurtFlash);
     }
     world.update(player.pos.x, player.pos.z, {}, dt);
+    world.placedTorches.update(now);
     // Cama que perdeu o chão (o jogador cavou embaixo dela) desaba: as duas
     // metades somem, cai o item e o renascimento que ela guardava se perde.
     const camasSemApoio = world.takeUnsupportedBeds();

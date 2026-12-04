@@ -52,10 +52,12 @@ export function configureTorchFlameAnimation(material) {
 }
 
 export function updateWorldLightingEffects(flameMaterial, flickerMaterials, time) {
-    const flamePulse = 0.95 + 0.05 * Math.sin(time * 9.4);
-    flameMaterial.color.setRGB(flamePulse, flamePulse * 0.96, flamePulse * 0.9);
-    const flameShader = flameMaterial.userData.flameAnimationShader;
-    if (flameShader) flameShader.uniforms.uFlameTime.value = time;
+    if (flameMaterial) {
+        const flamePulse = 0.95 + 0.05 * Math.sin(time * 9.4);
+        flameMaterial.color.setRGB(flamePulse, flamePulse * 0.96, flamePulse * 0.9);
+        const flameShader = flameMaterial.userData.flameAnimationShader;
+        if (flameShader) flameShader.uniforms.uFlameTime.value = time;
+    }
     for (const material of flickerMaterials) {
         const shader = material.userData.torchFlickerShader;
         if (shader) shader.uniforms.uTorchTime.value = time;
