@@ -75,6 +75,19 @@ async def main():
         assert light["neighbor"] == light["cleared"] == light["baseline"], light
         for base, selected in zip(light["baseline"][:3], light["selected"][:3]):
             assert abs(selected - (base + (255 - base) * 0.16)) <= 1, light
+        await guest.close()
+        shader_errors = []
+        host.on("console", lambda msg: shader_errors.append(msg.text) if "Shader Error" in msg.text else None)
+        await host.goto("http://localhost:8000/tools/chuva-textura-preview.html")
+        assert await host.locator("#samples canvas").count() == 8
+        await host.locator("#climate").select_option("night")
+        await host.locator("#density").select_option("2048")
+        await host.wait_for_function("document.querySelector('#stats').textContent.includes('1 chamada')")
+        print("Preview com 2048 gotas:", await host.locator("#stats").inner_text())
+        await host.locator("#density").select_option("0")
+        await host.wait_for_function("document.querySelector('#stats').textContent.includes('0 chamada')")
+        print("Preview sem gotas:", await host.locator("#stats").inner_text())
+        assert not shader_errors, shader_errors
         await browser.close()
 
 

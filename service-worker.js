@@ -25,9 +25,10 @@
 // versões antigas do cache.
 
 const CACHE_PREFIX = 'voxel-sandbox';
-const CACHE_VERSION = 'v29';
+const CACHE_VERSION = 'v30';
 const CACHE_NAME = `${CACHE_PREFIX}-${CACHE_VERSION}`;
 const OFFLINE_DOCUMENT = './index.html';
+const TOOLS_PATH = new URL('./tools/', self.location).pathname;
 
 // O mínimo para não ficar sem nada se o index.html não puder ser lido na
 // instalação (rede caindo no meio, por exemplo). O resto vem da página.
@@ -109,7 +110,8 @@ self.addEventListener('fetch', (event) => {
     // O navegador negocia os trechos da música com o servidor (respostas 206).
     if (request.destination === 'audio' && request.headers.has('range')) return;
 
-    if (request.mode === 'navigate') {
+    // Os previews usam a própria URL no cache, preservando a entrada offline do jogo.
+    if (request.mode === 'navigate' && !url.pathname.startsWith(TOOLS_PATH)) {
         event.respondWith(handleDocument(request));
         return;
     }

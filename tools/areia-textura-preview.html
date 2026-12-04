@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Areia · Texturas do Voxelcraft</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0 auto; padding: 24px; max-width: 980px; background: #19221c; color: #edf0e7; font: 16px/1.5 system-ui,sans-serif }
+  h1 { font-size: 2rem; margin: 0 0 1rem } h2 { font-size: 1.15rem }
+  section { display: flex; flex-wrap: wrap; align-items: start; gap: 16px }
+  figure { margin: 0; padding: 12px; background: #263228; border: 1px solid #526552; max-width: 100% }
+  canvas { display: block; image-rendering: pixelated; max-width: 100%; height: auto }
+  figcaption { margin-top: 6px; color: #d6dece }
+</style>
+<main>
+<h1>Areia</h1>
+<section aria-label="Estudo da textura" id="study"></section>
+<h2>Materiais do terreno</h2>
+<section aria-label="Comparação de materiais" id="materials"></section>
+</main>
+<script type="module">
+import { ID, TILE, TILE_PX } from '../world-catalog.js';
+import { createTilePixelSource } from '../src/textures/block-textures.js';
+import { createTextureTools } from '../src/textures/texture-atlas.js';
+
+const pixel = createTilePixelSource();
+function sample(parent, label, size, displaySize, read) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    canvas.style.width = displaySize + 'px';
+    const ctx = canvas.getContext('2d');
+    const image = ctx.createImageData(size, size);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+        const rgba = read(x, y);
+        if (!rgba) continue;
+        const i = (y * size + x) * 4;
+        image.data.set(rgba, i);
+        image.data[i + 3] = rgba[3] ?? 255;
+    }
+    ctx.putImageData(image, 0, 0);
+    const figure = document.createElement('figure');
+    const caption = document.createElement('figcaption');
+    caption.textContent = label;
+    figure.append(canvas, caption);
+    document.getElementById(parent).append(figure);
+}
+const sand = (x, y) => pixel(TILE.SAND, x % TILE_PX, y % TILE_PX);
+sample('study', 'Tile · 32 × 32', TILE_PX, 192, sand);
+sample('study', 'Mosaico · 6 × 6 blocos', 6 * TILE_PX, 384, sand);
+const icon = createTextureTools().spritePixels('block', ID.SAND);
+sample('study', 'Hotbar · tamanho nativo', icon.length, icon.length, (x, y) => icon[y][x]);
+for (const [label, tile] of [['Areia', TILE.SAND], ['Grama', TILE.GRASS_TOP], ['Terra', TILE.DIRT], ['Água (atlas)', TILE.WATER]]) {
+    sample('materials', label, TILE_PX, 128, (x, y) => pixel(tile, x, y));
+}
+</script>
+</html>
