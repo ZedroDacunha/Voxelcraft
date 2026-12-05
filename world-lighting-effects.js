@@ -1,3 +1,47 @@
+// Temperatura em RGB linear (núcleo #ffcf87, meio #f2994a, borda #a85520).
+// A curva usa o nível interpolado, sem alterar propagação, malhas ou draw calls.
+const WARM_LIGHT_GLSL = `
+vec3 voxelWarmLight(float level) {
+    float t = clamp(level, 0.0, 1.0);
+    vec3 amber = mix(vec3(0.392, 0.091, 0.014), vec3(0.888, 0.319, 0.068), smoothstep(0.0, 0.5, t));
+    vec3 tint = mix(amber, vec3(1.0, 0.624, 0.242), smoothstep(0.5, 1.0, t));
+    return tint * (t * (0.72 + 0.28 * t));
+}
+`;
+
+/** Composição comum a jogador, criaturas e drops. Não altera cor/textura
+ * original nem emissive da chama. Uniforme estável: nenhuma recompilação
+ * ao alternar tocha, armadura ou intensidade da luz. */
+export function configureVoxelObjectLighting(material, uniform, source = material) {
+    const key=source.customProgramCacheKey();
+    // Materiais derivados do terreno não têm os atributos de chunk em
+    // criaturas/itens. Evita declarar duas vezes voxelWarmLight.
+    const fromTerrain=key.startsWith('voxel-terrain-daylight')||key.startsWith('voxel-torch-flicker');
+    const original=fromTerrain ? null : source.onBeforeCompile;
+    material.onBeforeCompile=function(shader,renderer){
+        original?.call(this,shader,renderer);
+        shader.uniforms.uVoxelObjectLight=uniform;
+        shader.fragmentShader=shader.fragmentShader.replace('#include <common>',
+            '#include <common>\nuniform vec2 uVoxelObjectLight;\n'+WARM_LIGHT_GLSL)
+            .replace('#include <color_fragment>',
+            '#include <color_fragment>\nvec3 voxelObjectAlbedo=diffuseColor.rgb;\ndiffuseColor.rgb *= uVoxelObjectLight.x;');
+        if(material.isMeshBasicMaterial){
+            shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',
+                'outgoingLight += voxelObjectAlbedo * (0.86 * voxelWarmLight(uVoxelObjectLight.y));\n#include <opaque_fragment>');
+        }else{
+            shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
+                '#include <emissivemap_fragment>\ntotalEmissiveRadiance += voxelObjectAlbedo * (0.86 * voxelWarmLight(uVoxelObjectLight.y));');
+        }
+    };
+    material.customProgramCacheKey=()=>key+'-voxel-object-light-v2';
+}
+export function voxelObjectMaterial(material) {
+    return material && (material.isMeshLambertMaterial || material.isMeshStandardMaterial ||
+        material.isMeshPhongMaterial || material.isMeshBasicMaterial);
+}
+export function setVoxelObjectLight(uniform, light) {
+    uniform.value.set(0.20+0.80*light.sky,Math.min(1,Math.max(0,light.block)));
+}
 export function configureTorchFlicker(material, skyUniforms) {
     material.onBeforeCompile = shader => {
         shader.uniforms.uTorchTime = { value: 0 };
@@ -24,7 +68,7 @@ export function configureTorchFlicker(material, skyUniforms) {
         }
         shader.fragmentShader = shader.fragmentShader.replace(
             '#include <common>',
-            '#include <common>\nuniform float uTorchTime;\nvarying float vTorchInfluence;\nvarying float vFurnaceFlame;'
+            '#include <common>\nuniform float uTorchTime;\nvarying float vTorchInfluence;\nvarying float vFurnaceFlame;\n'+WARM_LIGHT_GLSL
         );
         shader.fragmentShader = shader.fragmentShader.replace(
             '#include <color_fragment>',
@@ -35,10 +79,10 @@ export function configureTorchFlicker(material, skyUniforms) {
         shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>',
             'vec3 voxelTorchAlbedo = diffuseColor.rgb;\n#include <color_fragment>');
         shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
-            '#include <emissivemap_fragment>\n totalEmissiveRadiance += voxelTorchAlbedo * vec3(1.0, 0.58, 0.26) * (0.82 * vTorchInfluence * torchFlicker);\n totalEmissiveRadiance += voxelTorchAlbedo * (0.48 * vFurnaceFlame * fireMask * firePulse);');
+            '#include <emissivemap_fragment>\n totalEmissiveRadiance += voxelTorchAlbedo * (0.86 * voxelWarmLight(vTorchInfluence * torchFlicker));\n totalEmissiveRadiance += voxelTorchAlbedo * (0.48 * vFurnaceFlame * fireMask * firePulse);');
         material.userData.torchFlickerShader = shader;
     };
-    material.customProgramCacheKey = () => skyUniforms ? 'voxel-terrain-daylight-v3-emission' : 'voxel-torch-flicker-v7-emission';
+    material.customProgramCacheKey = () => skyUniforms ? 'voxel-terrain-daylight-v4-warm' : 'voxel-torch-flicker-v8-warm';
 }
 
 export function configureTorchFlameAnimation(material) {

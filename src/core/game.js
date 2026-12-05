@@ -41,7 +41,8 @@ import { createCreatureSystem } from '../entities/creature-entity.js';
 import { createSheepSystem } from '../entities/sheep-entity.js';
 import { createZombieVisibilitySystem, createZombiePopulationSystem, updateZombiePopulation } from '../entities/zombie-entity.js';
 import { createMesher, sandConnectionMaskAt, configureSandConnection, extractChunkMeshSnapshot, buildChunkMeshBuffers, createChunkMeshQueue, markChunkDirty, compareMeshPriority, MAX_MESH_UPLOADS_PER_FRAME, MESH_UPLOAD_BUDGET_MS } from '../world/world-mesher.js';
-import { rebuildSkyLightColumn, sampleVoxelLight } from '../world/world-lighting.js';
+import { rebuildSkyLightColumn, sampleVoxelLight, samplePlayerLightingAt, smoothPlayerLighting, daylightForObjects } from '../world/world-lighting.js';
+import { createPlayerLighting } from '../player/player-lighting.js';
 import { createFallingBlocksSystem } from '../world/world-falling-blocks.js';
 import { isGravityBlock } from '../world/world-catalog.js';
 import { itemRenderMode } from '../../world-block-icons.js';
@@ -1544,16 +1545,19 @@ function updateContactShadows() {
 }
 
 const sampledObjectLight={sky:0,block:0};
+const voxelLightCell={sky:0,block:0};
 function readObjectLight(x,y,z) {
     if(y<0)return null;
-    if(y>=WORLD_HEIGHT)return {sky:15,block:0};
+    if(y>=WORLD_HEIGHT){voxelLightCell.sky=15;voxelLightCell.block=0;return voxelLightCell;}
     const chunk=world.getChunk(floorDiv(x,CHUNK_SIZE),floorDiv(z,CHUNK_SIZE));
     if(!chunk)return null;
     const i=idx(x-chunk.cx*CHUNK_SIZE,y,z-chunk.cz*CHUNK_SIZE);
-    return {sky:chunk.skyLight[i],block:chunk.blockLight[i]};
+    voxelLightCell.sky=chunk.skyLight[i];voxelLightCell.block=chunk.blockLight[i];
+    return voxelLightCell;
 }
 function lightWorldObject(root,x,y,z) {
     sampleVoxelLight(x,y,z,readObjectLight,sampledObjectLight);
+    sampledObjectLight.sky*=daylightForObjects(worldSky.day);
     updateCreatureVoxelLighting(THREE,root,sampledObjectLight);
 }
 function updateCreatureLightsFromVoxels() {
@@ -1935,6 +1939,8 @@ function initGameplayAssets() {
 // 5C. MÃO EM PRIMEIRA PESSOA
 // =====================================================================
 let handScene, handCamera, handPivot, heldAnchor, handAmbient;
+let playerLighting;
+const playerLight={sky:0,block:0}, playerLightTarget={sky:0,block:0}, playerLightScratch={sky:0,block:0};
 let heldMesh = null, heldFlameMesh = null, heldTorchLight = null, heldTorch = null, heldTorchTP = null, heldId = -1;
 let firstPersonArms;
 const handAnim = createHandAnimation();
@@ -2077,6 +2083,7 @@ function updateHand(dt) {
         Boolean(item && item.sprite?.kind !== 'bed' && itemRenderMode(item) === 'sprite'),
         Boolean(item && HELD_TOOL_KINDS.has(item.sprite?.kind)),
         heldTorchTP);
+    playerLighting.syncHeld(heldId,heldAnchor,playerHeldItem.anchor);
     updateHeldTorchLight();
     const miningNow = Boolean(leftHeld && currentHit && currentHit.y !== 0);
     const phaseBefore = handAnim.phase;
@@ -2150,6 +2157,13 @@ function updateHand(dt) {
         firstPersonCrumbs.update(dt);
     }
     handPivot.scale.setScalar(1);
+}
+
+function updatePlayerVoxelLight(dt, firstPerson) {
+    samplePlayerLightingAt(player.pos.x,player.pos.y,player.pos.z,player.height,player.eye,
+        worldSky.day,firstPerson,readObjectLight,playerLightTarget,playerLightScratch);
+    smoothPlayerLighting(playerLight,playerLightTarget,dt);
+    playerLighting.update(playerLight,heldTorchLight?.intensity??0);
 }
 
 function updateHeldTorchLight() {
@@ -2585,7 +2599,12 @@ function buildInventoryUI() {
         try {
             refreshHeldItem();
             const heldInfo = ITEMS[heldId];
-            renderInventoryPlayer({
+            // A prévia tem iluminação de estúdio; neutraliza apenas o uniforme
+            // dos itens compartilhados durante esta renderização síncrona.
+            const previewLight=playerLighting.uniform.value;
+            const previousSky=previewLight.x,previousBlock=previewLight.y;
+            previewLight.set(1,0);
+            try { renderInventoryPlayer({
                 THREE,
                 renderer,
                 canvas: playerCanvas,
@@ -2598,7 +2617,7 @@ function buildInventoryUI() {
                     isSprite: Boolean(heldInfo && heldInfo.sprite?.kind !== 'bed' && itemRenderMode(heldInfo) === 'sprite'),
                     isTool: Boolean(heldInfo && HELD_TOOL_KINDS.has(heldInfo.sprite?.kind)),
                 } : null,
-            });
+            }); } finally { previewLight.set(previousSky,previousBlock); }
         }
         catch (error) {
             playerCanvas.hidden = true;
@@ -4918,6 +4937,9 @@ async function init() {
     thirdCamera = new THREE.PerspectiveCamera(GAME_SETTINGS.fov, camera.aspect, 0.05, 300);
     playerModel = createPlayerModel(THREE);
     playerArmor = createPlayerArmor(THREE, playerModel, PLAYER_MODEL_HEIGHT/32);
+    playerLighting = createPlayerLighting(THREE);
+    // Antes de clonar braços: todos os materiais de roupa e armadura são os mesmos.
+    playerLighting.prepareModel(playerModel.root);
     playerHeldItem = createPlayerHeldItem(THREE, playerModel.rightArm);
     locomotionRig = rigLocomotion(THREE, playerModel);
     firstPersonBody = createFirstPersonBody(playerModel);
@@ -5126,6 +5148,14 @@ async function init() {
     const extras = [...warmObjects,...commonMaterials,world.chunkMaterial,world.cutoutMaterial,world.water.surfaceMaterial,
         ...tallGrassMaterials.map(material=>({material,isInstancedMesh:true}))];
     refreshHeldItem();
+    const warmItem=ITEMS[heldId];
+    playerHeldItem.update(heldId,heldMesh,heldFlameMesh,
+        Boolean(warmItem && warmItem.sprite?.kind !== 'bed' && itemRenderMode(warmItem) === 'sprite'),
+        Boolean(warmItem && HELD_TOOL_KINDS.has(warmItem.sprite?.kind)),heldTorchTP);
+    playerLighting.syncHeld(heldId,heldAnchor,playerHeldItem.anchor);
+    playerLighting.prepareModel(warmTorch);
+    updateHeldTorchLight();
+    updatePlayerVoxelLight(1,cameraView==='first');
     const passes = [{scene,camera,extras,target:fxaa.renderTarget},
         {scene:handScene,camera:handCamera,extras:[warmTorch,...commonMaterials],target:fxaa.renderTarget}];
     // Bypass pode trocar tone mapping/color space, então aquece também o canvas.
@@ -5961,6 +5991,7 @@ function animate() {
         ? thirdCamera.position.distanceToSquared(camera.position) >= THIRD_PERSON_BODY_MIN_DISTANCE ** 2
         : look.pitch < 0 && !sleep.active && !dead && !pauseMenuShown;
     if (thirdViewActive || playerModel.root.visible) updatePlayerBody(!thirdViewActive);
+    updatePlayerVoxelLight(dt,!thirdViewActive);
     let visualCamera = camera;
     if (!thirdViewActive && !sleep.active && (swimState.blend > 0 || currentEatPose.camNod > 0)) {
         // Só a imagem balança. A câmera original continua nos olhos e é usada

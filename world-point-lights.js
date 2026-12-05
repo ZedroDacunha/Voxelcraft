@@ -4,8 +4,8 @@ import { ID } from './world-catalog.js';
 // Luz do item na mão. A tocha tremula (fogo), a lanterna é firme e alcança mais;
 // `offset` é onde a luz fica no espaço da câmera (na ponta do que se segura).
 export const HELD_LIGHTS = new Map([
-    [ID.TORCH, { color: 0xffb45b, base: 1.05, flicker: 0.12, distance: 7, offset: { x: 0.34, y: -0.25, z: -0.7 } }],
-    [ID.MOFIM_LANTERN, { color: 0xffdc9a, base: 1.2, flicker: 0.03, distance: 9, offset: { x: 0.30, y: -0.30, z: -0.6 } }],
+    [ID.TORCH, { color: 0xffb45b, base: 1.05, flicker: 0.12, distance: 7, offset: { x: 0.40, y: -0.32, z: -0.85 } }],
+    [ID.MOFIM_LANTERN, { color: 0xffdc9a, base: 1.2, flicker: 0.03, distance: 9, offset: { x: 0.36, y: -0.35, z: -0.75 } }],
 ]);
 
 /** Especificação da luz do item segurado, ou `null` se ele não ilumina. */

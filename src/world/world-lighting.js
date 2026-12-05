@@ -59,3 +59,35 @@ export function sampleVoxelLight(x, y, z, read, out = { sky: 0, block: 0 }) {
 export function averageCornerLight(center, sideA, sideB, diagonal, opaqueA, opaqueB) {
     return (center + sideA + sideB + (opaqueA && opaqueB ? 0 : diagonal)) / 60;
 }
+
+/** Amostra o torso/olhos na primeira pessoa e pés/torso/cabeça na terceira.
+ * read, out e scratch são fornecidos pelo chamador e reutilizados por quadro.
+ * Mantém blockLight independente do ciclo solar; níveis continuam em 0..1. */
+export function samplePlayerLightingAt(x,y,z,height,eye,day,firstPerson,read,out,scratch) {
+    sampleVoxelLight(x,y+height*0.55,z,read,scratch);
+    const torsoWeight=firstPerson?0.6:0.55;
+    let sky=scratch.sky*torsoWeight, block=scratch.block*torsoWeight;
+    sampleVoxelLight(x,y+eye,z,read,scratch);
+    const eyeWeight=firstPerson?0.4:0.25;
+    sky+=scratch.sky*eyeWeight;block+=scratch.block*eyeWeight;
+    if(!firstPerson){
+        sampleVoxelLight(x,y+height*0.14,z,read,scratch);
+        sky+=scratch.sky*0.2;block+=scratch.block*0.2;
+    }
+    out.sky=sky*daylightForObjects(day);
+    out.block=block;
+    return out;
+}
+
+/** Lua fornece pequena parcela da luz do céu, nunca da luz artificial. */
+export function daylightForObjects(day) {
+    return 0.18+0.82*Math.min(1,Math.max(0,day));
+}
+
+/** Constante de tempo de 100 ms, independente da taxa de quadros. */
+export function smoothPlayerLighting(current,target,dt) {
+    const a=1-Math.exp(-Math.max(0,dt)*10);
+    current.sky+=(target.sky-current.sky)*a;
+    current.block+=(target.block-current.block)*a;
+    return current;
+}

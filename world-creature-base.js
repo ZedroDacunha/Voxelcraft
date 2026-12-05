@@ -1,3 +1,5 @@
+import { configureVoxelObjectLighting, setVoxelObjectLight, voxelObjectMaterial } from './world-lighting-effects.js';
+
 /**
  * Base das criaturas: o que **todo** bicho do mundo precisa saber.
  *
@@ -387,20 +389,10 @@ export function updateCreatureVoxelLighting(THREE, root, light) {
         state = { uniform: { value: new THREE.Vector2(1,0) }, copies: new Map(), parts: [] };
         objectLightStates.set(root,state);
         const cloneMaterial = source => {
-            if (!source || !(source.isMeshLambertMaterial || source.isMeshStandardMaterial || source.isMeshPhongMaterial)) return source;
+            if (!voxelObjectMaterial(source) || source.isMeshBasicMaterial) return source; // brilho emissivo próprio do Mofim
             if (state.copies.has(source)) return state.copies.get(source);
-            const copy = source.clone(), original = source.onBeforeCompile, key = source.customProgramCacheKey();
-            copy.onBeforeCompile = function(shader, renderer) {
-                original.call(this,shader,renderer);
-                shader.uniforms.uVoxelObjectLight = state.uniform;
-                shader.fragmentShader = shader.fragmentShader.replace('#include <common>',
-                    '#include <common>\nuniform vec2 uVoxelObjectLight;')
-                    .replace('#include <color_fragment>',
-                    '#include <color_fragment>\nvec3 voxelObjectAlbedo=diffuseColor.rgb;\ndiffuseColor.rgb *= uVoxelObjectLight.x;')
-                    .replace('#include <emissivemap_fragment>',
-                    '#include <emissivemap_fragment>\ntotalEmissiveRadiance += voxelObjectAlbedo * vec3(1.0,0.58,0.26) * (0.82*uVoxelObjectLight.y);');
-            };
-            copy.customProgramCacheKey = () => key+'-voxel-object-light-v1';
+            const copy = source.clone();
+            configureVoxelObjectLighting(copy,state.uniform,source);
             state.copies.set(source,copy);
             return copy;
         };
@@ -419,11 +411,10 @@ export function updateCreatureVoxelLighting(THREE, root, light) {
         };
         root.addEventListener('removed', release);
     }
-    state.uniform.value.set(0.24+0.76*light.sky,light.block);
+    setVoxelObjectLight(state.uniform,light);
     for (const [source,copy] of state.copies) {
         copy.color.copy(source.color);
-        copy.emissive.copy(source.emissive);
-        copy.emissiveIntensity=source.emissiveIntensity;
+        if(copy.emissive){copy.emissive.copy(source.emissive);copy.emissiveIntensity=source.emissiveIntensity;}
         copy.opacity=source.opacity;
         if(copy.map!==source.map){copy.map=source.map;copy.needsUpdate=true;}
     }
