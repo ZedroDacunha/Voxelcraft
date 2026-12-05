@@ -14,7 +14,7 @@ import { FACES,faceNaBordaDaCelula } from '../../world-faces.js';
 import { DEFAULT_BLOCK_FACING,isFrontFace,tileForBlockFace } from '../../world-block-orientation.js';
 import { bedShapes,bedPart,bedColor } from '../../world-bed.js';
 import { NO_SHAPES,doorPartShape,variantTile } from './world-geometry.js';
-import { BLOCK_LIGHT_MAX,BLOCK_LIGHT_GAIN } from './world-constants.js';
+import { averageCornerLight } from './world-lighting.js';
 import { createWaterSystemClass } from '../../world-water.js';
 import { acquireMeshScratch,storeMeshScratch,exactMeshBuffer } from '../../world-mesh-buffers.js';
 
@@ -344,18 +344,24 @@ export function buildChunkMeshBuffers(snapshot,scratch={}){
         const level = includeAO
             ? (sideA === 1 && sideB === 1 ? 0 : Math.max(0, 3 - sideA - sideB - cornerOcclusion))
             : 3;
-        const sky = (skyLightAt(baseX, baseY, baseZ) + skyLightAt(baseX + ax, baseY + ay, baseZ + az) +
-            skyLightAt(baseX + bx, baseY + by, baseZ + bz) + skyLightAt(baseX + ax + bx, baseY + ay + by, baseZ + az + bz)) / 60;
-        const local = (blockLightAt(baseX, baseY, baseZ) + blockLightAt(baseX + ax, baseY + ay, baseZ + az) +
-            blockLightAt(baseX + bx, baseY + by, baseZ + bz) + blockLightAt(baseX + ax + bx, baseY + ay + by, baseZ + az + bz)) / 60;
-        const localIllumination = Math.min(BLOCK_LIGHT_MAX, local * BLOCK_LIGHT_GAIN);
-        const illumination = Math.max(0.18 + sky * 0.82, 0.18 + localIllumination * 0.82);
-        const base = (0.58 + level * 0.14) * illumination;
-        const warmth = Math.min(0.3, local * 0.32);
-        shade[0] = base * (1 + warmth);
-        shade[1] = base;
-        shade[2] = base * (1 - warmth * 0.85);
-        shade[3] = local;
+        // A amostra diagonal não atravessa dois vizinhos opacos. O AO
+        // permanece no RGB e na força de emissão interpolada pelo rasterizador.
+        const opaqueA = ambientOcclusionWeight(blockAt(baseX + ax, baseY + ay, baseZ + az)) === 1;
+        const opaqueB = ambientOcclusionWeight(blockAt(baseX + bx, baseY + by, baseZ + bz)) === 1;
+        const sky = averageCornerLight(
+            skyLightAt(baseX, baseY, baseZ), skyLightAt(baseX + ax, baseY + ay, baseZ + az),
+            skyLightAt(baseX + bx, baseY + by, baseZ + bz),
+            skyLightAt(baseX + ax + bx, baseY + ay + by, baseZ + az + bz), opaqueA, opaqueB);
+        const local = averageCornerLight(
+            blockLightAt(baseX, baseY, baseZ), blockLightAt(baseX + ax, baseY + ay, baseZ + az),
+            blockLightAt(baseX + bx, baseY + by, baseZ + bz),
+            blockLightAt(baseX + ax + bx, baseY + ay + by, baseZ + az + bz), opaqueA, opaqueB);
+        const ao = 0.58 + level * 0.14;
+        const base = ao * (0.18 + sky * 0.82);
+        // RGB guarda a luz do céu/AO; o canal artificial separado viaja
+        // no atributo existente, sem aumentar bytes do worker ou da GPU.
+        shade[0] = shade[1] = shade[2] = base;
+        shade[3] = local * ao;
     };
 
     // Buffers de rascunho reaproveitados entre chunks: `growTypedArray` pode

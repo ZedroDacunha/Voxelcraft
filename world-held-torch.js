@@ -809,6 +809,9 @@ function makeSmoke(tex, x, y, z, size, life, height, driftX, driftZ, spin, seed)
 function buildTorch(coalDensity, shape, strips) {
   const group = new THREE.Group();
   const woodMat = matFromSlot(SLOT.WOOD_R, coalDensity);
+  woodMat.emissive = new THREE.Color(0x9b4215);
+  woodMat.emissiveMap = woodMat.map;
+  woodMat.emissiveIntensity = 0.12;
   const bandMat = matFromSlot(SLOT.BAND, coalDensity);
   bandMat.side = THREE.DoubleSide;   // visível de qualquer ângulo da câmera
   // REFLEXO DO FOGO na faixa: brilho quente (emissive) que tremeluz com o fogo —
@@ -950,24 +953,8 @@ function buildTorch(coalDensity, shape, strips) {
     group.add(s.sprite); smoke.push(s);
   }
 
-  // LUZ DO FOGO: pequenos pontos quentes EM CÍRCULO ao redor do carvão (frente,
-  // trás e lateral), iluminando TODAS as faces do bastão + carvão/faixas com luz
-  // quente e trêmula — o fogo iluminando o objeto que ele emana de todos os lados,
-  // não apenas uma face. Todos os pontos tremem com a mesma faixa da chama.
-  const fireLightRing = [];
-  for (let i = 0; i < 3; i++) {
-    const ang = (Math.PI * 2 * i) / 3;          // frente, lateral, trás
-    const light = new THREE.PointLight(0xff8a3a, 0, 5.5, 2);
-    light.position.set(
-      COAL_CX + Math.sin(ang) * 0.28,
-      coalTop - 0.02,
-      COAL_CZ + Math.cos(ang) * 0.28
-    );
-    fireLightRing.push(light);
-    group.add(light);
-  }
-
-  return { group, coal, emberLight: new THREE.PointLight(0xff9a4e, 0, 8, 2), fireLightRing, fire, embers, glows, smoke, bandMat };
+  // A chama, o halo e a brasa emitem cor sem PointLights por modelo.
+  return { group, coal, fire, embers, glows, smoke, bandMat, woodMat };
 }
 
 // ===================== WRAPPERS =====================
@@ -979,10 +966,7 @@ export const HELD_TORCH_POSE = Object.freeze({
     scale: 0.88,
 });
 
-/** Constrói a tocha realista. Retorna o grupo + partes animáveis + luzes.
- *  As luzes (emberLight, fireLightRing) são crianças do grupo (iluminam a tocha
- *  localmente em todas as faces). A iluminação do MUNDO é feita pelo heldTorchLight
- *  existente no game.js. */
+/** Constrói o modelo emissivo, sem luzes anexadas. */
 export function createHeldTorch(THREE_) {
     THREE = THREE_;
     const torch = buildTorch(COAL_DENSITY.COAL_HOT, 'rounded', [
@@ -1062,19 +1046,16 @@ export function updateHeldTorch(torch, now, dt, lit = true) {
             const baseC = s.hot.clone().lerp(s.cool, Math.min(1, p * 0.9));
             s.sprite.material.color.copy(baseC).lerp(fireGlow(), (1 - p) * fireFlick * 0.35);
         });
-        const base = 1.3;
-        torch.emberLight.intensity = base * Math.max(0.7, lightFlick);
         torch.coal.material.emissiveIntensity = (1.2 + 0.9 * fireFlick) + 0.2 * Math.sin(now * 0.012);
         torch.bandMat.emissiveIntensity = 0.32 * fireFlick;
-        const fireI = 0.6 * fireFlick;
-        for (const l of torch.fireLightRing) l.intensity = fireI;
+        torch.woodMat.emissiveIntensity = 0.14 * Math.max(0.7, lightFlick);
     } else {
         torch.fire.forEach(f => { f.sprite.scale.set(0, 0, 1); f.sprite.material.opacity = 0; });
         torch.embers.forEach(e => { e.sprite.material.opacity = 0; });
         torch.glows.forEach(g => { g.sprite.scale.set(0, 0, 1); g.sprite.material.opacity = 0; });
         torch.smoke.forEach(s => { s.sprite.material.opacity = 0; s.sprite.scale.set(0, 0, 1); });
-        torch.emberLight.intensity = 0;
+        torch.coal.material.emissiveIntensity = 0;
         torch.bandMat.emissiveIntensity = 0;
-        for (const l of torch.fireLightRing) l.intensity = 0;
+        torch.woodMat.emissiveIntensity = 0;
     }
 }

@@ -41,7 +41,7 @@ import { createCreatureSystem } from '../entities/creature-entity.js';
 import { createSheepSystem } from '../entities/sheep-entity.js';
 import { createZombieVisibilitySystem, createZombiePopulationSystem, updateZombiePopulation } from '../entities/zombie-entity.js';
 import { createMesher, sandConnectionMaskAt, configureSandConnection, extractChunkMeshSnapshot, buildChunkMeshBuffers, createChunkMeshQueue, markChunkDirty, compareMeshPriority, MAX_MESH_UPLOADS_PER_FRAME, MESH_UPLOAD_BUDGET_MS } from '../world/world-mesher.js';
-import { rebuildSkyLightColumn } from '../world/world-lighting.js';
+import { rebuildSkyLightColumn, sampleVoxelLight } from '../world/world-lighting.js';
 import { createFallingBlocksSystem } from '../world/world-falling-blocks.js';
 import { isGravityBlock } from '../world/world-catalog.js';
 import { itemRenderMode } from '../../world-block-icons.js';
@@ -68,7 +68,8 @@ import { createBreakParticleSystem } from '../../world-break-particles.js';
 import { createFallingLeaves } from '../../world-falling-leaves.js';
 import { InstancedBlockManager, testInstancedMesh } from '../../world-instanced-manager.js';
 import { chunkKey, floorDiv, idx } from '../../world-grid.js';
-import { buildLightRegions } from '../../world-light-region.js';
+import { buildLightRegions, rebuildLocalBlockLight } from '../../world-light-region.js';
+import { updateCreatureVoxelLighting } from '../../world-creature-base.js';
 import {
     CHUNK_SIZE, DEATH_DROP_TTL, MAX_BREATH, MAX_HEALTH, MAX_HUNGER,
     PLAYER_INVENTORY_SIZE, START_TIME, WORLD_HEIGHT,
@@ -126,11 +127,7 @@ import { GRASS_STEP_SAMPLES, STEP_MAX_MOVED, stepDistanceThisFrame, stepPitch } 
 import { advanceGait, createGait, gaitPose } from '../../world-gait.js';
 import { materialSoundName } from '../../world-block-materials.js';
 import { createWaterAudioState, waterSoundFor } from '../../world-water-sounds.js';
-import {
-    LIGHT_POOL_RANGE, LIGHT_POOL_SIZE, MOFIM_PULSE_GAIN, creatureEmitterCandidates,
-    creatureLightPoint, creatureLightsAllowed, emitterIntensity, heldLightFor, heldLightIntensity,
-    pickEmitters,
-} from '../../world-point-lights.js';
+import { createHeldPointLight, updateHeldPointLight } from '../../world-point-lights.js';
 import { damageSoundFor } from '../../world-damage-sounds.js';
 import { createWaterfallSoundState, scanWaterfall, updateWaterfallSound, waterfallGain } from '../../world-waterfall.js';
 import {
@@ -338,6 +335,7 @@ class World {
         });
         this.blockedDirtySize = -1;
         this.lightDirty = new Set();
+        this.localLightDirty = new Map();
         this.lightSourceChunks = new Set();
         this.lastLightMs = 0;
         this.lastMeshMs = 0;
@@ -423,30 +421,78 @@ class World {
         );
         const blockLightRegion = hasExternalBlockEmitter ? blockRegion : region;
         const blockLightRegionIndex = hasExternalBlockEmitter ? blockRegionIndex : regionIndex;
+        const savedBlock = new Map();
+        for (const part of blockLightRegion) {
+            savedBlock.set(part,{values:part.blockLight,changed:part.lightChanged});
+            part.blockLight=new Uint8Array(part.data.length);
+            part.lightChanged=false;
+        }
         for (const part of region) {
             this.lightDirty.delete(part);
-            part.lightChanged = false;
-            let hadBlockLight = false;
-            for (let i = 0; i < part.blockLight.length; i++) {
-                if (part.blockLight[i] !== 0) { hadBlockLight = true; break; }
-            }
-            if (hadBlockLight) {
-                part.blockLight.fill(0);
-                part.lightChanged = true;
-            }
             for (let lx = 0; lx < CHUNK_SIZE; lx++) {
                 for (let lz = 0; lz < CHUNK_SIZE; lz++) this.rebuildSkyLightColumn(part, lx, lz);
             }
         }
         this.propagateLightChannel(region, regionIndex, 'skyLight', false);
+        const skyChanged=new Set(region.filter(part=>part.lightChanged));
+        for(const part of blockLightRegion)part.lightChanged=false;
         if (hasBlockEmitter) this.propagateLightChannel(blockLightRegion, blockLightRegionIndex, 'blockLight', true);
-        for (const part of blockLightRegion) if (part.lightChanged) {
+        for(const part of blockLightRegion){
+            const saved=savedBlock.get(part), next=part.blockLight;
+            part.blockLight=saved.values;
+            if(!regionIndex.has(part)){part.lightChanged=saved.changed;continue;}
+            let differs=false;
+            for(let i=0;i<next.length;i++)if(next[i]!==part.blockLight[i]){differs=true;break;}
+            if(differs)part.blockLight.set(next);
+            part.lightChanged=differs||skyChanged.has(part);
+        }
+        for (const part of region) if (part.lightChanged) {
             this.markChunkDirty(part);
             // A luz na borda é lida também pelas oito malhas vizinhas.
             if(this.meshQueue)for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){
                 if(dx||dz)this.remeshIfReady(part.cx+dx,part.cz+dz);
             }
         }
+    }
+
+    queueLocalLight(x,y,z) {
+        this.localLightDirty.set(`${x},${y},${z}`,{x,y,z});
+    }
+
+    rebuildLocalLight({x,y,z}) {
+        const changed = new Set();
+        const locate = (bx,by,bz) => {
+            if(by<0||by>=WORLD_HEIGHT)return null;
+            return this.getChunk(floorDiv(bx,CHUNK_SIZE),floorDiv(bz,CHUNK_SIZE));
+        };
+        const cellIndex=(c,bx,by,bz)=>idx(bx-c.cx*CHUNK_SIZE,by,bz-c.cz*CHUNK_SIZE);
+        const result=rebuildLocalBlockLight({
+            x,y,z,
+            read:(bx,by,bz)=>{
+                const c=locate(bx,by,bz);if(!c)return null;
+                const i=cellIndex(c,bx,by,bz);
+                return {type:c.data[i],light:c.blockLight[i]};
+            },
+            emission:(type,bx,by,bz)=>type===ID.FURNACE
+                ? (furnaces.get(`${bx},${by},${bz}`)?.burn>0?ACTIVE_FURNACE_LIGHT:0)
+                : (BLOCKS[type]?.light??0),
+            attenuation:type=>type===ID.LEAVES||WaterSystem.isBlock(type)?2:
+                (type===0||BLOCKS[type]?.solid===false?1:0),
+            write:(bx,by,bz,value)=>{
+                const c=locate(bx,by,bz);if(!c)return;
+                c.blockLight[cellIndex(c,bx,by,bz)]=value;
+                changed.add(c);
+                // Apenas vizinhos cujo halo de um voxel contém a célula.
+                const lx=bx-c.cx*CHUNK_SIZE,lz=bz-c.cz*CHUNK_SIZE;
+                const dx=lx===0?-1:lx===CHUNK_SIZE-1?1:0;
+                const dz=lz===0?-1:lz===CHUNK_SIZE-1?1:0;
+                if(dx)changed.add(this.getChunk(c.cx+dx,c.cz));
+                if(dz)changed.add(this.getChunk(c.cx,c.cz+dz));
+                if(dx&&dz)changed.add(this.getChunk(c.cx+dx,c.cz+dz));
+            },
+        });
+        for(const c of changed)if(c)this.markChunkDirty(c,1);
+        return result;
     }
 
     propagateLightChannel(region, regionIndex, channel, seedEmitters) {
@@ -715,7 +761,11 @@ class World {
             const acima = this.getBlock(x, y + 1, z);
             if (isBedBlock(acima)) this.unsupportedBeds.push({ x, y: y + 1, z, type: acima });
         }
-        this.lightDirty.add(chunk);
+        const torchEdit = oldType !== type &&
+            (oldType === 0 || BLOCKS[oldType]?.render === 'torch') &&
+            (type === 0 || BLOCKS[type]?.render === 'torch');
+        if (torchEdit) this.queueLocalLight(x,y,z);
+        else this.lightDirty.add(chunk);
         if (type !== 0 && y > chunk.maxY) chunk.maxY = y;
 
         this.rememberEdit(cx, cz, i, type);
@@ -1053,7 +1103,16 @@ class World {
         // Agrupa alterações do mesmo chunk e limita o custo da propagação por quadro.
         let lightCount = 0;
         this.lastLightMs = 0;
+        // Edições emissivas recebem o orçamento primeiro; não esperam geração.
+        for (const [key,cell] of this.localLightDirty) {
+            this.localLightDirty.delete(key);
+            const lightStart=performance.now();
+            this.rebuildLocalLight(cell);
+            this.lastLightMs+=performance.now()-lightStart;
+            if(++lightCount>=1&&!unlimited)break;
+        }
         for (const chunk of this.lightDirty) {
+            if(lightCount>=1&&!unlimited)break;
             this.lightDirty.delete(chunk);
             const lightStart = performance.now();
             this.rebuildSkyLight(chunk);
@@ -1207,8 +1266,9 @@ function updateFurnaces(dt) {
         }
         if (litChanged) {
             world.refreshLightSourceChunk(chunk.cx, chunk.cz, chunk);
-            world.lightDirty.add(chunk);
-            world.markChunkDirty(chunk);
+            const [x,y,z]=key.split(',').map(Number);
+            world.queueLocalLight(x,y,z);
+            world.markChunkDirty(chunk,1);
         }
     }
 }
@@ -1471,6 +1531,28 @@ function updateContactShadows() {
     contactShadows.update(targets);
 }
 
+const sampledObjectLight={sky:0,block:0};
+function readObjectLight(x,y,z) {
+    if(y<0)return null;
+    if(y>=WORLD_HEIGHT)return {sky:15,block:0};
+    const chunk=world.getChunk(floorDiv(x,CHUNK_SIZE),floorDiv(z,CHUNK_SIZE));
+    if(!chunk)return null;
+    const i=idx(x-chunk.cx*CHUNK_SIZE,y,z-chunk.cz*CHUNK_SIZE);
+    return {sky:chunk.skyLight[i],block:chunk.blockLight[i]};
+}
+function lightWorldObject(root,x,y,z) {
+    sampleVoxelLight(x,y,z,readObjectLight,sampledObjectLight);
+    updateCreatureVoxelLighting(THREE,root,sampledObjectLight);
+}
+function updateCreatureLightsFromVoxels() {
+    for(const system of [creatureSystem,sheepSystem])for(const e of system?.entities??[]){
+        lightWorldObject(e.group,e.x,(e.visualY??e.y)+0.55,e.z);
+    }
+    for(const z of zombiePopulation?.entities??[]){
+        lightWorldObject(z.model.root,z.state.x,z.state.y+0.9,z.state.z);
+    }
+}
+
 function updateItemEntities(dt) {
     const half = ITEM_SIZE / 2;
     _pickupCenter.set(player.pos.x, player.pos.y + 0.9, player.pos.z);
@@ -1542,6 +1624,7 @@ function updateItemEntities(dt) {
             : itemRenderMode(item) === 'sprite' ? (ITEM_SIZE * 1.6) / 2 : ITEM_SIZE / 2;
         e.mesh.position.set(e.pos.x, e.pos.y - half + dropHalfH + Math.sin(e.age * 3 + e.phase) * 0.04, e.pos.z);
         e.mesh.rotation.y = e.age * 1.5 + e.phase;
+        lightWorldObject(e.mesh,e.mesh.position.x,e.mesh.position.y,e.mesh.position.z);
     }
 }
 
@@ -1858,9 +1941,7 @@ function createHand() {
     handCamera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 5);
     handAmbient = new THREE.AmbientLight(0xffffff, 0.75);
     handScene.add(handAmbient);
-    heldTorchLight = new THREE.PointLight(0xffb45b, 0, 7, 2);
-    heldTorchLight.castShadow = false;
-    scene.add(heldTorchLight);
+    heldTorchLight = createHeldPointLight(THREE, scene);
     const dl = new THREE.DirectionalLight(0xffffff, 0.5);
     dl.position.set(0.5, 1, 0.8);
     handScene.add(dl);
@@ -2061,84 +2142,8 @@ function updateHand(dt) {
 
 function updateHeldTorchLight() {
     if (!heldTorchLight || !camera || !world?.water) return;
-    // Tocha e lanterna iluminam na mão; cada uma com sua cor, alcance e tremor
-    // (a chama tremula, o pó do Mofim é firme). Debaixo d'água, nenhuma das duas.
-    const spec = heldLightFor(inventory.slots[selectedSlot]?.id);
-    if (!spec || world.water.headInWater) {
-        heldTorchLight.intensity = 0;
-        return;
-    }
-    heldTorchLight.color.setHex(spec.color);
-    heldTorchLight.distance = spec.distance;
-    heldTorchLight.intensity = heldLightIntensity(spec, performance.now() * 0.001);
-    heldTorchLight.position.set(spec.offset.x, spec.offset.y, spec.offset.z);
-    camera.localToWorld(heldTorchLight.position);
-}
-
-// Fontes de luz reais em volta do jogador: a luz assada por voxel dá o degradê
-// do cômodo, mas não ilumina o Mofim nem os itens no chão. Aqui as duas fontes
-// mais próximas ganham uma PointLight de verdade.
-const emitterCandidates = [];
-function scanNearbyEmitters(center) {
-    emitterCandidates.length = 0;
-    const cx = Math.floor(center.x), cy = Math.floor(center.y), cz = Math.floor(center.z);
-    const yFrom = Math.max(0, cy - 10), yTo = Math.min(WORLD_HEIGHT - 1, cy + 10);
-    for (let x = cx - LIGHT_POOL_RANGE; x <= cx + LIGHT_POOL_RANGE; x++) {
-        for (let z = cz - LIGHT_POOL_RANGE; z <= cz + LIGHT_POOL_RANGE; z++) {
-            for (let y = yFrom; y <= yTo; y++) {
-                const type = world.getBlock(x, y, z);
-                if (!type) continue;
-                const level = BLOCKS[type]?.light ?? 0;
-                if (level > 0) emitterCandidates.push({ x, y, z, level, type });
-            }
-        }
-    }
-    return emitterCandidates;
-}
-
-function updateEmitterLights(now) {
-    if (!emitterLights.length || !camera || !world) return;
-    // A busca em caixa custa ~15 mil leituras de bloco; quatro vezes por segundo
-    // é imperceptível na luz e cabe folgado no quadro.
-    if (now >= emitterScanAt) {
-        emitterScanAt = now + 0.25;
-        activeEmitters = pickEmitters([
-            ...scanNearbyEmitters(camera.position),
-            // O Mofim também é fonte de verdade: a luzinha da antena disputa as
-            // mesmas duas vagas que tochas e fornalhas (nenhuma luz nova na cena).
-            ...creatureEmitterCandidates(
-                creatureSystem?.entities ?? [],
-                { allowed: creatureLightsAllowed(gfx.mode) },
-            ),
-        ], { origin: camera.position });
-    }
-    for (let i = 0; i < emitterLights.length; i++) {
-        const light = emitterLights[i];
-        const emitter = activeEmitters[i];
-        if (!emitter) {
-            light.intensity = 0;
-            continue;
-        }
-        light.color.setHex(emitter.color);
-        // A criatura anda entre varreduras: seguir a posição dela a cada quadro
-        // evita a luz arrastando 250 ms atrás (1,6 bloco no voo de travessia).
-        const ponto = emitter.creature ? creatureLightPoint(emitter.entity) : null;
-        const px = ponto ? ponto.x : emitter.x;
-        const py = ponto ? ponto.y : emitter.y;
-        const pz = ponto ? ponto.z : emitter.z;
-        light.position.set(px, py, pz);
-        // Tremor leve e fora de fase entre as fontes: duas tochas iguais piscando
-        // no mesmo ritmo parecem um só fogo.
-        const tremor = 0.93 + 0.07 * Math.sin(now * 6.7 + i * 2.3);
-        // Criatura: o chilreio incha a luz, e isso tem de aparecer no quadro — a
-        // varredura roda a 4 Hz, então o pulso é recalculado aqui.
-        light.intensity = emitter.creature
-            ? emitterIntensity(
-                emitter.level * (1 + MOFIM_PULSE_GAIN * (emitter.entity?.lightPulse ?? 0)),
-                Math.hypot(px - camera.position.x, py - camera.position.y, pz - camera.position.z),
-            ) * tremor
-            : emitter.intensity * tremor;
-    }
+    updateHeldPointLight(heldTorchLight,camera,inventory.slots[selectedSlot]?.id,
+        world.water.headInWater,performance.now()*0.001);
 }
 
 // =====================================================================
@@ -3063,10 +3068,6 @@ function handleInventoryKey(event) {
 // =====================================================================
 const worldClock = createWorldClock({ dayLength: DAY_LENGTH, initialTime: START_TIME });
 let hemiLight, sunLight;
-// Luz real (PointLight) das fontes próximas: pool fixo, ver updateEmitterLights.
-let emitterLights = [];
-let activeEmitters = [];
-let emitterScanAt = 0;
 
 function updateWorldClock(dt) {
     worldClock.advance(dt);
@@ -4888,17 +4889,6 @@ async function init() {
     sunLight.position.set(10, 20, 10);
     scene.add(sunLight);
 
-    // Luz de verdade das tochas/lanternas próximas. O pool é fixo e entra na
-    // cena **antes** de qualquer material ser compilado: mudar a quantidade de
-    // luzes depois faria o Three recompilar tudo a cada tocha acesa (engasgo).
-    emitterLights = [];
-    for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
-        const light = new THREE.PointLight(0xffc07a, 0, LIGHT_POOL_RANGE, 2);
-        light.castShadow = false;
-        scene.add(light);
-        emitterLights.push(light);
-    }
-
     camera = new THREE.PerspectiveCamera(GAME_SETTINGS.fov, window.innerWidth / window.innerHeight, 0.05, 300);
     scene.add(camera);
     swimCamera = camera.clone(false);
@@ -5825,6 +5815,7 @@ function animate() {
                 PLAYER_RADIUS,
             }, dt, worldSky.day, urlParams.get('zumbiTeste') !== '1');
         }
+        updateCreatureLightsFromVoxels();
         updateContactShadows();
         updateSurvival(dt);
         updateItemEntities(dt);
@@ -5862,7 +5853,7 @@ function animate() {
         }
     }
     updateSky();
-    updateEmitterLights(now * 0.001);
+
     
     // Override da visão embaixo d'água
     if (world.water.headInWater) {

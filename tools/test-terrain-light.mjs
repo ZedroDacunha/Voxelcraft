@@ -47,6 +47,8 @@ export function testTerrainLight() {
         geometry.attributes.torchInfluence.array.fill(1);
         geometry.attributes.torchInfluence.needsUpdate = true;
         const torch = sample();
+        sky.daylight.value = 0;
+        const torchNight = sample();
         face.material = old;
         const oldTorch = sample();
         face.material = lit;
@@ -59,7 +61,7 @@ export function testTerrainLight() {
         const neighbor = sample(8);
         updateBlockSelection(center, null);
         const cleared = sample(24);
-        return { selected, neighbor, cleared, baseline, night, sun, shade, torch, oldTorch, before, after };
+        return { selected, neighbor, cleared, baseline, night, sun, shade, torch, oldTorch, torchNight, before, after };
     } finally {
         old.dispose();
         lit.dispose();

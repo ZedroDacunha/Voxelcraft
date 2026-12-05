@@ -70,7 +70,8 @@ async def main():
         }""")
         print("Iluminação do terreno:", light)
         assert light["before"] == light["after"] == 1, light
-        assert light["night"] == light["baseline"] and light["torch"] == light["oldTorch"], light
+        assert light["night"] == light["baseline"] and light["torch"] == light["oldTorch"] == light["torchNight"], light
+        assert light["torchNight"][0] >= light["torchNight"][2], light
         assert light["sun"][0] > light["baseline"][0] > light["shade"][0], light
         assert light["sun"][2] < light["baseline"][2] < light["shade"][2], light
         assert light["neighbor"] == light["cleared"] == light["baseline"], light
