@@ -1389,7 +1389,7 @@ test('o rebanho não passa de seis no mundo, com o tempo passando', () => {
 
 test('game.js dá velocidade e agachamento à ovelha e liga o golpe nela', () => {
     const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
-    assert.match(source, /sheepSystem\.update\(dt, \{ pos: player\.pos, vel: player\.vel, crouching: isCrouching \}/,
+    assert.match(source, /mobFramePlayer\.pos\s*=\s*player\.pos;\s*mobFramePlayer\.vel\s*=\s*player\.vel;\s*mobFramePlayer\.crouching\s*=\s*isCrouching;[\s\S]*?sheepSystem\.update\(dt,\s*mobFramePlayer,\s*true,\s*sheepFrame\)/,
         'o susto precisa saber a velocidade e se o jogador está agachado');
     assert.match(source, /const golpe = sheepSystem\.hitAt\(camera\.position, creatureAim, \{ \.\.\.aim, damage: hitDamage \}\)/,
         'o golpe do jogador assusta a ovelha');

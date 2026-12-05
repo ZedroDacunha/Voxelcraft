@@ -81,7 +81,7 @@ test('partículas desligadas param quebra, golpe, fumaça de forno, pó e migalh
 });
 
 test('folhas desligadas viram qualidade 0 — o modo sem folhas do sistema', () => {
-    assert.match(game, /quality: GAME_SETTINGS\.leaves === 'off' \? 0 : quality/);
+    assert.match(game, /leavesFrame\.quality\s*=\s*GAME_SETTINGS\.leaves\s*===\s*'off'\s*\?\s*0\s*:\s*quality/);
 });
 
 test('balanço da câmera desligado trava posição, rolagem e mão', () => {
