@@ -8,8 +8,8 @@
 // Os sprites gerais de itens (maçã, carne, lingotes, minérios brutos e os
 // ícones 3D de bloco) são fornecidos por `createTextureTools(THREE)` de
 // `world-textures.js` — re-exportado por `src/textures/texture-atlas.js`, que
-// também monta o atlas. Este módulo concentra as ferramentas; não duplica a
-// rotina de desenho.
+// também monta o atlas. A tocha tem a grade autoral aqui, consumida pelo
+// mesmo atlas, sem duplicar a rotina de desenho.
 //
 // Re-exporta `world-tool-textures.js`:
 //  - `createPickaxeSpritePixels`, `createAxeSpritePixels`,
@@ -45,3 +45,48 @@ export {
     createSwordSpritePixels,
     createShearsSpritePixels,
 } from '../../world-tool-textures.js';
+
+import { CABO_PALETA } from '../../world-tool-textures.js';
+
+// Tocha 16×16: ponta sinuosa, núcleo quente, carvão fissurado entre
+// duas faixas do pavio e haste chanfrada da mesma tábua das ferramentas.
+// O alfabeto térmico é próprio de uma fonte de luz, não da família de metal.
+// Margem de 1 px, alpha binário: nada de halo semitransparente ou AA no sprite.
+export const TORCH_ICON_SIZE = 16;
+export const TORCH_ICON_GRADE = Object.freeze([
+    '................',
+    '........F.......',
+    '.......FG.......',
+    '.....F.FGF......',
+    '.....FGGCGF.....',
+    '.....FGCCGF.....',
+    '.....KEHKEK.....',
+    '.....TBBTTK.....',
+    '......KHEK......',
+    '.....TBTBTK.....',
+    '......Odca......',
+    '......Odba......',
+    '......Odca......',
+    '......Obca......',
+    '.......Oa.......',
+    '................',
+]);
+
+export const TORCH_ICON_PALETTE = Object.freeze({
+    ...CABO_PALETA,
+    O: Object.freeze([59, 40, 25]),     // contorno madeira tingido
+    K: Object.freeze([43, 36, 34]),     // crosta de carvão
+    E: Object.freeze([232, 93, 26]),    // fissura de brasa
+    H: Object.freeze([255, 140, 36]),   // brasa viva
+    T: Object.freeze([79, 53, 40]),     // faixa carbonizada
+    B: Object.freeze([139, 92, 58]),    // luz no tecido/resina
+    F: Object.freeze([242, 106, 27]),   // âmbar externo
+    G: Object.freeze([255, 184, 51]),   // corpo dourado
+    C: Object.freeze([255, 242, 166]),  // núcleo creme
+});
+
+/** RGB por célula ou null (alpha zero). Sem DOM, ruído ou estado mutável. */
+export function createTorchSpritePixels() {
+    return TORCH_ICON_GRADE.map(row => [...row].map(symbol =>
+        symbol === '.' ? null : [...TORCH_ICON_PALETTE[symbol]]));
+}

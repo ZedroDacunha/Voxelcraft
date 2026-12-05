@@ -2143,11 +2143,8 @@ function refreshHeldItem() {
         const px = 0.034;
         const key = 'spr' + id;
         if (!heldGeoCache[key]) {
-            let pixels = spritePixels(item.sprite.kind, item.sprite.mat);
-            if (item.sprite.kind === 'torch') {
-                pixels = pixels.map(row => row.slice());
-                for (let y = 0; y <= 7; y++) pixels[y].fill(null);
-            }
+            // A tocha 3D retorna antes deste caminho de sprites.
+            const pixels = spritePixels(item.sprite.kind, item.sprite.mat);
             heldGeoCache[key] = buildSpriteGeo(pixels, px, px);
         }
         heldMesh = new THREE.Mesh(heldGeoCache[key], spriteMaterial);

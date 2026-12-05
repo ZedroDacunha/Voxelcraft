@@ -20,6 +20,7 @@ import {
     createShovelSpritePixels,
     createSwordSpritePixels,
 } from './world-tool-textures.js';
+import { createTorchSpritePixels } from './src/textures/item-textures.js';
 
 /**
  * A pedra: mancha em faixas (estrato), grão fino e um respingo aqui e ali.
@@ -569,6 +570,7 @@ export function createTextureTools(THREE) {
     function spritePixels(kind, mat) {
         const key = kind + ':' + mat;
         if (spriteCache[key]) return spriteCache[key];
+        if (kind === 'torch') return (spriteCache[key] = createTorchSpritePixels());
         // Bloco na barra/inventário: cubo isométrico de 32×32 (ver world-block-icons.js).
         if (kind === 'block') {
             const bloco = BLOCKS[Number(mat)];
@@ -592,21 +594,6 @@ export function createTextureTools(THREE) {
         if (mineralSprite) return (spriteCache[key] = mineralSprite);
         const g = Array.from({ length: 16 }, () => Array(16).fill(null));
         const put = (x, y, c) => { if (x >= 0 && x < 16 && y >= 0 && y < 16) g[y][x] = c; };
-    
-        if (kind === 'torch') {
-            for (let y = 0; y < 16; y++) {
-                if (y <= 7) {
-                    const spread = y < 3 ? 1 : y < 6 ? 2 : 3;
-                    for (let x = 8 - spread; x <= 8 + spread; x++) {
-                        const color = y < 2 ? [230, 48, 28] : y < 4 ? [255, 126, 20] : y < 7 ? [255, 218, 52] : [255, 248, 210];
-                        if ((x + y) % 4 !== 0) put(x, y, color);
-                    }
-                } else if (y >= 7) {
-                    for (let x = 7; x <= 9; x++) put(x, y, x === 7 ? [91, 56, 30] : x === 8 ? [145, 91, 47] : [104, 65, 35]);
-                }
-            }
-            return (spriteCache[key] = g);
-        }
     
         if (kind === 'door') {
             // Sem este caso o item porta ficava com o ícone vazio, porque o
