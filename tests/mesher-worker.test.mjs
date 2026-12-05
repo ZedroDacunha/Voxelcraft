@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
-import { ID } from '../world-catalog.js';
+import { ID,BLOCKS } from '../world-catalog.js';
+import { createFallingBlocksSystem } from '../src/world/world-falling-blocks.js';
 import {CHUNK_SIZE as S,WORLD_HEIGHT as H} from '../world-save-settings.js';
 import {extractChunkMeshSnapshot,buildChunkMeshBuffers,meshSnapshotTransfers,meshResultTransfers,createChunkMeshQueue,markChunkDirty,compareMeshPriority} from '../src/world/world-mesher.js';
 import {updateChunkGeometry} from '../world-mesh-buffers.js';
@@ -70,4 +71,24 @@ test('resposta em voo não reaplica revisão já construída por interação ime
     assert.equal(a.q.drain(0,0),0);assert.equal(a.dirty.size,0);
     markChunkDirty(a.dirty,c);a.q.dispatch(c,snapshot(c));a.reply();c.appliedMeshRevision=c.revision;
     a.dirty.clear();assert.equal(a.q.drain(0,0),0);assert.equal(a.dirty.size,0);
+});
+
+test('handoff granular adia visibilidade e física até a revisão da origem, mantém pouso até revisão final',()=>{
+    let now=0;const cells=new Map([['0,0,0',ID.STONE],['0,3,0',ID.SAND]]),callbacks=[];
+    const scene=new THREE.Scene(),geometry=new THREE.BoxGeometry(1,1,1),material=new THREE.MeshBasicMaterial();
+    const key=(x,y,z)=>[x,y,z].join(',');
+    const world={scene,getBlock:(x,y,z)=>cells.get(key(x,y,z))??0,
+        setBlock(x,y,z,id){cells.set(key(x,y,z),id);return true;}};
+    const falling=createFallingBlocksSystem({BLOCKS,ID,WORLD_HEIGHT:H,THREE,buildCubeGeo:()=>geometry,material,
+        now:()=>now,remesh:(w,x,y,z,done)=>{callbacks.push(done);return true;}});
+    falling.scheduleGravityCheck(world,0,3,0);
+    now=100;falling.update(world,.1);
+    assert.equal(falling.activeCount,1);const b=falling._falling[0],mesh=b.mesh;
+    assert.equal(mesh.visible,false);assert.equal(b.center,3.5);
+    falling.update(world,.1);assert.equal(b.center,3.5);
+    callbacks.shift()(true);assert.equal(mesh.visible,true);
+    for(let i=0;i<30&&falling.activeCount;i++){now+=50;falling.update(world,.05);}
+    assert.equal(falling.activeCount,0);assert.equal(world.getBlock(0,1,0),ID.SAND);
+    assert.equal(mesh.parent,scene);assert.equal(callbacks.length,1);
+    callbacks.shift()(true);assert.equal(mesh.parent,null);falling.dispose(world);material.dispose();
 });

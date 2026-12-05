@@ -330,6 +330,7 @@ class World {
         this.edits = new Map();
         this.blockFacings = new BlockFacingStore();
         this.dirty = new Set();
+        this.granularMeshHandoffs=new Map();
         this.meshQueue=createChunkMeshQueue({
             current:c=>this.getChunk(c.cx,c.cz)===c,
             redirty:c=>{if(c.appliedMeshRevision!==(c.revision??0)){this.dirty.add(c);this.blockedDirtySize=-1;}},
@@ -366,7 +367,7 @@ class World {
                 { count: 4 + Math.round(8 * strength), speed: 0.5 + strength, impact: true }),
             onWaterEntry: (w, x, y, z) => breakParticles.spawn(x + 0.5, y, z + 0.5, null,
                 { color: 0x9bcbd8, count: 4, spread: 0.45, speed: 0.35 }),
-            remesh: (w, x, y, z) => this.remeshGranular(x, z),
+            remesh: (w, x, y, z, done) => this.requestGranularMesh(x,z,done),
             sampleLight: (w, x, y, z, mesh) => {
                 const c = this.getChunk(floorDiv(x, CHUNK_SIZE), floorDiv(z, CHUNK_SIZE));
                 if (!c) return;
@@ -729,7 +730,7 @@ class World {
         if (edgeX && edgeZ) this.remeshIfReady(cx + edgeX, cz + edgeZ);
         // A alteração de areia é visualmente atômica também nas diagonais.
         // A queda usa a mesma rotina; chunks já atualizados saem de dirty.
-        if(!this.meshQueue?.available && this.sandConnectionMaskAt && oldType!==type && (oldType===ID.SAND||type===ID.SAND)) this.remeshGranular(x,z);
+        if(!this.meshQueue && this.sandConnectionMaskAt && oldType!==type && (oldType===ID.SAND||type===ID.SAND)) this.remeshGranular(x,z);
         return true;
     }
 
@@ -744,7 +745,34 @@ class World {
         return perdidas;
     }
 
-    // Reconstrói a malha visível no mesmo frame da troca entidade/voxel.
+    // Handoff: o mesh dinâmico só troca de visibilidade quando a revisão
+    // estática correspondente chega. Também funciona no fallback orçado.
+    requestGranularMesh(x,z,done) {
+        const c=this.getChunk(floorDiv(x,CHUNK_SIZE),floorDiv(z,CHUNK_SIZE));
+        if(!this.meshQueue){this.remeshGranular(x,z);return false;}
+        if(!c?.mesh)return false;
+        if(c.appliedMeshRevision===(c.revision??0))return false;
+        c.meshPriority=Math.max(c.meshPriority??0,1);
+        this.dirty.add(c);this.blockedDirtySize=-1;
+        let pending=this.granularMeshHandoffs.get(c);
+        if(!pending){pending=[];this.granularMeshHandoffs.set(c,pending);}
+        pending.push({revision:c.revision??0,done});
+        return true;
+    }
+
+    finishGranularHandoffs(chunk,revision,visible=true) {
+        const pending=this.granularMeshHandoffs?.get(chunk);
+        if(!pending)return;
+        let count=0;
+        for(const item of pending){
+            if(item.revision<=revision)item.done?.(visible);
+            else pending[count++]=item;
+        }
+        pending.length=count;
+        if(!count)this.granularMeshHandoffs.delete(chunk);
+    }
+
+    // Caminho imediato legado para fixtures e clientes sem fila instalada.
     remeshGranular(x, z) {
         const cx = floorDiv(x, CHUNK_SIZE), cz = floorDiv(z, CHUNK_SIZE);
         const lx = x - cx * CHUNK_SIZE, lz = z - cz * CHUNK_SIZE;
@@ -875,14 +903,16 @@ class World {
         if(result.torchCells||chunk.torchModels)this.placedTorches.sync(chunk,result.torchCells);
         if(!result.vertexCount){
             if(chunk.mesh){this.scene.remove(chunk.mesh);chunk.mesh.geometry.dispose();chunk.mesh=null;}
+            this.finishGranularHandoffs(chunk,result.revision);
             return;
         }
         const geo=updateChunkGeometry(THREE,chunk.mesh?.geometry,result);
-        if(chunk.mesh){chunk.mesh.geometry=geo;return;}
+        if(chunk.mesh){chunk.mesh.geometry=geo;this.finishGranularHandoffs(chunk,result.revision);return;}
         const mesh=new THREE.Mesh(geo,[this.chunkMaterial,this.cutoutMaterial,this.water.surfaceMaterial]);
         mesh.position.set(chunk.cx*CHUNK_SIZE,0,chunk.cz*CHUNK_SIZE);
         mesh.matrixAutoUpdate=false;mesh.updateMatrix();
         this.scene.add(mesh);chunk.mesh=mesh;
+        this.finishGranularHandoffs(chunk,result.revision);
     }
 
     refreshChunkDecorations(chunk) {
@@ -973,6 +1003,7 @@ class World {
                 this.decorationsByChunk.delete(key);
                 this.blockedDirtySize = -1;
                 this.dirty.delete(c);
+                this.finishGranularHandoffs(c,Infinity,false);
                 this.lightDirty.delete(c);
                 this.lightSourceChunks.delete(key);
                 if (this.lastChunk === c) this.lastChunk = null;
@@ -1049,7 +1080,7 @@ class World {
             const cand = [];
             for (const c of this.dirty) {
                 const d = Math.max(Math.abs(c.cx - pcx), Math.abs(c.cz - pcz));
-                if (d > RENDER_DISTANCE || !this.hasAllNeighbors(c)) continue;
+                if ((d > RENDER_DISTANCE && !(c.meshPriority>=1&&c.mesh)) || (!this.hasAllNeighbors(c)&&!(c.meshPriority>=1&&c.mesh))) continue;
                 cand.push({ c, d: (c.cx - pcx) ** 2 + (c.cz - pcz) ** 2 });
             }
             this.blockedDirtySize = cand.length ? -1 : this.dirty.size;

@@ -15,6 +15,7 @@ export function createFallingBlocksSystem({
     sampleLight = () => {}, now = () => performance.now(),
 }) {
     const queue = [], queued = new Set(), falling = [], pool = [], geometries = new Map();
+    const pendingVisual = new Set();
     const isGravityBlock = type => BLOCKS[type]?.hasGravity === true;
     const canFallThrough = type => type === 0 || BLOCKS[type]?.render === 'liquid';
     function isSolidSupport(type) {
@@ -40,11 +41,14 @@ export function createFallingBlocksSystem({
         if (!geo) { geo = buildCubeGeo(BLOCKS[type].tiles, 1); geometries.set(type, geo); }
         const mesh = pool.pop() ?? new THREE.Mesh(geo, material?.clone?.() ?? material);
         mesh.geometry = geo;
+        mesh.visible=true;
         mesh.scale.set(1, 1, 1);
         mesh.rotation.set(0, 0, 0);
         return mesh;
     }
     function release(world, b) {
+        pendingVisual.delete(b);
+        b.waitingForMesh=false;
         if (b.mesh) { world.scene?.remove(b.mesh); pool.push(b.mesh); b.mesh = null; }
     }
     function startFall(world, cell) {
@@ -55,7 +59,13 @@ export function createFallingBlocksSystem({
         const b = { x, z, type, originY: y, cellY: y, center: y + 0.5, vy: 0,
             age: 0, settle: 0, landing: false, wet: false, mesh };
         falling.push(b);
-        remesh(world, x, y, z);
+        // Se a origem ainda está na malha antiga, aguarda a troca antes de
+        // mostrar ou mover a entidade. Sem worker/mesh, segue imediatamente.
+        b.waitingForMesh=remesh(world,x,y,z,visible=>{
+            b.waitingForMesh=false;
+            if(b.mesh&&!b.committed)b.mesh.visible=visible!==false;
+        })===true;
+        if(b.waitingForMesh&&b.mesh)b.mesh.visible=false;
         scheduleGravityCheck(world, x, y + 1, z, GRAVITY_TICK_MS);
         return true;
     }
@@ -73,8 +83,13 @@ export function createFallingBlocksSystem({
             || !world.setBlock(b.x, y, b.z, b.type)) { drop(world, b, y); return; }
         onLanded(world, b.x, y, b.z, b.type);
         if (effects && !b.landing) impact(world, b);
-        remesh(world, b.x, y, b.z);
-        release(world, b);
+        b.committed=true;
+        // A entidade pousada permanece até o voxel estático entrar na cena.
+        // Um save pode assentar enquanto a origem ainda aguarda: nesse caso
+        // a malha escondida nunca é revelada pelo callback antigo.
+        const deferred=remesh(world,b.x,y,b.z,()=>release(world,b))===true;
+        if(deferred&&b.mesh)pendingVisual.add(b);
+        else release(world,b);
     }
     function impact(world, b) {
         const height = Math.max(0, b.originY - b.cellY);
@@ -100,6 +115,7 @@ export function createFallingBlocksSystem({
         sampleLight(world, b.x, Math.max(0, Math.min(WORLD_HEIGHT - 1, Math.floor(b.center))), b.z, mesh);
     }
     function advance(world, b, dt) {
+        if(b.waitingForMesh)return false;
         b.age += dt;
         if (b.landing) {
             if (!canFallThrough(world.getBlock(b.x, b.cellY, b.z))) { drop(world, b, b.cellY); return true; }
@@ -139,7 +155,7 @@ export function createFallingBlocksSystem({
         if (!(dt > 0)) return;
         const t = now();
         let starts = 0;
-        for (let i = 0; i < queue.length && starts < GRAVITY_STARTS_PER_TICK && falling.length < MAX_FALLING_BLOCKS;) {
+        for (let i = 0; i < queue.length && starts < GRAVITY_STARTS_PER_TICK && falling.length + pendingVisual.size < MAX_FALLING_BLOCKS;) {
             const c = queue[i];
             if (c.due > t) { i++; continue; }
             queue.splice(i, 1); queued.delete(c.key);
@@ -169,6 +185,7 @@ export function createFallingBlocksSystem({
     }
     function dispose(world) {
         for (const b of falling) release(world, b);
+        for(const b of pendingVisual)release(world,b);
         falling.length = queue.length = 0; queued.clear();
         for (const mesh of pool) if (mesh.material !== material) mesh.material?.dispose?.();
         pool.length = 0;
