@@ -63,3 +63,11 @@ test('geometria reutilizada, drawRange e limites só dos vértices vivos; cresce
     const larger=updateChunkGeometry(THREE,g,buildChunkMeshBuffers(snapshot(c)));
     assert.notEqual(larger,g);assert.equal(disposed,1);larger.dispose();
 });
+
+test('resposta em voo não reaplica revisão já construída por interação imediata',()=>{
+    const a=fake(),c=chunk();a.live.add(c);
+    a.q.dispatch(c,snapshot(c));c.appliedMeshRevision=c.revision;a.reply();
+    assert.equal(a.q.drain(0,0),0);assert.equal(a.dirty.size,0);
+    markChunkDirty(a.dirty,c);a.q.dispatch(c,snapshot(c));a.reply();c.appliedMeshRevision=c.revision;
+    a.dirty.clear();assert.equal(a.q.drain(0,0),0);assert.equal(a.dirty.size,0);
+});

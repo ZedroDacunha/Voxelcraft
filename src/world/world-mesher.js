@@ -516,7 +516,7 @@ export function createChunkMeshQueue({workerFactory=()=>new Worker(new URL('./wo
     current,redirty,apply,now=()=>performance.now()}){
     let worker=null,inflight=null,nextId=1;
     const ready=[];
-    function valid(job){return current(job.chunk)&&job.revision===(job.chunk.revision??0);}
+    function valid(job){return current(job.chunk)&&job.revision===(job.chunk.revision??0)&&job.chunk.appliedMeshRevision!==job.revision;}
     function fail(event){
         event?.preventDefault?.();
         worker?.terminate();worker=null;
@@ -532,7 +532,7 @@ export function createChunkMeshQueue({workerFactory=()=>new Worker(new URL('./wo
             if(data.error||!data.result||data.result.revision!==inflight.revision){fail();return;}
             const job=inflight;inflight=null;
             if(valid(job)){job.result=data.result;ready.push(job);}
-            else if(current(job.chunk))redirty(job.chunk);
+            else if(current(job.chunk)&&job.chunk.appliedMeshRevision!==(job.chunk.revision??0))redirty(job.chunk);
         };
         worker.onerror=fail;worker.onmessageerror=fail;
     }catch{fail();}
@@ -551,7 +551,7 @@ export function createChunkMeshQueue({workerFactory=()=>new Worker(new URL('./wo
             if(ready.length>1)ready.sort((a,b)=>compareMeshPriority(a.chunk,b.chunk,pcx,pcz));
             while(ready.length&&count<max&&now()-start<budget){
                 const job=ready.shift();
-                if(!valid(job)){if(current(job.chunk))redirty(job.chunk);continue;}
+                if(!valid(job)){if(current(job.chunk)&&job.chunk.appliedMeshRevision!==(job.chunk.revision??0))redirty(job.chunk);continue;}
                 apply(job.chunk,job.result);count++;
             }
             return count;

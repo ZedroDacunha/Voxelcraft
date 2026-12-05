@@ -3,7 +3,7 @@ import { createFirstPersonBody } from '../player/player-first-person-body.js';
 import { openDatabase as dbOpen, storeRequest as dbRun } from '../../world-storage.js';
 import { clamp01, hash2, mulberry32, Noise2D, smoothstep } from '../../world-math.js';
 import {
-    ATLAS_UV_PAD_PX, BLOCKS, FUEL, ID, ITEMS, atlasUV, matchRecipe, RECIPES, SMELT, TILE, TILE_PX,
+    ATLAS_UV_PAD_PX, BLOCKS, FUEL, ID, ITEMS, atlasUV, matchRecipe, RECIPES, SMELT, TILE_PX,
 } from '../world/world-catalog.js';
 import { findSpawn, TerrainGenerator } from '../../world-terrain.js';
 import { createTerrainWorkerSource } from '../../world-terrain-worker.js';
@@ -864,6 +864,9 @@ class World {
         this.refreshChunkDecorations(chunk);
         const result=buildChunkMeshBuffers(this.snapshotChunk(chunk),this.meshScratch);
         this.applyChunkMesh(chunk,result);
+        // Decorações podem corrigir voxels durante o build. O snapshot já
+        // inclui essas correções; não repetir a mesma revisão.
+        if(chunk.revision===result.revision)this.dirty.delete(chunk);
     }
 
     applyChunkMesh(chunk,result) {
@@ -1027,10 +1030,11 @@ class World {
             if (++lightCount >= 1 && !unlimited) break;
         }
 
+        this.lastMeshMs=0;
         const uploadStart=performance.now();
         // Prioridade de edição direta: no próximo quadro usa o núcleo puro
         // local, sem aguardar um job distante. Conta no mesmo teto de uploads.
-        if(this.meshQueue?.available){
+        if(this.meshQueue){
             let urgent=null;
             for(const c of this.dirty)if(c.meshPriority>=2&&(!urgent||compareMeshPriority(c,urgent,pcx,pcz)<0))urgent=c;
             if(urgent){this.meshChunk(urgent);this.frameMesh++;}
@@ -1038,6 +1042,7 @@ class World {
                 Math.max(0,MESH_UPLOAD_BUDGET_MS-(performance.now()-uploadStart)));
         }
 
+        this.lastMeshMs+=performance.now()-uploadStart;
         // Só dorme quando a busca completa não encontrou trabalho. Inserções
         // aumentam o tamanho; remoções, troca de centro e geração invalidam.
         if (this.dirty.size && this.dirty.size !== this.blockedDirtySize && (!this.meshQueue?.available||this.meshQueue.canDispatch)) {
@@ -1050,7 +1055,6 @@ class World {
             this.blockedDirtySize = cand.length ? -1 : this.dirty.size;
             if (cand.length > 1) cand.sort((a, b) => (b.c.meshPriority??0)-(a.c.meshPriority??0)||a.d-b.d);
             let n = 0;
-            this.lastMeshMs = 0;
             for (; n < cand.length && (unlimited || performance.now() < meshDeadline); n++) {
                 const meshStart=performance.now(),c=cand[n].c;
                 if(this.meshQueue?.available){
@@ -1065,8 +1069,6 @@ class World {
                 }
                 this.lastMeshMs+=performance.now()-meshStart;
             }
-        } else {
-            this.lastMeshMs = 0;
         }
     }
 }
