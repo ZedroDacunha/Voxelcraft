@@ -91,6 +91,15 @@ async def main():
             assert rain[key]["calls"] == 1 and rain[key]["triangles"] == triangles and rain[key]["lit"] > 0, rain
         for key in ["minimum", "cave"]:
             assert rain[key] == {"calls": 0, "triangles": 0, "lit": 0}, rain
+        fxaa = await host.evaluate("""async () => {
+            const { testFXAARender } = await import('/tools/test-fxaa-render.mjs');
+            return testFXAARender();
+        }""")
+        print("FXAA em WebGL:", fxaa, flush=True)
+        assert fxaa["before"]["calls"] == 1 and fxaa["after"]["calls"] == 2, fxaa
+        assert fxaa["before"]["edge"] == 0 and fxaa["after"]["edge"] > 10, fxaa
+        assert all(fxaa[key]["error"] == 0 for key in fxaa), fxaa
+        assert all(abs(a-b) <= 2 for a,b in zip(fxaa["directColor"]["center"],fxaa["filteredColor"]["center"])), fxaa
         await guest.close()
         shader_errors = []
         host.on("console", lambda msg: shader_errors.append(msg.text) if "Shader Error" in msg.text else None)

@@ -18,10 +18,8 @@ export function createWorldGraphicsQuality({ max, min = 0.5, notify = () => {} }
     function setScale(value) {
         state.scale = Math.max(state.min, Math.min(state.max, value));
         state.pending = state.scale;
-        if (QUALITY_MODES[qualityIndex] === 'auto') {
-            if (state.scale <= state.min + 1e-6) state.fxaaEmergency = true;
-            else if (state.scale >= state.min + .15 - 1e-6) state.fxaaEmergency = false;
-        }
+        if (QUALITY_MODES[qualityIndex] === 'auto' && state.scale > state.min + 1e-6 &&
+            state.scale >= Math.min(state.max, state.min + .15) - 1e-6) state.fxaaEmergency = false;
     }
 
     function adapt(fpsNow, cpuMs, isHidden = false) {
@@ -39,18 +37,23 @@ export function createWorldGraphicsQuality({ max, min = 0.5, notify = () => {} }
         }
 
         const gpuBound = cpuMs < 0.6 * 1000 / Math.max(fpsNow, 1);
-        if (fpsNow < 55 && state.scale > state.min && gpuBound) {
+        if (fpsNow < 55 && gpuBound) {
             state.fast = 0;
             if (++state.slow >= 2) {
                 state.slow = 0;
-                state.lastFps = fpsNow;
-                setScale(state.scale - 0.15);
+                if (state.scale > state.min) {
+                    state.lastFps = fpsNow;
+                    setScale(state.scale - 0.15);
+                }
+                // Inclusive quando o DPR máximo do aparelho já é o piso.
+                if (state.scale <= state.min + 1e-6) state.fxaaEmergency = true;
             }
-        } else if (fpsNow >= 58 && state.scale < state.max) {
+        } else if (fpsNow >= 58 && (state.scale < state.max || state.fxaaEmergency)) {
             state.slow = 0;
             if (++state.fast >= 8) {
                 state.fast = 0;
-                setScale(state.scale + 0.1);
+                if (state.scale < state.max) setScale(state.scale + 0.1);
+                else state.fxaaEmergency = false;
             }
         } else {
             state.slow = 0;

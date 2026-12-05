@@ -6138,9 +6138,10 @@ function animate() {
     if (perf.t >= 1) {
         perf.avg = perf.sum / perf.frames; perf.worstShown = perf.worst;
         perf.fps = perf.frames / perf.t;
+        const fxaaWasAllowed = gfx.fxaaAllowed;
         gfx.adapt(perf.fps, perf.avg, document.hidden);
-        // Pode haver emergência mesmo sem mudança de escala (sem ganho de FPS).
-        if (!gfx.fxaaAllowed) syncFXAA();
+        // Em um aparelho no piso, o FXAA pode mudar sem mudar o buffer.
+        if (fxaaWasAllowed !== gfx.fxaaAllowed) syncFXAA();
         perf.t = 0; perf.frames = 0; perf.sum = 0; perf.worst = 0;
     }
 }

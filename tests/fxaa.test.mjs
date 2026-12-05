@@ -118,3 +118,13 @@ test('jogo e panorama usam o mesmo pipeline, resolução fixa e mão preservadas
     assert.match(menu,/fxaa\.begin\(\);\s*renderer\.render\(scene, camera\);\s*fxaa\.end\(\);/);
     assert.match(menu,/function stop\(\) \{\s*fxaa\.dispose\(\)/);
 });
+
+test('emergência também funciona com DPR no piso e sem redimensionar',()=>{
+    const q=createWorldGraphicsQuality({max:.5,min:.5});
+    assert.equal(q.fxaaAllowed,true);
+    q.adapt(30,1);q.adapt(30,1);
+    assert.equal(q.fxaaAllowed,false);assert.equal(q.consumePending(),null);
+    for(let i=0;i<8;i++)q.adapt(60,1);
+    assert.equal(q.fxaaAllowed,true);assert.equal(q.consumePending(),null);
+    q.setMode('auto');assert.equal(q.fxaaAllowed,true);
+});
