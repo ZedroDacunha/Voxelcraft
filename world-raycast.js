@@ -3,7 +3,7 @@ export function raycastVoxels(origin, direction, maxDist, {
     getBlock,
     isIgnoredBlock = () => false,
     maxSteps = 128,
-}) {
+}, out = null) {
     let x = Math.floor(origin.x), y = Math.floor(origin.y), z = Math.floor(origin.z);
     const sx = direction.x > 0 ? 1 : -1;
     const sy = direction.y > 0 ? 1 : -1;
@@ -19,7 +19,9 @@ export function raycastVoxels(origin, direction, maxDist, {
     for (let step = 0; step < maxSteps && distance <= maxDist; step++) {
         const type = getBlock(x, y, z);
         if (type !== 0 && !isIgnoredBlock(type, x, y, z)) {
-            return { x, y, z, nx, ny, nz, type, dist: distance };
+            if(!out)return { x, y, z, nx, ny, nz, type, dist: distance };
+            out.x=x;out.y=y;out.z=z;out.nx=nx;out.ny=ny;out.nz=nz;out.type=type;out.dist=distance;
+            return out;
         }
 
         if (tmx < tmy && tmx < tmz) {

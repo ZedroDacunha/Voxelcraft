@@ -1,4 +1,4 @@
-import { configureVoxelObjectLighting, setVoxelObjectLight, voxelObjectMaterial } from './world-lighting-effects.js';
+import { configureVoxelObjectLighting, setVoxelObjectLight, voxelObjectMaterial, syncVoxelMaterialMap } from './world-lighting-effects.js';
 
 /**
  * Base das criaturas: o que **todo** bicho do mundo precisa saber.
@@ -416,6 +416,6 @@ export function updateCreatureVoxelLighting(THREE, root, light) {
         copy.color.copy(source.color);
         if(copy.emissive){copy.emissive.copy(source.emissive);copy.emissiveIntensity=source.emissiveIntensity;}
         copy.opacity=source.opacity;
-        if(copy.map!==source.map){copy.map=source.map;copy.needsUpdate=true;}
+        syncVoxelMaterialMap(copy,source);
     }
 }

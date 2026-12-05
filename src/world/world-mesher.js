@@ -20,8 +20,14 @@ import { acquireMeshScratch,storeMeshScratch,exactMeshBuffer } from '../../world
 
 const WaterSystem=createWaterSystemClass({BLOCKS,ID,WORLD_HEIGHT});
 const FACING_CODES=Object.freeze([DEFAULT_BLOCK_FACING,'north','east','west']);
+const SHAPE_CACHE=[];
+function cachedBlockShapes(type,facing,render){
+    const key=type*4+FACING_CODES.indexOf(facing);
+    return SHAPE_CACHE[key]??=(render==='bed'?bedShapes(bedPart(type),facing,bedColor(type)):[doorPartShape(type,facing)]);
+}
 export const MAX_MESH_UPLOADS_PER_FRAME=2;
 export const MESH_UPLOAD_BUDGET_MS=2.5;
+export const MESH_CPU_BUDGET_MS=3.5;
 const SAND_NEIGHBORS=Object.freeze([
     [0,-1,SAND_EDGE_BITS.N],[0,1,SAND_EDGE_BITS.S],[1,0,SAND_EDGE_BITS.E],[-1,0,SAND_EDGE_BITS.W],
     [1,-1,SAND_EDGE_BITS.NE],[-1,-1,SAND_EDGE_BITS.NW],[1,1,SAND_EDGE_BITS.SE],[-1,1,SAND_EDGE_BITS.SW],
@@ -224,15 +230,23 @@ export function createMesher(THREE, deps) {
 
 /** Snapshot privado com halo de uma célula, inclusive diagonais para AO,
  * água e connected sand. Não transfere a memória viva do mundo. */
-export function extractChunkMeshSnapshot(chunk,getChunk,{getFacing=()=>DEFAULT_BLOCK_FACING,isBurning=()=>false,isChestOpen=()=>false}={}){
+function meshSnapshotArray(scratch,key,size){
+    if(!scratch)return new Uint8Array(size);
+    let a=scratch[key];
+    if(!a||a.length<size){let n=a?.length||64;while(n<size)n*=2;scratch[key]=a=new Uint8Array(n);}
+    return a;
+}
+export function extractChunkMeshSnapshot(chunk,getChunk,{getFacing=()=>DEFAULT_BLOCK_FACING,isBurning=()=>false,isChestOpen=()=>false,scratch=null}={}){
     const CS=CHUNK_SIZE,side=CS+2,plane=side*side,CS2=CS*CS;
     const maxY=Math.max(0,Math.min(WORLD_HEIGHT-1,chunk.maxY)),height=Math.min(WORLD_HEIGHT,maxY+2);
-    const voxels=new Uint8Array(plane*height),sky=new Uint8Array(voxels.length),light=new Uint8Array(voxels.length);
-    const states=new Uint8Array(CS2*(maxY+1));
+    const size=plane*height,stateSize=CS2*(maxY+1);
+    const voxels=meshSnapshotArray(scratch,'voxels',size),sky=meshSnapshotArray(scratch,'sky',size),light=meshSnapshotArray(scratch,'light',size);
+    const states=meshSnapshotArray(scratch,'states',stateSize);
+    if(scratch){voxels.fill(0,0,size);sky.fill(0,0,size);light.fill(0,0,size);states.fill(0,0,stateSize);}
     // Copia a região central por linhas; borda amostra o vizinho correto.
     // A ausência de cardinal é sólida, a diagonal ausente é ar (legado).
-    const neighbors=[];
-    for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++)neighbors.push(dx||dz?getChunk(chunk.cx+dx,chunk.cz+dz):chunk);
+    const neighbors=scratch?(scratch.neighbors??=new Array(9)):new Array(9);
+    for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++)neighbors[(dz+1)*3+dx+1]=dx||dz?getChunk(chunk.cx+dx,chunk.cz+dz):chunk;
     for(let y=0;y<height;y++)for(let z=-1;z<=CS;z++){
         const dz=z<0?-1:z>=CS?1:0,lz=z-dz*CS;
         const row=(z+1)*side+y*plane;
@@ -240,9 +254,12 @@ export function extractChunkMeshSnapshot(chunk,getChunk,{getFacing=()=>DEFAULT_B
             const dx=x<0?-1:x>=CS?1:0,lx=x-dx*CS;
             const count=dx?1:CS,part=neighbors[(dz+1)*3+dx+1],i=lx+lz*CS+y*CS2,dst=row+x+1;
             if(part){
-                voxels.set(part.data.subarray(i,i+count),dst);
-                if(part.skyLight)sky.set(part.skyLight.subarray(i,i+count),dst);
-                if(part.blockLight)light.set(part.blockLight.subarray(i,i+count),dst);
+                // Evita criar três views subarray por linha de 1/16 bytes.
+                for(let k=0;k<count;k++){
+                    voxels[dst+k]=part.data[i+k];
+                    sky[dst+k]=part.skyLight?.[i+k]??0;
+                    light[dst+k]=part.blockLight?.[i+k]??0;
+                }
             }else if(!(dx&&dz))voxels.fill(1,dst,dst+count);
             x+=count;
         }
@@ -262,10 +279,12 @@ export function meshSnapshotTransfers(snapshot){
     return [snapshot.voxels.buffer,snapshot.sky.buffer,snapshot.light.buffer,snapshot.states.buffer];
 }
 export function meshResultTransfers(result){
-    return Object.values(result).filter(ArrayBuffer.isView).map(a=>a.buffer);
+    return [result.positions.buffer,result.normals.buffer,result.uvs.buffer,result.colors.buffer,
+        result.torchInfluence.buffer,result.furnaceFlame.buffer,result.sandConnection.buffer,result.indices.buffer];
 }
 /** Mesmo algoritmo de produção: não usa DOM, THREE, cena ou estado global. */
-export function buildChunkMeshBuffers(snapshot,scratch={}){
+function meshView(array,count){return array.subarray(0,count);}
+export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
     const CS=CHUNK_SIZE,CS2=CS*CS,side=CS+2,plane=side*side;
     const chunk=snapshot;
     const index=(x,y,z)=>x+1+(z+1)*side+y*plane;
@@ -323,7 +342,7 @@ export function buildChunkMeshBuffers(snapshot,scratch={}){
         const render = BLOCKS[type]?.render;
         return render === 'cutout' || render === 'door' || render === 'bed' ? 0.35 : 1;
     };
-    const shade = new Float32Array(4);
+    const shade = scratch.shade ??= new Float32Array(4);
     const ambientOcclusionAt = (lx, y, lz, face, corner, includeAO = true) => {
         let axisA, axisB;
         if (face.dir[0] !== 0) { axisA = 1; axisB = 2; }
@@ -346,8 +365,8 @@ export function buildChunkMeshBuffers(snapshot,scratch={}){
             : 3;
         // A amostra diagonal não atravessa dois vizinhos opacos. O AO
         // permanece no RGB e na força de emissão interpolada pelo rasterizador.
-        const opaqueA = ambientOcclusionWeight(blockAt(baseX + ax, baseY + ay, baseZ + az)) === 1;
-        const opaqueB = ambientOcclusionWeight(blockAt(baseX + bx, baseY + by, baseZ + bz)) === 1;
+        const opaqueA = (includeAO?sideA:ambientOcclusionWeight(blockAt(baseX + ax, baseY + ay, baseZ + az))) === 1;
+        const opaqueB = (includeAO?sideB:ambientOcclusionWeight(blockAt(baseX + bx, baseY + by, baseZ + bz))) === 1;
         const sky = averageCornerLight(
             skyLightAt(baseX, baseY, baseZ), skyLightAt(baseX + ax, baseY + ay, baseZ + az),
             skyLightAt(baseX + bx, baseY + by, baseZ + bz),
@@ -382,7 +401,7 @@ export function buildChunkMeshBuffers(snapshot,scratch={}){
         return grown;
     };
     let torchCells;
-    const tileUV = { u0: 0, v0: 0, uWidth: 0, vHeight: 0 };
+    const tileUV = scratch.tileUV ??= { u0: 0, v0: 0, uWidth: 0, vHeight: 0 };
 
     for (let y = 0; y <= chunk.maxY; y++) {
         for (let lz = 0; lz < CS; lz++) {
@@ -402,11 +421,7 @@ export function buildChunkMeshBuffers(snapshot,scratch={}){
                 // ela lê `facing` mesmo sem ter face frontal.
                 const facing = tiles.front !== undefined || renderMode === 'bed'
                     ? FACING_CODES[snapshot.states[lx + lz * CS + y * CS2]&3] : DEFAULT_BLOCK_FACING;
-                const doorShape = renderMode === 'door' ? doorPartShape(t, facing) : null;
-                // Uma cama é feita de várias caixas (pernas, travessa, colchão,
-                // aba e travesseiro) — o mesmo laço que já servia à tocha.
-                const shapes = renderMode === 'bed' ? bedShapes(bedPart(t), facing, bedColor(t))
-                    : renderMode === 'door' ? [doorShape] : NO_SHAPES;
+                const shapes = renderMode === 'bed' || renderMode === 'door' ? cachedBlockShapes(t,facing,renderMode) : NO_SHAPES;
                 const shapeCount = shapes.length;
                 for (let shapeIndex = 0; shapeIndex < shapeCount; shapeIndex++) {
                     const shape = shapes[shapeIndex];
@@ -496,15 +511,22 @@ export function buildChunkMeshBuffers(snapshot,scratch={}){
 
     storeScratch();
     const totalIndexCount=indexCount+cutoutIndexCount+waterIndexCount;
-    const mergedIndices=vertexCount>65535?new Uint32Array(totalIndexCount):new Uint16Array(totalIndexCount);
+    const IndexType=vertexCount>65535?Uint32Array:Uint16Array;
+    let mergedIndices;
+    if(borrow){
+        const key=IndexType===Uint32Array?'merged32':'merged16';
+        const cached=scratch[key]??=new IndexType(64);
+        const grown=growTypedArray(cached,totalIndexCount);
+        scratch[key]=grown;mergedIndices=grown.subarray(0,totalIndexCount);
+    }else mergedIndices=new IndexType(totalIndexCount);
     mergedIndices.set(indices.subarray(0,indexCount),0);
     mergedIndices.set(cutoutIndices.subarray(0,cutoutIndexCount),indexCount);
     mergedIndices.set(waterIndices.subarray(0,waterIndexCount),indexCount+cutoutIndexCount);
     return {revision:snapshot.revision,vertexCount,indexCount,cutoutIndexCount,waterIndexCount,torchCells,
-        positions:exactMeshBuffer(positions,vertexCount*3),normals:exactMeshBuffer(normals,vertexCount*3),
-        uvs:exactMeshBuffer(uvs,vertexCount*2),colors:exactMeshBuffer(colors,vertexCount*3),
-        torchInfluence:exactMeshBuffer(torchInfluence,vertexCount),furnaceFlame:exactMeshBuffer(furnaceFlame,vertexCount),
-        sandConnection:exactMeshBuffer(sandConnection,vertexCount),indices:mergedIndices};
+        positions:borrow?meshView(positions,vertexCount*3):exactMeshBuffer(positions,vertexCount*3),normals:borrow?meshView(normals,vertexCount*3):exactMeshBuffer(normals,vertexCount*3),
+        uvs:borrow?meshView(uvs,vertexCount*2):exactMeshBuffer(uvs,vertexCount*2),colors:borrow?meshView(colors,vertexCount*3):exactMeshBuffer(colors,vertexCount*3),
+        torchInfluence:borrow?meshView(torchInfluence,vertexCount):exactMeshBuffer(torchInfluence,vertexCount),furnaceFlame:borrow?meshView(furnaceFlame,vertexCount):exactMeshBuffer(furnaceFlame,vertexCount),
+        sandConnection:borrow?meshView(sandConnection,vertexCount):exactMeshBuffer(sandConnection,vertexCount),indices:mergedIndices};
 }
 
 export function markChunkDirty(dirty,chunk,priority=0){
@@ -512,9 +534,46 @@ export function markChunkDirty(dirty,chunk,priority=0){
     chunk.meshPriority=Math.max(chunk.meshPriority??0,priority);
     dirty.add(chunk);
 }
-export function compareMeshPriority(a,b,pcx,pcz){
-    return (b.meshPriority??0)-(a.meshPriority??0)||
+export function compareMeshPriority(a,b,pcx,pcz,visible){
+    return (b.meshPriority??0)-(a.meshPriority??0)||(visible ? Number(visible(b))-Number(visible(a)) : 0)||
         ((a.cx-pcx)**2+(a.cz-pcz)**2)-((b.cx-pcx)**2+(b.cz-pcz)**2);
+}
+/** Seleção incremental no Set deduplicado: prioridade, frustum e distância.
+ * Sem lista temporária nem sort; uma busca interrompida continua no próximo frame. */
+export function createDirtyMeshSelector(dirty, eligible, visible = null, now = () => performance.now()) {
+    let cursor=null,best=null,cx=NaN,cz=NaN,size=-1,exhausted=false;
+    function invalidate(){cursor=null;best=null;exhausted=false;size=-1;}
+    function next(pcx,pcz,deadline=Infinity){
+        if(size!==dirty.size||pcx!==cx||pcz!==cz){
+            invalidate();size=dirty.size;cx=pcx;cz=pcz;
+        }
+        if(exhausted)return null;
+        cursor??=dirty.values();
+        while(now()<deadline){
+            const item=cursor.next();
+            if(item.done){
+                const picked=best;cursor=null;best=null;exhausted=!picked;
+                return picked;
+            }
+            const c=item.value;
+            if(eligible(c,pcx,pcz)&&(!best||compareMeshPriority(c,best,pcx,pcz,visible)<0))best=c;
+        }
+        return null;
+    }
+    return {next,invalidate,get exhausted(){return exhausted;}};
+}
+/** Orçamento cooperativo: não interrompe operação JS já iniciada. */
+export function createMeshFrameBudget(now=()=>performance.now(),limit=MESH_CPU_BUDGET_MS,maxJobs=MAX_MESH_UPLOADS_PER_FRAME){
+    let deadline=0,jobs=0,urgent=false,unlimited=false;
+    return {
+        begin(all=false){unlimited=all;deadline=all?Infinity:now()+limit;jobs=0;urgent=false;},
+        get deadline(){return deadline;},
+        get remaining(){return Math.max(0,deadline-now());},
+        get slots(){return unlimited?Infinity:Math.max(0,maxJobs-jobs);},
+        canStart(){return (unlimited||jobs<maxJobs)&&now()<deadline;},
+        takeUrgent(){if(urgent)return false;urgent=true;return true;},
+        consume(n=1){jobs+=n;},
+    };
 }
 /** Um job em voo e até duas respostas aguardando upload. A identidade do
  * chunk, além da revisão, impede aplicar uma resposta após unload/reload. */
@@ -552,9 +611,12 @@ export function createChunkMeshQueue({workerFactory=()=>new Worker(new URL('./wo
             try{worker.postMessage({jobId:job.id,snapshot},meshSnapshotTransfers(snapshot));return true;}
             catch{fail();return false;}
         },
-        drain(pcx,pcz,max=MAX_MESH_UPLOADS_PER_FRAME,budget=MESH_UPLOAD_BUDGET_MS){
+        get pending(){return ready.length+Number(Boolean(inflight));},
+        drain(pcx,pcz,max=MAX_MESH_UPLOADS_PER_FRAME,budget=MESH_UPLOAD_BUDGET_MS,visible){
             const start=now();let count=0;
-            if(ready.length>1)ready.sort((a,b)=>compareMeshPriority(a.chunk,b.chunk,pcx,pcz));
+            if(ready.length>1&&compareMeshPriority(ready[0].chunk,ready[1].chunk,pcx,pcz,visible)>0){
+                const first=ready[0];ready[0]=ready[1];ready[1]=first;
+            }
             while(ready.length&&count<max&&now()-start<budget){
                 const job=ready.shift();
                 if(!valid(job)){if(current(job.chunk)&&job.chunk.appliedMeshRevision!==(job.chunk.revision??0))redirty(job.chunk);continue;}

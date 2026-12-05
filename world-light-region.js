@@ -43,12 +43,17 @@ const DIRECTIONS = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
  * com luz positiva a partir do centro. Emissores vizinhos são re-semeados.
  * Escreve somente diferenças, ao final, sem expor mapas parcialmente limpos.
  * read retorna {type, light} ou null fora dos chunks carregados. */
-export function rebuildLocalBlockLight({ x, y, z, read, emission, attenuation, write, maxLight = 15 }) {
+export function rebuildLocalBlockLight({ x, y, z, read, emission, attenuation, write, maxLight = 15, scratch = {} }) {
     const radius = Math.min(14, Math.max(0, Math.floor(maxLight)-1));
     const side = 2*radius+1, plane = side*side, volume = plane*side;
-    const values = new Uint8Array(volume), valid = new Uint8Array(volume);
-    const pass = new Uint8Array(volume), previous = new Uint8Array(volume);
-    const buckets = Array.from({length:16}, () => []);
+    if(!scratch.values||scratch.values.length<volume){
+        scratch.values=new Uint8Array(volume);scratch.valid=new Uint8Array(volume);
+        scratch.pass=new Uint8Array(volume);scratch.previous=new Uint8Array(volume);
+    }
+    const {values,valid,pass,previous}=scratch;
+    values.fill(0,0,volume);valid.fill(0,0,volume);pass.fill(0,0,volume);
+    const buckets=scratch.buckets??=Array.from({length:16},()=>[]);
+    for(const bucket of buckets)bucket.length=0;
     const at = (dx,dy,dz) => dx+radius + (dz+radius)*side + (dy+radius)*plane;
     const inside = (dx,dy,dz) => Math.abs(dx)+Math.abs(dy)+Math.abs(dz) <= radius;
     let visited = 0, changed = 0;

@@ -70,8 +70,8 @@ export function createContactShadowSystem({ THREE, scene, max = 16 }) {
         blobs.push({ mesh, material });
     }
 
-    function update(targets) {
-        const count = Math.min(targets.length, blobs.length);
+    function update(targets, used=targets.length) {
+        const count = Math.min(used, blobs.length);
         for (let i = 0; i < blobs.length; i++) {
             const { mesh, material } = blobs[i];
             if (i < count) {

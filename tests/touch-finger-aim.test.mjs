@@ -42,7 +42,7 @@ test('terceira pessoa projeta ponto visual a partir dos olhos', () => {
 test('integração limita o raio ao alcance e limpa gesto ao sair', () => {
     const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
-    assert.match(game, /raycastVoxels\(camera\.position, touchAim\.dir, REACH, WORLD_RAYCAST_ACCESS\)/);
+    assert.match(game, /raycastVoxels\(camera\.position, touchAim\.dir, REACH, WORLD_RAYCAST_ACCESS,\s*targetRayHit\)/);
     assert.match(game, /touchLook\.mode === 'hold' && fingerAimEnabled\(\)/);
     assert.match(game, /if \(fingerAimEnabled\(\)\) setFingerAim\(event\.clientX, event\.clientY\)/);
     assert.match(game, /function stopTouchGesture\(\)[\s\S]*?clearTouchAim\(\)/);

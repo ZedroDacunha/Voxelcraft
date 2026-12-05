@@ -316,7 +316,7 @@ test('o jogo bate nos dois bichos com som, lascas e o item da morte', () => {
         'lascas com a cor do bicho');
     // A folga do bloco na mira é o que fazia o golpe "não fazer nada".
     assert.match(source, /const MOB_HIT_BLOCK_SLACK = 0\.75/);
-    assert.match(source, /maxDistance: currentHit \? currentHit\.dist \+ MOB_HIT_BLOCK_SLACK/);
+    assert.match(source, /aim\.maxDistance\s*=\s*currentHit\s*\?\s*currentHit\.dist\s*\+\s*MOB_HIT_BLOCK_SLACK/);
     // A morte da ovelha põe os itens no chão.
     assert.match(sheep, /onDeath: \(\{ entity, drops \}\) => \{/);
     assert.match(sheep, /spawnItemEntity\(ID\[SHEEP_WOOL_ITEMS\[drops\.coat\]\], drops\.wool/);

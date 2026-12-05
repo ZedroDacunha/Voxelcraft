@@ -63,6 +63,9 @@ test('bypass desenha direto, dispose idempotente e reativação limpa',()=>{
     target.addEventListener('dispose',()=>disposed.push('target'));
     tri.geometry.addEventListener('dispose',()=>disposed.push('geometry'));
     tri.material.addEventListener('dispose',()=>disposed.push('material'));
+    a.fxaa.setEnabled(false);assert.deepEqual(disposed,['target']);
+    a.clear();a.fxaa.setEnabled(true);a.fxaa.begin();a.fxaa.end();
+    assert.equal(a.calls.at(-1)[1].children[0],tri);
     a.fxaa.setEnabled(false);a.fxaa.dispose();assert.deepEqual(disposed,['target','geometry','material']);
     assert.equal(a.fxaa.renderTarget,null);
     a.clear();a.fxaa.begin();a.fxaa.end();assert.deepEqual(a.calls,[['target',null]]);

@@ -39,6 +39,17 @@ export function voxelObjectMaterial(material) {
     return material && (material.isMeshLambertMaterial || material.isMeshStandardMaterial ||
         material.isMeshPhongMaterial || material.isMeshBasicMaterial);
 }
+/** Texture identity is not a shader define. Only actual map variant changes
+ * require invalidation (presence, channel or video decode). */
+export function syncVoxelMaterialMap(copy,source){
+    const before=copy.map,next=source.map;
+    if(before===next)return;
+    const changed=Boolean(before)!==Boolean(next)||before?.channel!==next?.channel||
+        Boolean(before?.isVideoTexture)!==Boolean(next?.isVideoTexture)||
+        (next?.isVideoTexture&&before?.colorSpace!==next.colorSpace);
+    copy.map=next;
+    if(changed)copy.needsUpdate=true;
+}
 export function setVoxelObjectLight(uniform, light) {
     uniform.value.set(0.20+0.80*light.sky,Math.min(1,Math.max(0,light.block)));
 }

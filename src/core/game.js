@@ -40,7 +40,7 @@ import { createHaptics } from '../audio/haptics.js';
 import { createCreatureSystem } from '../entities/creature-entity.js';
 import { createSheepSystem } from '../entities/sheep-entity.js';
 import { createZombieVisibilitySystem, createZombiePopulationSystem, updateZombiePopulation } from '../entities/zombie-entity.js';
-import { createMesher, sandConnectionMaskAt, configureSandConnection, extractChunkMeshSnapshot, buildChunkMeshBuffers, createChunkMeshQueue, markChunkDirty, compareMeshPriority, MAX_MESH_UPLOADS_PER_FRAME, MESH_UPLOAD_BUDGET_MS } from '../world/world-mesher.js';
+import { createMesher, sandConnectionMaskAt, configureSandConnection, extractChunkMeshSnapshot, buildChunkMeshBuffers, createChunkMeshQueue, markChunkDirty, createDirtyMeshSelector, createMeshFrameBudget, MAX_MESH_UPLOADS_PER_FRAME, MESH_UPLOAD_BUDGET_MS } from '../world/world-mesher.js';
 import { rebuildSkyLightColumn, sampleVoxelLight, samplePlayerLightingAt, smoothPlayerLighting, daylightForObjects } from '../world/world-lighting.js';
 import { createPlayerLighting } from '../player/player-lighting.js';
 import { createFallingBlocksSystem } from '../world/world-falling-blocks.js';
@@ -323,6 +323,7 @@ class World {
         this.generator = new TerrainGenerator(seed, TERRAIN_CONFIG);
         this.chunks = new Map();
         this.lastChunk = null;
+        this.chunkLookup = new Array(4).fill(null);
         this.sightRevision = 0;
         // Arrays reaproveitados entre malhas de chunks (ver world-mesh-buffers.js).
         this.meshScratch = {};
@@ -330,15 +331,20 @@ class World {
         this.edits = new Map();
         this.blockFacings = new BlockFacingStore();
         this.dirty = new Set();
+        this.urgentMesh = null;
+        this.meshBudget = createMeshFrameBudget();
+        this.meshVisible = chunkVisibleForMeshing;
+        this.meshSelector = createDirtyMeshSelector(this.dirty,(c,x,z)=>this.meshEligible(c,x,z),this.meshVisible);
         this.granularMeshHandoffs=new Map();
         this.meshQueue=createChunkMeshQueue({
             current:c=>this.getChunk(c.cx,c.cz)===c,
-            redirty:c=>{if(c.appliedMeshRevision!==(c.revision??0)){this.dirty.add(c);this.blockedDirtySize=-1;}},
+            redirty:c=>{if(c.appliedMeshRevision!==(c.revision??0)){this.dirty.add(c);this.blockedDirtySize=-1;this.meshSelector?.invalidate();}},
             apply:(c,result)=>this.applyChunkMesh(c,result),
         });
         this.blockedDirtySize = -1;
         this.lightDirty = new Set();
         this.localLightDirty = new Map();
+        this.localLightScratch = {};
         this.lightSourceChunks = new Set();
         this.lastLightMs = 0;
         this.lastMeshMs = 0;
@@ -429,7 +435,8 @@ class World {
         for (const part of blockLightRegion) {
             if(hasBlockEmitter){
                 savedBlock.set(part,{values:part.blockLight,changed:part.lightChanged});
-                part.blockLight=new Uint8Array(part.data.length);
+                part.blockLight=part.blockLightScratch??=new Uint8Array(part.data.length);
+                part.blockLight.fill(0);
             }
             part.lightChanged=false;
         }
@@ -452,6 +459,7 @@ class World {
             }
             const saved=savedBlock.get(part), next=part.blockLight;
             part.blockLight=saved.values;
+            part.blockLightScratch=next;
             if(!regionIndex.has(part)){part.lightChanged=saved.changed;continue;}
             let differs=false;
             for(let i=0;i<next.length;i++)if(next[i]!==part.blockLight[i]){differs=true;break;}
@@ -479,7 +487,7 @@ class World {
         };
         const cellIndex=(c,bx,by,bz)=>idx(bx-c.cx*CHUNK_SIZE,by,bz-c.cz*CHUNK_SIZE);
         const result=rebuildLocalBlockLight({
-            x,y,z,
+            x,y,z,scratch:this.localLightScratch??={},
             read:(bx,by,bz)=>{
                 const c=locate(bx,by,bz);if(!c)return null;
                 const i=cellIndex(c,bx,by,bz);
@@ -649,8 +657,10 @@ class World {
     getChunk(cx, cz) {
         const last = this.lastChunk;
         if (last && last.cx === cx && last.cz === cz) return last;
+        const slot=(cx&1)+((cz&1)<<1),cached=this.chunkLookup?.[slot];
+        if(cached&&cached.cx===cx&&cached.cz===cz){this.lastChunk=cached;return cached;}
         const chunk = this.chunks.get(chunkKey(cx, cz));
-        if (chunk) this.lastChunk = chunk;
+        if (chunk) {this.lastChunk = chunk;if(this.chunkLookup)this.chunkLookup[slot]=chunk;}
         return chunk;
     }
 
@@ -816,7 +826,7 @@ class World {
         if(!c?.mesh)return false;
         if(c.appliedMeshRevision===(c.revision??0))return false;
         c.meshPriority=Math.max(c.meshPriority??0,1);
-        this.dirty.add(c);this.blockedDirtySize=-1;
+        this.dirty.add(c);this.blockedDirtySize=-1;this.meshSelector?.invalidate();
         let pending=this.granularMeshHandoffs.get(c);
         if(!pending){pending=[];this.granularMeshHandoffs.set(c,pending);}
         pending.push({revision:c.revision??0,done});
@@ -914,6 +924,7 @@ class World {
         }
         this.blockedDirtySize = -1;
         this.chunks.set(key, chunk);
+        if(this.chunkLookup)this.chunkLookup[(chunk.cx&1)+((chunk.cz&1)<<1)]=chunk;
         // Apenas edições persistidas, nunca voxels naturais gerados pelo worker.
         if (this.gravity && ed && !onlineGuest) for (const [i, t] of ed) {
             const y = Math.floor(i / (CHUNK_SIZE * CHUNK_SIZE));
@@ -932,28 +943,33 @@ class World {
         }
     }
 
-    snapshotChunk(chunk) {
-        return extractChunkMeshSnapshot(chunk,(cx,cz)=>this.getChunk(cx,cz),{
+    snapshotChunk(chunk, scratch=null) {
+        this.snapshotGetChunk??=((cx,cz)=>this.getChunk(cx,cz));
+        const options=this.snapshotOptions??={
             getFacing:(x,y,z)=>this.getBlockFacing(x,y,z),
             isBurning:(x,y,z)=>furnaces.get(`${x},${y},${z}`)?.burn>0,
-            isChestOpen:(x,y,z)=>openChests.has(`${x},${y},${z}`),
-        });
+            isChestOpen:(x,y,z)=>openChests.has(`${x},${y},${z}`),scratch:null,
+        };
+        options.scratch=scratch;
+        return extractChunkMeshSnapshot(chunk,this.snapshotGetChunk,options);
     }
 
     markChunkDirty(chunk,priority=0) {
         markChunkDirty(this.dirty,chunk,priority);
+        this.blockedDirtySize=-1;this.meshSelector?.invalidate();
     }
 
     prioritizePlayerMesh(x,z) {
         const c=this.getChunk(floorDiv(x,CHUNK_SIZE),floorDiv(z,CHUNK_SIZE));
-        if(c)this.markChunkDirty(c,2);
+        if(c){this.markChunkDirty(c,2);this.urgentMesh=c;}
     }
 
     meshChunk(chunk) {
         this.blockedDirtySize=-1;
         this.dirty.delete(chunk);
         this.refreshChunkDecorations(chunk);
-        const result=buildChunkMeshBuffers(this.snapshotChunk(chunk),this.meshScratch);
+        const scratch=this.meshScratch??={};
+        const result=buildChunkMeshBuffers(this.snapshotChunk(chunk,scratch.snapshot??={}),scratch,true);
         this.applyChunkMesh(chunk,result);
         // Decorações podem corrigir voxels durante o build. O snapshot já
         // inclui essas correções; não repetir a mesma revisão.
@@ -1070,6 +1086,9 @@ class World {
                 this.lightDirty.delete(c);
                 this.lightSourceChunks.delete(key);
                 if (this.lastChunk === c) this.lastChunk = null;
+                if(this.chunkLookup?.[(c.cx&1)+((c.cz&1)<<1)]===c)this.chunkLookup[(c.cx&1)+((c.cz&1)<<1)]=null;
+                if(this.urgentMesh===c)this.urgentMesh=null;
+                this.meshSelector?.invalidate();
                 this.chunks.delete(key);
                 this.rain?.ceilings.invalidateChunk(c.cx, c.cz);
                 this.sightRevision++;
@@ -1090,19 +1109,24 @@ class World {
                this.getChunk(c.cx, c.cz + 1) && this.getChunk(c.cx, c.cz - 1);
     }
 
-    update(px, pz, budgets = {}, dt = 0) {
+    meshEligible(c,pcx,pcz) {
+        const distance=Math.max(Math.abs(c.cx-pcx),Math.abs(c.cz-pcz));
+        const existingPriority=c.meshPriority>=1&&c.mesh;
+        return (distance<=RENDER_DISTANCE||existingPriority)&&(existingPriority||this.hasAllNeighbors(c));
+    }
+    update(px, pz, budgets, dt = 0) {
         if (this.gravity && !onlineGuest) this.gravity.update(this, dt);
-        const unlimited = budgets.gen === Infinity;
+        const unlimited = budgets?.gen === Infinity;
         const t0 = performance.now();
         const genDeadline = t0 + FRAME_BUDGET_MS * 0.45;
-        const meshDeadline = t0 + FRAME_BUDGET_MS;
         const torchTime = t0 * 0.001;
-        updateWorldLightingEffects(null, [this.chunkMaterial, this.cutoutMaterial, this.itemCutoutMaterial], torchTime);
+        const flickerMaterials=this.flickerMaterials??=[this.chunkMaterial,this.cutoutMaterial,this.itemCutoutMaterial];
+        updateWorldLightingEffects(null, flickerMaterials, torchTime);
         const pcx = floorDiv(px, CHUNK_SIZE), pcz = floorDiv(pz, CHUNK_SIZE);
 
         if (pcx !== this.lastPcx || pcz !== this.lastPcz) {
             this.lastPcx = pcx; this.lastPcz = pcz;
-            this.blockedDirtySize = -1;
+            this.blockedDirtySize = -1;this.meshSelector?.invalidate();
             this.rebuildGenQueue(pcx, pcz);
             this.unloadFar(pcx, pcz);
         }
@@ -1133,46 +1157,38 @@ class World {
             if (++lightCount >= 1 && !unlimited) break;
         }
 
-        this.lastMeshMs=0;
-        const uploadStart=performance.now();
-        // Prioridade de edição direta: no próximo quadro usa o núcleo puro
-        // local, sem aguardar um job distante. Conta no mesmo teto de uploads.
-        if(this.meshQueue){
-            let urgent=null;
-            for(const c of this.dirty)if(c.meshPriority>=2&&(!urgent||compareMeshPriority(c,urgent,pcx,pcz)<0))urgent=c;
-            if(urgent){this.meshChunk(urgent);this.frameMesh++;}
-            this.frameMesh+=this.meshQueue.drain(pcx,pcz,MAX_MESH_UPLOADS_PER_FRAME-this.frameMesh,
-                Math.max(0,MESH_UPLOAD_BUDGET_MS-(performance.now()-uploadStart)));
+        const meshStart=performance.now();
+        const budget=this.meshBudget??=createMeshFrameBudget();
+        budget.begin(unlimited);
+        const urgent=this.urgentMesh;
+        this.urgentMesh=null;
+        // Uma interação direta pode começar mesmo fora do teto; nunca duas.
+        if(urgent&&this.dirty.has(urgent)&&budget.takeUrgent()){
+            this.meshChunk(urgent);this.frameMesh++;
+            this.meshSelector?.invalidate();
         }
-
-        this.lastMeshMs+=performance.now()-uploadStart;
-        // Só dorme quando a busca completa não encontrou trabalho. Inserções
-        // aumentam o tamanho; remoções, troca de centro e geração invalidam.
-        if (this.dirty.size && this.dirty.size !== this.blockedDirtySize && (!this.meshQueue?.available||this.meshQueue.canDispatch)) {
-            const cand = [];
-            for (const c of this.dirty) {
-                const d = Math.max(Math.abs(c.cx - pcx), Math.abs(c.cz - pcz));
-                if ((d > RENDER_DISTANCE && !(c.meshPriority>=1&&c.mesh)) || (!this.hasAllNeighbors(c)&&!(c.meshPriority>=1&&c.mesh))) continue;
-                cand.push({ c, d: (c.cx - pcx) ** 2 + (c.cz - pcz) ** 2 });
-            }
-            this.blockedDirtySize = cand.length ? -1 : this.dirty.size;
-            if (cand.length > 1) cand.sort((a, b) => (b.c.meshPriority??0)-(a.c.meshPriority??0)||a.d-b.d);
-            let n = 0;
-            for (; n < cand.length && (unlimited || performance.now() < meshDeadline); n++) {
-                const meshStart=performance.now(),c=cand[n].c;
+        if(this.meshQueue&&budget.canStart()){
+            const uploaded=this.meshQueue.drain(pcx,pcz,Math.min(MAX_MESH_UPLOADS_PER_FRAME,budget.slots),
+                Math.min(MESH_UPLOAD_BUDGET_MS,budget.remaining),this.meshVisible);
+            this.frameMesh+=uploaded;budget.consume(uploaded);
+        }
+        if(this.dirty.size&&this.dirty.size!==this.blockedDirtySize&&(!this.meshQueue?.available||this.meshQueue.canDispatch)){
+            const selector=this.meshSelector??=createDirtyMeshSelector(this.dirty,(c,x,z)=>this.meshEligible(c,x,z),this.meshVisible);
+            while(this.dirty.size&&budget.canStart()){
+                if(this.meshQueue?.available&&!this.meshQueue.canDispatch)break;
+                const c=selector.next(pcx,pcz,budget.deadline);
+                if(!c){if(selector.exhausted)this.blockedDirtySize=this.dirty.size;break;}
+                if(!budget.canStart())break;
                 if(this.meshQueue?.available){
-                    if(!this.meshQueue.canDispatch)break;
-                    this.refreshChunkDecorations(c);
-                    this.dirty.delete(c);
-                    if(!this.meshQueue.dispatch(c,this.snapshotChunk(c))){this.dirty.add(c);break;}
+                    this.refreshChunkDecorations(c);this.dirty.delete(c);
+                    if(!this.meshQueue.dispatch(c,this.snapshotChunk(c))){this.dirty.add(c);selector.invalidate();break;}
                     this.blockedDirtySize=-1;
-                }else{
-                    if(this.meshQueue&&(this.frameMesh>=MAX_MESH_UPLOADS_PER_FRAME||performance.now()-uploadStart>=MESH_UPLOAD_BUDGET_MS))break;
-                    this.meshChunk(c);this.frameMesh++;
-                }
-                this.lastMeshMs+=performance.now()-meshStart;
+                }else{this.meshChunk(c);this.frameMesh++;}
+                selector.invalidate();budget.consume();
             }
         }
+        this.lastMeshMs=performance.now()-meshStart;
+        this.meshPending=this.dirty.size+(this.meshQueue?.pending??0);
     }
 }
 
@@ -1523,25 +1539,26 @@ function removeItemEntity(i) {
 // Sombras de contato: blobs escuros no chão sob as criaturas terrestres
 // e sob o jogador em terceira pessoa. O Mofim flutua e não toca o chão,
 // então não ganha blob; o jogador mergulhado também não (a água cobre).
+const CONTACT_SHADOW_MAX=16;
+const shadowTargets=Array.from({length:CONTACT_SHADOW_MAX},()=>({x:0,y:0,z:0,radius:0,opacity:0}));
+let shadowTargetCount=0;
+function addShadowTarget(x,y,z,radius,opacity){
+    if(shadowTargetCount>=CONTACT_SHADOW_MAX)return;
+    const target=shadowTargets[shadowTargetCount++];
+    target.x=x;target.y=y;target.z=z;target.radius=radius;target.opacity=opacity;
+}
 function updateContactShadows() {
-    if (!contactShadows) return;
-    const targets = [];
-    if (cameraView !== 'first' && !sleep.active && !world.water.headInWater) {
-        targets.push({ x: player.pos.x, y: player.pos.y, z: player.pos.z, radius: 0.85, opacity: 0.45 });
+    if(!contactShadows)return;
+    shadowTargetCount=0;
+    if(cameraView!=='first'&&!sleep.active&&!world.water.headInWater)
+        addShadowTarget(player.pos.x,player.pos.y,player.pos.z,0.85,0.45);
+    if(sheepSystem)for(const e of sheepSystem.entities){
+        if(!e.dying)addShadowTarget(e.x,e.y,e.z,0.75*(e.sizeScale??1),0.4);
     }
-    if (sheepSystem) {
-        for (const e of sheepSystem.entities) {
-            if (e.dying) continue;
-            targets.push({ x: e.x, y: e.y, z: e.z, radius: 0.75*(e.sizeScale??1), opacity: 0.4 });
-        }
+    if(zombiePopulation)for(const z of zombiePopulation.entities){
+        if(!z.state.dying)addShadowTarget(z.state.x,z.state.y,z.state.z,0.8,0.42);
     }
-    if (zombiePopulation) {
-        for (const z of zombiePopulation.entities) {
-            if (z.state.dying) continue;
-            targets.push({ x: z.state.x, y: z.state.y, z: z.state.z, radius: 0.8, opacity: 0.42 });
-        }
-    }
-    contactShadows.update(targets);
+    contactShadows.update(shadowTargets,shadowTargetCount);
 }
 
 const sampledObjectLight={sky:0,block:0};
@@ -1561,10 +1578,9 @@ function lightWorldObject(root,x,y,z) {
     updateCreatureVoxelLighting(THREE,root,sampledObjectLight);
 }
 function updateCreatureLightsFromVoxels() {
-    for(const system of [creatureSystem,sheepSystem])for(const e of system?.entities??[]){
-        lightWorldObject(e.group,e.x,(e.visualY??e.y)+0.55,e.z);
-    }
-    for(const z of zombiePopulation?.entities??[]){
+    if(creatureSystem)for(const e of creatureSystem.entities)lightWorldObject(e.group,e.x,(e.visualY??e.y)+0.55,e.z);
+    if(sheepSystem)for(const e of sheepSystem.entities)lightWorldObject(e.group,e.x,(e.visualY??e.y)+0.55,e.z);
+    if(zombiePopulation)for(const z of zombiePopulation.entities){
         lightWorldObject(z.model.root,z.state.x,z.state.y+0.9,z.state.z);
     }
 }
@@ -1778,14 +1794,19 @@ function mobHitPuff(entity, count = 6) {
 // Golpe em bicho. A mira é a da câmera e o alcance é curto: se acertou, o bicho
 // se assusta e o bloco que estava atrás dele não é minerado neste quadro (senão
 // o golpe viraria uma mineração silenciosa do cenário).
-function strikeCreature({ tap = false } = {}) {
-    if (!leftHeld && !tap) return false;
+const attackAim={maxDistance:Infinity},zombieAttackAim={maxDistance:Infinity},zombieAttackStates=[];
+function strikeCreature(options) {
+    if (!leftHeld && !options?.tap) return false;
     // Ataque usa a mesma direção que selecionou o bloco, inclusive pelo dedo.
     if (fingerAimEnabled() && touchAim.on) creatureAim.copy(touchAim.dir);
     else camera.getWorldDirection(creatureAim);
     // O bloco na mira limita o alcance do golpe — com a folga de
     // `MOB_HIT_BLOCK_SLACK`, para o bicho encostado no chão não perder o clique.
-    const aim = { maxDistance: currentHit ? currentHit.dist + MOB_HIT_BLOCK_SLACK : Infinity };
+    const aim=attackAim;aim.maxDistance=currentHit?currentHit.dist+MOB_HIT_BLOCK_SLACK:Infinity;
+    zombieAttackStates.length=0;
+    if(zombiePopulation)for(const zombie of zombiePopulation.entities)zombieAttackStates.push(zombie.state);
+    zombieAttackAim.maxDistance=currentHit?currentHit.dist:Infinity;
+    const zombieTarget=creatureInReach(zombieAttackStates,camera.position,creatureAim,zombieAttackAim);
     // Cadência **do braço**: um golpe a cada `ATTACK_COOLDOWN`, com qualquer
     // bicho. Enquanto o braço não volta, o quadro continua sendo do combate —
     // apontar para um bicho nunca vira mineração do bloco atrás dele.
@@ -1793,8 +1814,7 @@ function strikeCreature({ tap = false } = {}) {
     const bichoNaMira = Boolean(
         creatureInReach(sheepSystem.entities, camera.position, creatureAim, aim)
         || creatureInReach(creatureSystem.entities, camera.position, creatureAim, aim)
-        || creatureInReach(zombiePopulation?.entities.map(z => z.state), camera.position, creatureAim,
-            { maxDistance: currentHit ? currentHit.dist : Infinity }),
+        || zombieTarget,
     );
     if (bichoNaMira && !attackReady(lastAttackAt, agora)) return true;
     const heldItem = ITEMS[inventory.slots[selectedSlot]?.id];
@@ -1819,10 +1839,9 @@ function strikeCreature({ tap = false } = {}) {
         }
     }
     // Zumbi experimental usa a mesma cadência e mira, sem atravessar blocos.
-    const zombieTarget = creatureInReach(zombiePopulation?.entities.map(z => z.state), camera.position, creatureAim,
-        { maxDistance: currentHit ? currentHit.dist : Infinity });
     if (zombieTarget) {
-        const zombie = zombiePopulation.entities.find(z => z.state === zombieTarget);
+        let zombie;
+        for(const candidate of zombiePopulation.entities)if(candidate.state===zombieTarget){zombie=candidate;break;}
         const hit = zombie.hit(hitDamage, player.pos);
         if (!hit) return true;
         lastAttackAt = agora;
@@ -1865,7 +1884,8 @@ function strikeCreature({ tap = false } = {}) {
     return true;
 }
 
-function updateMining(dt, { tap = false } = {}) {
+function updateMining(dt, options) {
+    const tap=options?.tap??false;
     mining.cooldown = Math.max(0, mining.cooldown - dt);
     if ((!leftHeld && !tap) || !currentHit) { resetMining(); return; }
 
@@ -3104,11 +3124,12 @@ function updateWorldClock(dt) {
     worldClock.advance(dt);
 }
 
+const skyFrame={scene:null,camera:null,hemiLight:null,sunLight:null,handAmbient:null,worldTime:0,underwater:false,rainIntensity:0};
 function updateSky() {
-    worldSky.update({
-        scene, camera, hemiLight, sunLight, handAmbient, worldTime: worldClock.time,
-        underwater: world?.water.headInWater, rainIntensity: world?.rain?.weather.intensity ?? 0,
-    });
+    skyFrame.scene=scene;skyFrame.camera=camera;skyFrame.hemiLight=hemiLight;
+    skyFrame.sunLight=sunLight;skyFrame.handAmbient=handAmbient;skyFrame.worldTime=worldClock.time;
+    skyFrame.underwater=world?.water.headInWater;skyFrame.rainIntensity=world?.rain?.weather.intensity??0;
+    worldSky.update(skyFrame);
     if (world) {
         const water = world.water.surfaceMaterial.uniforms;
         water.horizonColor.value.copy(scene.fog.color);
@@ -3198,10 +3219,17 @@ const breakParticles = createBreakParticleSystem({
     // Opção Partículas: desligada, a quebra e o golpe não lançam nada novo.
     enabled: () => GAME_SETTINGS.particles !== 'off',
 });
+const targetRayHit={x:0,y:0,z:0,nx:0,ny:0,nz:0,type:0,dist:0};
 const WORLD_RAYCAST_ACCESS = {
     getBlock: (x, y, z) => world.getBlock(x, y, z),
     isIgnoredBlock: type => WaterSystem.isBlock(type),
 };
+const meshFrustum=new THREE.Frustum(),meshViewProjection=new THREE.Matrix4(),meshChunkBox=new THREE.Box3();
+function chunkVisibleForMeshing(chunk){
+    const x=chunk.cx*CHUNK_SIZE,z=chunk.cz*CHUNK_SIZE;
+    meshChunkBox.min.set(x,0,z);meshChunkBox.max.set(x+CHUNK_SIZE,(chunk.maxY??WORLD_HEIGHT-1)+1,z+CHUNK_SIZE);
+    return meshFrustum.intersectsBox(meshChunkBox);
+}
 const selectionCenter = new THREE.Vector3(0, -2, 0);
 let currentHit = null;
 const tmpDir = new THREE.Vector3();
@@ -4233,7 +4261,7 @@ function updateDebug(rawDt) {
     if (document.body.classList.contains('touch-mode')) {
         debugEl.textContent = `Diagnóstico | FPS: ${fps}
 ${sampleText}
-Filas: geração ${world.genQueue.length} | malha ${world.dirty.size}
+Filas: geração ${world.genQueue.length} | malha ${world.meshPending??world.dirty.size} | GLSL ${renderer.info.programs?.length??0}
 CPU ${perf.avg.toFixed(1)} ms | malha ${world.lastMeshMs.toFixed(1)} ms | luz ${world.lastLightMs.toFixed(1)} ms
 Escala ${gfx.scale.toFixed(2)} (${gfx.auto ? 'auto' : 'manual'})`;
         return;
@@ -4251,14 +4279,14 @@ Nuvens: ${worldClouds.cells} células (de ${WORLD_CLOUD_CONFIG.gridSize * WORLD_
 Seed: ${SEED}
 XYZ: ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)}
 Chunk: ${floorDiv(p.x, CHUNK_SIZE)}, ${floorDiv(p.z, CHUNK_SIZE)}
-Chunks: ${world.chunks.size} | fila geração: ${world.genQueue.length} | fila malha: ${world.dirty.size}
+Chunks: ${world.chunks.size} | fila geração: ${world.genQueue.length} | fila malha: ${world.meshPending??world.dirty.size} | programas GLSL: ${renderer.info.programs?.length??0}
 No chão: ${player.onGround}
 Hora do mundo: ${worldClock.format()} (tempo ${worldClock.time.toFixed(3)}) | sol ${worldSky.elevation.toFixed(2)} | luz do dia ${worldSky.day.toFixed(2)}
 Alvo: ${target} | tempo p/ quebrar: ${tt}
 Mineração: ${Math.round(mining.progress * 100)}% | Drops no mundo: ${itemEntities.length} | Fornos: ${furnaces.size} | Baús: ${chests.size}
 Item na mão: ${selectedItemText()}
 Vida ${health} | Fome ${hunger} | Fôlego ${breath} | Saturação ${saturation.toFixed(1)} | Exaustão ${exhaustion.toFixed(2)}
-CPU/quadro: média ${perf.avg.toFixed(1)} ms | pior ${perf.worstShown.toFixed(1)} ms | malha ${world.lastMeshMs.toFixed(1)} ms | luz ${world.lastLightMs.toFixed(1)} ms | último save: ${perf.buildMs.toFixed(1)} ms
+CPU/quadro: média ${perf.avg.toFixed(1)} ms | pior ${perf.worstShown.toFixed(1)} ms | mesherMs ${world.lastMeshMs.toFixed(1)} ms | luz ${world.lastLightMs.toFixed(1)} ms | último save: ${perf.buildMs.toFixed(1)} ms
 Última pausa >60 ms: ${perf.lastLong}
 Desenho: ${renderer.info.render.calls} chamadas | ${(renderer.info.render.triangles / 1000).toFixed(0)}k triângulos | escala de render ${gfx.scale.toFixed(2)} (${gfx.auto ? 'auto' : 'manual'}) · resolução ${resolutionLabel(resolutionMode)} · F4 muda`;
 }
@@ -4276,8 +4304,10 @@ function unstickPlayer() {
     return unstickInWorld(world, player.pos, player.height, PLAYER_RADIUS);
 }
 
+const moveAxisOptions={keepOnGround:false};
 function moveAxis(axis, amount, keepOnGround = false) {
-    return movePlayerAxis(world, player.pos, axis, amount, player.height, PLAYER_RADIUS, { keepOnGround });
+    moveAxisOptions.keepOnGround=keepOnGround;
+    return movePlayerAxis(world, player.pos, axis, amount, player.height, PLAYER_RADIUS, moveAxisOptions);
 }
 
 function intersectsPlayer(bx, by, bz) {
@@ -4296,10 +4326,10 @@ function updateTarget() {
             raycaster: touchRaycaster, ndc: touchNdc, direction: touchAim.dir,
             third, reach: REACH, cameraDistance: THIRD_PERSON_DISTANCE,
             raycast: (origin, direction, distance) => raycastVoxels(origin, direction, distance, WORLD_RAYCAST_ACCESS) });
-        currentHit = raycastVoxels(camera.position, touchAim.dir, REACH, WORLD_RAYCAST_ACCESS);
+        currentHit = raycastVoxels(camera.position, touchAim.dir, REACH, WORLD_RAYCAST_ACCESS,targetRayHit);
     } else {
         camera.getWorldDirection(tmpDir);
-        currentHit = raycastVoxels(camera.position, tmpDir, REACH, WORLD_RAYCAST_ACCESS);
+        currentHit = raycastVoxels(camera.position, tmpDir, REACH, WORLD_RAYCAST_ACCESS,targetRayHit);
     }
     const showTarget = !fingerAimEnabled() || touchAim.on || touchBreakPointerId !== null;
     updateBlockSelection(selectionCenter, showTarget ? currentHit : null);
@@ -4969,7 +4999,7 @@ async function init() {
     renderer.setSize(window.innerWidth, window.innerHeight);
     document.body.appendChild(renderer.domElement);
     fxaa = createWorldFXAA(THREE, renderer);
-    window.addEventListener('pagehide', () => { fxaa.dispose();world?.meshQueue?.dispose(); });
+    window.addEventListener('pagehide', () => { fxaa.dispose();world?.meshQueue?.dispose();playerLighting?.dispose(); });
     window.addEventListener('pageshow', () => applyRenderResolution());
     // já nasce com a resolução escolhida nas opções (Janela = tamanho da tela)
     applyRenderResolution();
@@ -5039,7 +5069,7 @@ async function init() {
     sheepSystem = new SheepSystem(world);
     // Sombras de contato: blobs escuros no chão sob as criaturas terrestres e
     // sob o jogador em terceira pessoa. Pool fixo, criado junto com o mundo.
-    contactShadows = createContactShadowSystem({ THREE, scene, max: 16 });
+    contactShadows = createContactShadowSystem({ THREE, scene, max: CONTACT_SHADOW_MAX });
     const save = onlineGuest ? null : await loadGame();
     if (save) {
         gameMode = online ? SURVIVAL : save.gameMode;
@@ -5143,9 +5173,10 @@ async function init() {
         updateCreatureVoxelLighting(THREE,root,{sky:1,block:0});
     const warmTorch = createHeldTorch(THREE).group;
     const warmObjects = [warmMofim,warmSheep,warmZombie,warmTorch].filter(Boolean);
-    const commonMaterials = [world.material,world.itemCutoutMaterial,spriteMaterial,tallGrassMaterial,
+    const commonMaterials = [world.material,world.itemCutoutMaterial,world.water.material,spriteMaterial,tallGrassMaterial,
         ...breakParticles.warmupMaterials()];
-    const extras = [...warmObjects,...commonMaterials,world.chunkMaterial,world.cutoutMaterial,world.water.surfaceMaterial,
+    const heldWarmMaterials=playerLighting.warmupMaterials(commonMaterials);
+    const extras = [...warmObjects,...commonMaterials,...heldWarmMaterials,world.chunkMaterial,world.cutoutMaterial,world.water.surfaceMaterial,
         ...tallGrassMaterials.map(material=>({material,isInstancedMesh:true}))];
     refreshHeldItem();
     const warmItem=ITEMS[heldId];
@@ -5156,10 +5187,13 @@ async function init() {
     playerLighting.prepareModel(warmTorch);
     updateHeldTorchLight();
     updatePlayerVoxelLight(1,cameraView==='first');
-    const passes = [{scene,camera,extras,target:fxaa.renderTarget},
-        {scene:handScene,camera:handCamera,extras:[warmTorch,...commonMaterials],target:fxaa.renderTarget}];
-    // Bypass pode trocar tone mapping/color space, então aquece também o canvas.
-    if(fxaa.enabled)passes.push({scene,camera,extras},{scene:handScene,camera:handCamera,extras:[warmTorch,...commonMaterials]});
+    // Aquece FXAA e ambos os destinos mesmo se a preferência inicial for off.
+    const restoreFXAA=!fxaa.enabled;
+    if(restoreFXAA)fxaa.setEnabled(true);
+    const handExtras=[warmTorch,...commonMaterials,...heldWarmMaterials];
+    const passes=[{scene,camera,extras},{scene:handScene,camera:handCamera,extras:handExtras}];
+    if(fxaa.enabled)passes.push({scene,camera,extras,target:fxaa.renderTarget},
+        {scene:handScene,camera:handCamera,extras:handExtras,target:fxaa.renderTarget});
     try {
         await precompileWorldShaders(THREE,renderer,{passes,onProgress:count=>{
             document.getElementById('world-loading-detail').textContent = `Preparando materiais da GPU: ${count}`;
@@ -5167,7 +5201,7 @@ async function init() {
         fxaa.warmup();
     } catch(error) {
         console.warn('Pré-compilação indisponível; o renderer compilará quando necessário.',error);
-    }
+    } finally { if(restoreFXAA)syncFXAA(); }
     prevTime=performance.now();
 
     document.addEventListener('mousemove', onLookMove, true);
@@ -5700,6 +5734,7 @@ async function init() {
             time: (t) => { worldClock.time = t; updateSky(); },
             // Ajuda a testar portas e blocos sem precisar mirar com o mouse.
             blockAt: (x, y, z) => world.getBlock(x, y, z),
+            performance: () => ({mesherMs:world.lastMeshMs,meshPending:world.meshPending??world.dirty.size,programs:renderer.info.programs?.length??0}),
             pointLights: () => {
                 let count=0, active=0;
                 scene.traverse(object=>{
@@ -5789,13 +5824,15 @@ function updatePlayerBody(firstPerson) {
 
 // A câmera de interação permanece nos olhos. A câmera visual fica na linha
 // do olhar: atrás ou na frente, conforme a vista escolhida.
+const thirdRayAccess={
+    getBlock:(x,y,z)=>world.getBlock(x,y,z),
+    isIgnoredBlock:(type,x,y,z)=>!world.isSolidForPhysics(x,y,z,type),
+};
+const thirdRayHit={x:0,y:0,z:0,nx:0,ny:0,nz:0,type:0,dist:0};
 function updateThirdPerson() {
     if (cameraView === 'first' || sleep.active) return false;
     camera.getWorldDirection(thirdDirection).multiplyScalar(cameraOffsetSign(cameraView));
-    const hit = raycastVoxels(camera.position, thirdDirection, THIRD_PERSON_DISTANCE, {
-        getBlock: (x, y, z) => world.getBlock(x, y, z),
-        isIgnoredBlock: (type, x, y, z) => !world.isSolidForPhysics(x, y, z, type),
-    });
+    const hit=raycastVoxels(camera.position,thirdDirection,THIRD_PERSON_DISTANCE,thirdRayAccess,thirdRayHit);
     const distance = thirdPersonDistance(hit?.dist);
     thirdCamera.position.copy(camera.position).addScaledVector(thirdDirection, distance);
     thirdCamera.quaternion.copy(camera.quaternion);
@@ -5863,6 +5900,12 @@ function updateOnlinePlay(now, dt) {
     body.rotation.y = peerPose.yaw + Math.PI;
 }
 
+const mobFramePlayer={pos:null,vel:null,crouching:false},mofimFrame={night:0},sheepFrame={day:0,heldItemId:0};
+const zombieFrame={zombiePopulation:null,eyeTarget:null,canSee:null,player:null,now:0,sightRevision:0,dead:false,creative:false,PLAYER_RADIUS};
+const swimFrame={dt:0,feetInWater:false,headInWater:false,onGround:false,gaitAmplitude:0};
+const leavesFrame={player:null,camera:null,wind:0,quality:0,light:0};
+const adaptFrame={lockScale:false};
+const spawnZombies=urlParams.get('zumbiTeste')!=='1';
 function animate() {
     requestAnimationFrame(animate);
     const now = performance.now();
@@ -5882,27 +5925,21 @@ function animate() {
         if (!sleep.active) updatePhysics(dt);
         // O Mofim é bicho de noite: o céu diz a hora (1 = noite fechada) e ele
         // aparece ao anoitecer / vai embora ao amanhecer.
-        creatureSystem.update(dt, { pos: player.pos, vel: player.vel, crouching: isCrouching }, true,
-            { night: 1 - worldSky.day });
+        mobFramePlayer.pos=player.pos;mobFramePlayer.vel=player.vel;mobFramePlayer.crouching=isCrouching;
+        mofimFrame.night=1-worldSky.day;
+        creatureSystem.update(dt,mobFramePlayer,true,mofimFrame);
         // A ovelha é o contrário: de dia ela está no pasto (`worldSky.day` perto
         // de 1). Mansa, mas desconfiada: o jogador chegando rápido (e não
         // agachado) faz o bando parar e encarar.
-        sheepSystem.update(dt, { pos: player.pos, vel: player.vel, crouching: isCrouching }, true,
-            { day: worldSky.day, heldItemId: inventory.slots[selectedSlot]?.id ?? 0 });
+        sheepFrame.day=worldSky.day;sheepFrame.heldItemId=inventory.slots[selectedSlot]?.id??0;
+        sheepSystem.update(dt,mobFramePlayer,true,sheepFrame);
         if (zombiePopulation) {
             // A visão, a mira e o passo de cada zumbi concentram-se em
             // src/entities/zombie-entity.js (updateZombiePopulation).
-            updateZombiePopulation({
-                zombiePopulation,
-                eyeTarget: zombieVisibility.eyeTarget,
-                canSee: zombieVisibility.canSee,
-                player,
-                now,
-                sightRevision: world.sightRevision,
-                dead,
-                creative: isCreative(),
-                PLAYER_RADIUS,
-            }, dt, worldSky.day, urlParams.get('zumbiTeste') !== '1');
+            zombieFrame.zombiePopulation=zombiePopulation;zombieFrame.eyeTarget=zombieVisibility.eyeTarget;
+            zombieFrame.canSee=zombieVisibility.canSee;zombieFrame.player=player;zombieFrame.now=now;
+            zombieFrame.sightRevision=world.sightRevision;zombieFrame.dead=dead;zombieFrame.creative=isCreative();
+            updateZombiePopulation(zombieFrame,dt,worldSky.day,spawnZombies);
         }
         updateCreatureLightsFromVoxels();
         updateContactShadows();
@@ -5926,8 +5963,9 @@ function animate() {
         swimState.blend = 0;
         swimState.phase = 0;
     } else if (worldRunning) {
-        advanceSwim(swimState, { dt, feetInWater: world.water.feetInWater,
-            headInWater: world.water.headInWater, onGround: player.onGround, gaitAmplitude: gait.amplitude });
+        swimFrame.dt=dt;swimFrame.feetInWater=world.water.feetInWater;swimFrame.headInWater=world.water.headInWater;
+        swimFrame.onGround=player.onGround;swimFrame.gaitAmplitude=gait.amplitude;
+        advanceSwim(swimState,swimFrame);
     }
     world.water.update(world, dt, now);
 
@@ -5967,7 +6005,10 @@ function animate() {
         hurtFlash = Math.max(0, hurtFlash - dt * 2);
         hurtEl.style.opacity = GAME_SETTINGS.hurtFlash === 'off' ? '0' : String(hurtFlash);
     }
-    world.update(player.pos.x, player.pos.z, {}, dt);
+    const meshCamera=cameraView==='first'||sleep.active?camera:thirdCamera;
+    meshCamera.updateMatrixWorld();
+    meshFrustum.setFromProjectionMatrix(meshViewProjection.multiplyMatrices(meshCamera.projectionMatrix,meshCamera.matrixWorldInverse));
+    world.update(player.pos.x, player.pos.z, undefined, dt);
     world.placedTorches.update(now);
     // Cama que perdeu o chão (o jogador cavou embaixo dela) desaba: as duas
     // metades somem, cai o item e o renascimento que ela guardava se perde.
@@ -6006,8 +6047,10 @@ function animate() {
         const quality = typeof gfx.mode === 'number' ? gfx.mode : gfx.scale;
         // Folhas desligadas: qualidade 0 é o modo "sem folhas" do sistema —
         // as que estão no ar são apagadas no próprio quadro.
-        fallingLeaves.update(dt, { player: player.pos, camera: thirdViewActive ? thirdCamera : visualCamera,
-            wind: windState.level, quality: GAME_SETTINGS.leaves === 'off' ? 0 : quality, light: 0.45 + 0.55 * worldSky.day });
+        leavesFrame.player=player.pos;leavesFrame.camera=thirdViewActive?thirdCamera:visualCamera;
+        leavesFrame.wind=windState.level;leavesFrame.quality=GAME_SETTINGS.leaves==='off'?0:quality;
+        leavesFrame.light=0.45+0.55*worldSky.day;
+        fallingLeaves.update(dt,leavesFrame);
     }
     const rain = world.rain;
     const intensity = rain.weather.intensity;
@@ -6045,9 +6088,8 @@ function animate() {
         perf.fps = perf.frames / perf.t;
         const fxaaWasAllowed = gfx.fxaaAllowed;
         const hadHeadroom = gfx.headroom;
-        gfx.adapt(perf.fps, perf.avg, document.hidden, perf.t, {
-            lockScale: FORCED_PIXEL_RATIO === 1 || resolutionSize(resolutionMode) !== null,
-        });
+        adaptFrame.lockScale=FORCED_PIXEL_RATIO===1||resolutionSize(resolutionMode)!==null;
+        gfx.adapt(perf.fps, perf.avg, document.hidden, perf.t, adaptFrame);
         if (hadHeadroom !== gfx.headroom) refreshDprLimit();
         // Em um aparelho no piso, o FXAA pode mudar sem mudar o buffer.
         if (fxaaWasAllowed !== gfx.fxaaAllowed) syncFXAA();
