@@ -39,9 +39,10 @@ for (const seed of [42, 137]) {
         }});
         if (seed === 137) {
             // A origem da areia já mudou desde o golden histórico; mantém
-            // um checksum de todos os bytes do novo pipeline de iluminação.
+            // um checksum de todos os bytes do pipeline após corrigir AO do capim.
             const digest = createHash('sha256').update(actual).digest('hex');
-            assert.equal(digest, 'c88cb0783ebed2dcf9bde3be7b8bc1533c1f135c4173a0bd0b8ce350080d0083');
+            assert.equal(digest, '145268cae25e5a62f4238636ff2e414f176793f52c4b39da3e68160d351cc505');
+            assert.ok(actual.equals(meshBytes(seed)), 'mesma luz/mesmos bytes a cada execução');
             return;
         }
         const golden = gunzipSync(readFileSync(new URL(`./fixtures/mesh-${seed}.bin.gz`, import.meta.url)));
