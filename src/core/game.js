@@ -345,6 +345,7 @@ class World {
         // (item, som, ponto de renascimento) é a camada de cima, no laço.
         this.unsupportedBeds = [];
         this.editCache = new Map();
+        this.editRevisions = new Map();
         this.genQueue = [];
         this.lastPcx = null;
         this.lastPcz = null;
@@ -710,6 +711,7 @@ class World {
         if (!edits) { edits = new Map(); this.edits.set(key, edits); }
         edits.set(index, type);
         this.editCache.delete(key);
+        this.editRevisions?.set(key, (this.editRevisions.get(key) ?? 0) + 1);
     }
 
     applyOnlineBlock({ x, y, z, type, facing }) {
@@ -4497,11 +4499,12 @@ function updateGait(dt, inWater) {
 // =====================================================================
 const SAVE_KEY = ACTIVE_WORLD.saveKey;
 const saveCodec = createWorldSaveCodec({ version: WORLD_SAVE_VERSION });
+const saveSnapshotRevisions = new WeakMap();
 
 function buildSave(deferEdits = false) {
     // Assenta os dois tipos granulares antes de serializar as edições.
     if (world.gravity) world.gravity.settleForSave(world);
-    return saveCodec.build({
+    const snapshot = saveCodec.build({
         seed: SEED,
         gameMode,
         worldTime: worldClock.time,
@@ -4515,6 +4518,8 @@ function buildSave(deferEdits = false) {
         furnaces,
         bedSpawn: bedSpawn.valid ? { x: bedSpawn.x, y: bedSpawn.y, z: bedSpawn.z } : null,
     }, { deferEdits });
+    if (deferEdits) saveSnapshotRevisions.set(snapshot, new Map(snapshot.edits.map(([key]) => [key, world.editRevisions.get(key) ?? 0])));
+    return snapshot;
 }
 
 const saveManager = createWorldSaveManager({
@@ -4526,6 +4531,12 @@ const saveManager = createWorldSaveManager({
     codec: saveCodec,
     buildSave,
     buildSnapshot: () => buildSave(true),
+    onEncoded: (snapshot, edits) => {
+        const revisions = saveSnapshotRevisions.get(snapshot);
+        for (const [key, flat] of edits) {
+            if (revisions?.get(key) === (world.editRevisions.get(key) ?? 0)) world.editCache.set(key, flat);
+        }
+    },
     worldId: ACTIVE_WORLD.id,
     hasWorld: () => Boolean(world) && !onlineGuest,
     onToast: showToast,
@@ -4538,8 +4549,8 @@ const saveManager = createWorldSaveManager({
     onError: error => console.warn('Falha ao salvar:', error),
 });
 
-function saveGame(quiet, immediate = false) {
-    if (!onlineGuest) saveManager.requestSave(quiet, immediate);
+function saveGame(quiet, immediate = false, critical = false) {
+    if (!onlineGuest) saveManager.requestSave(quiet, immediate, critical);
 }
 
 const loadGame = createWorldSaveLoader({
@@ -5643,7 +5654,7 @@ async function init() {
     if (debugOption) debugOption.hidden = false;
 
     setInterval(() => { if (playing() || online?.host) saveGame(true); }, 30000);
-    document.addEventListener('visibilitychange', () => { if (document.hidden) saveGame(true, true); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) saveGame(true, true, true); });
 
     if (new URLSearchParams(location.search).has('debug')) {
         window.dbg = {

@@ -6,6 +6,8 @@ import { createSaveWorkerHandler } from '../world-save-worker.js';
 import { BlockFacingStore } from '../world-block-orientation.js';
 import { PLAYER_INVENTORY_SIZE } from '../world-save-settings.js';
 import { ID } from '../world-catalog.js';
+import { createWorldSaveManager } from '../world-save-manager.js';
+import { createFakeDatabase, createStoreRequest } from './helpers/fake-indexeddb.mjs';
 
 function snapshot() {
     return createWorldSaveCodec().build({seed:7,worldTime:.4,world:{
@@ -50,4 +52,57 @@ test('sem Worker o cliente rejeita para fallback sem perder snapshot',async()=>{
     await assert.rejects(client.save({},raw),/indisponível/);
     assert.equal(client.available,false);
     assert.equal(encodeSaveSnapshot(raw).edits[0][1][1],ID.STONE);
+});
+
+test('worker grava principal, backup e metadados; token impede duplicar backup',async()=>{
+    const old=encodeSaveSnapshot(snapshot()); old.time=1;
+    const {data,db}=createFakeDatabase({'world-a':old,'world-a-writer-lock':{id:'tab',heartbeat:Date.now()},'world-meta:a':{id:'a',name:'Mundo'}});
+    const messages=[], handler=createSaveWorkerHandler({post:(message)=>messages.push(message),open:async()=>db});
+    const raw=snapshot();raw.time=2;
+    const packet={type:'SAVE',id:1,snapshot:raw,saveKey:'world-a',backupKey:'world-a-backup',tabId:'tab',worldId:'a',preservePrevious:true,saveToken:'tab:1'};
+    await handler({data:packet});
+    assert.equal(messages.at(-1).type,'SAVE_SUCCESS');
+    assert.equal(messages.at(-1).wrote,true);
+    assert.equal(data.get('world-a').time,2);
+    assert.equal(data.get('world-a-backup').time,1);
+    assert.equal(data.get('world-meta:a').lastSavedAt,2);
+    assert.equal(messages.at(-1).cacheEdits[0][1][1],ID.STONE);
+    await handler({data:packet});
+    assert.equal(data.get('world-a-backup').time,1);
+    data.set('world-a-writer-lock',{id:'outra',heartbeat:Date.now()});
+    await handler({data:{...packet,saveToken:'tab:2',snapshot:{...raw,time:3}}});
+    assert.equal(messages.at(-1).wrote,false);assert.equal(data.get('world-a').time,2);
+});
+test('manager mantém um slot latest-wins e confirma somente após ACK',async()=>{
+    const {data,db}=createFakeDatabase({'world-meta:a':{id:'a'}});
+    const packets=[],states=[];let time=1,builds=0;
+    const fake={postMessage(packet){packets.push(packet);},terminate(){}};
+    const handler=createSaveWorkerHandler({open:async()=>db,post:message=>fake.onmessage({data:message})});
+    const manager=createWorldSaveManager({openDatabase:async()=>db,storeRequest:createStoreRequest(db),
+        saveKey:'world-a',tabId:'tab',worldId:'a',seed:7,codec:createWorldSaveCodec(),
+        buildSave:()=>encodeSaveSnapshot(snapshot()),buildSnapshot:()=>{builds++;return {...snapshot(),time};},
+        hasWorld:()=>true,onSaveState:state=>states.push(state),workerFactory:()=>fake});
+    try{
+        await manager.load();
+        const first=manager.saveNow(true);
+        time=2;manager.requestSave(true,true);
+        time=3;manager.requestSave(true,true);
+        assert.equal(packets.length,1);assert.equal(builds,1);assert.equal(states.includes('saved'),false);
+        await handler({data:packets[0]});assert.equal(await first,true);
+        assert.equal(packets.length,2);assert.equal(packets[1].snapshot.time,3);
+        await handler({data:packets[1]});await new Promise(resolve=>setImmediate(resolve));
+        assert.equal(data.get('world-a').time,3);assert.equal(data.get('world-a-backup').time,1);
+        assert.equal(data.get('world-meta:a').lastSavedAt,3);assert.equal(builds,2);
+        assert.equal(states.at(-1),'saved');
+    }finally{await manager.release();}
+});
+test('manager sem Worker usa codec e lease local preservando progresso',async()=>{
+    const {data,db}=createFakeDatabase();
+    const manager=createWorldSaveManager({openDatabase:async()=>db,storeRequest:createStoreRequest(db),
+        saveKey:'world-a',tabId:'tab',seed:7,codec:createWorldSaveCodec(),buildSave:()=>encodeSaveSnapshot(snapshot()),
+        buildSnapshot:snapshot,hasWorld:()=>true,workerFactory:()=>{throw Error('indisponível');}});
+    try{
+        await manager.load();assert.equal(await manager.saveNow(true),true);
+        assert.equal(createWorldSaveCodec().validate(data.get('world-a'),7).edits.get('0,0').get(5),ID.STONE);
+    }finally{await manager.release();}
 });

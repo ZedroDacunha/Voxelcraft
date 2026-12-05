@@ -267,11 +267,13 @@ const source = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf
 test('a data do último save é atualizada no mesmo fluxo do salvamento', () => {
     const manager = source('world-save-manager.js');
     assert.match(manager, /onSaved = \(\) => \{\}/);
-    assert.match(manager, /notifySaved\(data\)/, 'save normal avisa a data');
+    assert.match(manager, /notifySaved\(data, Boolean\(snapshot && worldId\)\)/, 'save normal avisa a data');
     assert.match(manager, /notifySaved\(raw\)/, 'recuperação no carregamento também avisa');
 
     const game = source('src/core/game.js');
-    assert.match(game, /onSaved: data => markWorldSaved\(ACTIVE_WORLD\.id, data\?\.time\)\s*\.catch\(/);
+    assert.match(game, /onSaved: \(data, metadataWritten\) => metadataWritten \? undefined : markWorldSaved\(ACTIVE_WORLD\.id, data\?\.time\)\s*\.catch\(/);
+    assert.match(source('world-save-worker.js'), /metaKey: worldId \? META_PREFIX \+ worldId/);
+    assert.match(source('world-save-lock.js'), /lastSavedAt: data\.time/);
 
     const menu = source('world-menu.js');
     assert.match(menu, /onWorldSaved: \(worldId, savedAt\) => markWorldSaved\(worldId, savedAt\)/);

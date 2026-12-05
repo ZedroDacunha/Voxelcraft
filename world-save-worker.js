@@ -20,8 +20,10 @@ export function createSaveWorkerHandler({ post, open = openDatabase }) {
             const lock = createWorldSaveLock({ openDatabase: open, saveKey, backupKey, tabId, borrowed: true });
             const wrote = await lock.write(data, { preservePrevious, saveToken,
                 metaKey: worldId ? META_PREFIX + worldId : undefined });
-            // Devolve só a data, não clona novamente o save gigante.
-            post({ type: 'SAVE_SUCCESS', id, wrote, time: data.time });
+            // Devolve só os deltas recém-codificados, transferidos depois do
+            // commit. O cache da thread principal evita recodificá-los no próximo save.
+            const cacheEdits = wrote ? data.edits.filter((_,i)=>snapshot.edits[i][1] instanceof Map) : [];
+            post({ type: 'SAVE_SUCCESS', id, wrote, time: data.time, cacheEdits }, cacheEdits.map(([,a])=>a.buffer));
         } catch (error) {
             post({ type: 'SAVE_ERROR', id, error: { name: error?.name ?? 'Error', message: error?.message ?? String(error), code: error?.code } });
         } finally { busy = false; }
@@ -29,5 +31,5 @@ export function createSaveWorkerHandler({ post, open = openDatabase }) {
 }
 
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
-    self.onmessage = createSaveWorkerHandler({ post: message => self.postMessage(message) });
+    self.onmessage = createSaveWorkerHandler({ post: (message, transfer) => self.postMessage(message, transfer ?? []) });
 }

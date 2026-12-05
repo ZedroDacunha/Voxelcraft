@@ -27,6 +27,7 @@ export function createWorldSaveManager({
     onSaveState = () => {},
     onBuildDuration = () => {},
     onSaved = () => {},
+    onEncoded = () => {},
     onError = error => console.warn('Falha no salvamento do mundo:', error),
 }) {
     const backupKey = saveBackupKeyFor(saveKey);
@@ -201,10 +202,11 @@ export function createWorldSaveManager({
         }
     }
 
-    function requestSave(quiet, immediate = false) {
+    function requestSave(quiet, immediate = false, critical = false) {
         if (!hasWorld()) return;
         clearSaveTimer();
         clearSaveRetry(true);
+        if (critical) { criticalSave = true; worker?.expedite(); }
         if (!immediate && quiet) {
             onSaveState('pending', 'Alterações aguardando salvamento');
             saveTimer = setTimeout(() => {
@@ -244,6 +246,7 @@ export function createWorldSaveManager({
                     const result = await worker.save({ saveKey, backupKey, tabId, worldId,
                         preservePrevious: primarySaveKnownGood, saveToken }, snapshot, criticalSave);
                     wrote = result.wrote;
+                    if (wrote) { try { onEncoded(snapshot, result.cacheEdits ?? []); } catch (error) { onError(error); } }
                     data = { time: result.time };
                 } catch {
                     // Cliente termina o worker ANTES de fallback. A transação
@@ -255,6 +258,9 @@ export function createWorldSaveManager({
             } else {
                 if (snapshot) data = encodeSaveSnapshot(snapshot);
                 wrote = await lock.write(data, options);
+            }
+            if (wrote && snapshot && data.edits) {
+                try { onEncoded(snapshot, data.edits); } catch (error) { onError(error); }
             }
             if (!wrote) saveWriteBlocked = true;
             else {
@@ -287,8 +293,9 @@ export function createWorldSaveManager({
             } else if (releaseLockAfterSave) {
                 releaseLockAfterSave = false;
                 void lock.release();
-            } else if (retryError) {
-                scheduleSaveRetry(retryError);
+            } else {
+                criticalSave = false;
+                if (retryError) scheduleSaveRetry(retryError);
             }
         }
         return saved;
@@ -314,7 +321,8 @@ export function createWorldSaveManager({
         return saved;
     }
 
-    function flushAndReleaseOnPageHide() {
+    function flushAndReleaseOnPageHide(event) {
+        if (event?.persisted) { requestSave(true, true, true); return; }
         clearSaveTimer();
         clearSaveRetry();
         if (!hasWorld() || saveWriteBlocked || !lock.isOwned) {
