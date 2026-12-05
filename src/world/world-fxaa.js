@@ -97,7 +97,7 @@ export const FXAA_FRAGMENT = `
 /**
  * begin/end envolvem mundo + mão; o HUD DOM não entra no alvo.
  * setEnabled/resize são chamados na mudança de opção, DPR ou resolução,
- * jamais a cada render. Desligar libera os três recursos GPU imediatamente.
+ * jamais a cada render. Desligar libera o alvo grande, mas retém o programa e o triângulo.
  */
 export function createWorldFXAA(THREE, renderer) {
     const size = new THREE.Vector2();
@@ -106,8 +106,8 @@ export function createWorldFXAA(THREE, renderer) {
     function release() {
         if (active) renderer.setRenderTarget(null);
         active = false;
-        target?.dispose(); geometry?.dispose(); material?.dispose();
-        target = geometry = material = scene = camera = null;
+        target?.dispose();target=null;
+        if(material)material.uniforms.tScene.value=null;
     }
     function resize() {
         if (!requested) return false;
@@ -124,6 +124,7 @@ export function createWorldFXAA(THREE, renderer) {
             });
             target.texture.generateMipmaps=false;
             target.texture.wrapS=target.texture.wrapT=THREE.ClampToEdgeWrapping;
+            if(!material){
             geometry=new THREE.BufferGeometry();
             geometry.setAttribute('position',new THREE.Float32BufferAttribute([-1,-1,0,3,-1,0,-1,3,0],3));
             material=new THREE.ShaderMaterial({
@@ -141,6 +142,10 @@ export function createWorldFXAA(THREE, renderer) {
             scene=new THREE.Scene();camera=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
             const triangle=new THREE.Mesh(geometry,material);
             triangle.frustumCulled=false;scene.add(triangle);
+            }else{
+                material.uniforms.tScene.value=target.texture;
+                material.uniforms.uInvResolution.value.set(1/w,1/h);
+            }
         } else if (target.width!==w || target.height!==h) {
             target.setSize(w,h);
             material.uniforms.uInvResolution.value.set(1/w,1/h);
@@ -177,7 +182,7 @@ export function createWorldFXAA(THREE, renderer) {
         try { begin(); renderer.clear(); end(); return true; }
         finally { active=false; renderer.setRenderTarget(previous); }
     }
-    function dispose() { requested=false; release(); }
+    function dispose() { requested=false; release();geometry?.dispose();material?.dispose();geometry=material=scene=camera=null; }
     return { setEnabled,resize,begin,end,dispose,warmup,
         get enabled(){return Boolean(target);},
         get renderTarget(){return target;},

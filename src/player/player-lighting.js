@@ -1,11 +1,11 @@
-import { configureVoxelObjectLighting, setVoxelObjectLight, voxelObjectMaterial } from '../../world-lighting-effects.js';
+import { configureVoxelObjectLighting, setVoxelObjectLight, voxelObjectMaterial, syncVoxelMaterialMap } from '../../world-lighting-effects.js';
 
 /** Materiais do avatar são exclusivos do jogador e compartilhados com as
  * cópias da manga/armadura em primeira pessoa. Itens usam cópias isoladas,
  * pois o original pode pertencer ao terreno, inventário ou outro mob. */
 export function createPlayerLighting(THREE) {
     const uniform={value:new THREE.Vector2(1,0)};
-    const modelMaterials=new WeakSet(), heldCopies=new Map(), heldParts=[];
+    const modelMaterials=new WeakSet(), heldCopies=new Map(), sharedCopies=new Map(), heldParts=[];
     const composed={sky:1,block:0};
     let heldId=-1;
     function prepareModel(root) {
@@ -22,7 +22,7 @@ export function createPlayerLighting(THREE) {
         for(const {part,original,replacement} of heldParts)if(part.material===replacement)part.material=original;
         heldParts.length=0;
         heldId=-1;
-        for(const copy of heldCopies.values())copy.dispose();
+        for(const [source,copy] of heldCopies)if(!sharedCopies.has(source))copy.dispose();
         heldCopies.clear();
     }
     function syncHeld(id,first,third) {
@@ -32,11 +32,11 @@ export function createPlayerLighting(THREE) {
             if(!voxelObjectMaterial(source)||modelMaterials.has(source))return source;
             let copy=heldCopies.get(source);
             if(!copy){
-                copy=source.clone();
+                copy=sharedCopies.get(source)??source.clone();
                 // A malha da mão não contém torchInfluence/furnaceFlame.
                 // O efeito voxel do objeto substitui o hook de terreno,
                 // sem modificar o material compartilhado.
-                configureVoxelObjectLighting(copy,uniform,source);
+                if(!sharedCopies.has(source))configureVoxelObjectLighting(copy,uniform,source);
                 heldCopies.set(source,copy);
             }
             return copy;
@@ -61,8 +61,19 @@ export function createPlayerLighting(THREE) {
             copy.color.copy(source.color);
             if(copy.emissive){copy.emissive.copy(source.emissive);copy.emissiveIntensity=source.emissiveIntensity;}
             copy.opacity=source.opacity;
-            if(copy.map!==source.map){copy.map=source.map;copy.needsUpdate=true;}
+            syncVoxelMaterialMap(copy,source);
         }
     }
-    return {prepareModel,syncHeld,update,clearHeld,uniform};
+    function warmupMaterials(sources){
+        const copies=[];
+        for(const source of sources){
+            if(!voxelObjectMaterial(source))continue;
+            let copy=sharedCopies.get(source);
+            if(!copy){copy=source.clone();configureVoxelObjectLighting(copy,uniform,source);sharedCopies.set(source,copy);}
+            copies.push(copy);
+        }
+        return copies;
+    }
+    function dispose(){clearHeld();for(const copy of sharedCopies.values())copy.dispose();sharedCopies.clear();}
+    return {prepareModel,syncHeld,update,clearHeld,warmupMaterials,dispose,uniform};
 }

@@ -1,7 +1,7 @@
 // Amostra limitada de intervalos entre quadros. Não estima tempo de GPU.
 export function createFrameSamples(capacity = 600) {
     if (!Number.isInteger(capacity) || capacity < 1) throw new RangeError('capacidade inválida');
-    const values = new Float64Array(capacity);
+    const values = new Float64Array(capacity),sorted=new Float64Array(capacity);
     let length = 0, next = 0, active = false;
     return {
         record(milliseconds, enabled) {
@@ -16,10 +16,11 @@ export function createFrameSamples(capacity = 600) {
         reset() { length = 0; next = 0; active = false; },
         summary() {
             if (!length) return null;
-            const sorted = Array.from(values.subarray(0, length)).sort((a, b) => a - b);
-            const total = sorted.reduce((sum, n) => sum + n, 0);
+            let total=0,slow=0;
+            for(let i=0;i<length;i++){const n=values[i];sorted[i]=n;total+=n;if(n>50)slow++;}
+            sorted.subarray(0,length).sort();
             return { frames: length, seconds: total / 1000, fps: length * 1000 / total,
-                p95: sorted[Math.ceil(length * 0.95) - 1], slow: sorted.filter(n => n > 50).length };
+                p95: sorted[Math.ceil(length * 0.95) - 1], slow };
         },
     };
 }
