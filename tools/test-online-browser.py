@@ -24,7 +24,7 @@ async def main():
             page.on("pageerror", lambda error: print("Erro no jogo:", error, flush=True))
             await page.add_init_script("""localStorage.setItem('voxel-sandbox/game-settings/v1',
                 JSON.stringify({renderDistance: 2, graphics: '0.5', volume: 0}))""")
-            await page.goto("http://localhost:8000/?debug&sw=0" + ("&touch=1" if page == guest else ""))
+            await page.goto("http://localhost:8000/?debug&sw=0&mesherWorkers=2" + ("&touch=1" if page == guest else ""))
             await page.locator("#online-open").click()
 
         await host.locator("#online-host").click()
@@ -55,6 +55,7 @@ async def main():
         await host.wait_for_function("pos => {const v=dbg.meshVersionAt(pos[0],pos[2]);return v && v.applied===v.version}", arg=coords)
         stats = await host.evaluate("dbg.meshWorker()")
         assert stats["available"] and stats["completed"] > 0 and stats["recycled"] > 0 and stats["poolReused"] > 0, stats
+        assert stats["workers"] == 2 and stats["averageMs"] > 0, stats
         print("Worker mesher:", stats)
 
         await guest.locator("#btn-play").tap()

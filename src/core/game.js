@@ -41,7 +41,8 @@ import { createCreatureSystem } from '../entities/creature-entity.js';
 import { createSheepSystem } from '../entities/sheep-entity.js';
 import { createZombieVisibilitySystem, createZombiePopulationSystem, updateZombiePopulation } from '../entities/zombie-entity.js';
 import { createMesher, configureSandConnection } from '../world/world-mesher-render.js';
-import { sandConnectionMaskAt, extractChunkMeshSnapshot, buildChunkMeshBuffers, createChunkMeshQueue, markChunkDirty, createDirtyMeshSelector, createMeshFrameBudget, MAX_MESH_UPLOADS_PER_FRAME, MESH_UPLOAD_BUDGET_MS } from '../world/world-mesher.js';
+import { createMesherPool } from '../world/world-mesher-pool.js';
+import { sandConnectionMaskAt, extractChunkMeshSnapshot, buildChunkMeshBuffers, markChunkDirty, createDirtyMeshSelector, createMeshFrameBudget, MAX_MESH_UPLOADS_PER_FRAME, MESH_UPLOAD_BUDGET_MS } from '../world/world-mesher.js';
 import { rebuildSkyLightColumn, sampleVoxelLight, samplePlayerLightingAt, smoothPlayerLighting, daylightForObjects } from '../world/world-lighting.js';
 import { createPlayerLighting } from '../player/player-lighting.js';
 import { createFallingBlocksSystem } from '../world/world-falling-blocks.js';
@@ -338,7 +339,10 @@ class World {
         this.meshVisible = chunkVisibleForMeshing;
         this.meshSelector = createDirtyMeshSelector(this.dirty,(c,x,z)=>this.meshEligible(c,x,z),this.meshVisible);
         this.granularMeshHandoffs=new Map();
-        this.meshQueue=createChunkMeshQueue({
+        this.meshQueue=createMesherPool({
+            size:Number(urlParams.get('mesherWorkers'))||undefined,
+            eligible:(c,x,z)=>this.meshEligible(c,x,z),
+            snapshot:(c,scratch)=>{this.refreshChunkDecorations(c);return this.snapshotChunk(c,scratch);},
             current:c=>this.getChunk(c.cx,c.cz)===c,
             redirty:c=>{if(c.appliedMeshRevision!==(c.revision??0)){this.dirty.add(c);this.blockedDirtySize=-1;this.meshSelector?.invalidate();}},
             apply:(c,result)=>this.applyChunkMesh(c,result),
@@ -796,8 +800,8 @@ class World {
         this.rememberEdit(cx, cz, i, type);
         if (online && !fromPeer) online.send({ kind: 'block', x, y, z, type, facing: this.getBlockFacing(x, y, z) });
 
-        // Agenda a remalha para o orçamento de frame de World.update().
-        this.markChunkDirty(chunk);
+        // Edições de voxel têm prioridade; vizinhos ficam na fila normal.
+        this.markChunkDirty(chunk,1);
         const edgeX = lx === 0 ? -1 : lx === CHUNK_SIZE - 1 ? 1 : 0;
         const edgeZ = lz === 0 ? -1 : lz === CHUNK_SIZE - 1 ? 1 : 0;
         if (edgeX) this.remeshIfReady(cx + edgeX, cz);
@@ -828,7 +832,7 @@ class World {
         if(!c?.mesh)return false;
         if(c.appliedMeshRevision===(c.revision??0))return false;
         c.meshPriority=Math.max(c.meshPriority??0,1);
-        if(!this.meshQueue.hasCurrent(c)){this.dirty.add(c);this.blockedDirtySize=-1;this.meshSelector?.invalidate();}
+        if(!this.meshQueue.enqueue(c,1)){this.dirty.add(c);this.blockedDirtySize=-1;this.meshSelector?.invalidate();}
         let pending=this.granularMeshHandoffs.get(c);
         if(!pending){pending=[];this.granularMeshHandoffs.set(c,pending);}
         pending.push({revision:c.revision??0,done});
@@ -958,7 +962,7 @@ class World {
 
     markChunkDirty(chunk,priority=0) {
         markChunkDirty(this.dirty,chunk,priority);
-        this.meshQueue?.invalidate(chunk);
+        if(this.meshQueue?.enqueue(chunk,priority))this.dirty.delete(chunk);
         this.blockedDirtySize=-1;this.meshSelector?.invalidate();
     }
 
@@ -1173,26 +1177,20 @@ class World {
             this.meshChunk(urgent);this.frameMesh++;
             this.meshSelector?.invalidate();
         }
-        if(this.meshQueue&&budget.canStart()){
-            const uploaded=this.meshQueue.drain(pcx,pcz,Math.min(MAX_MESH_UPLOADS_PER_FRAME,budget.slots),
+        if(this.meshQueue?.available){
+            const uploaded=this.meshQueue.drain(pcx,pcz,MAX_MESH_UPLOADS_PER_FRAME,
                 Math.min(MESH_UPLOAD_BUDGET_MS,budget.remaining),this.meshVisible);
             this.frameMesh+=uploaded;budget.consume(uploaded);
+            // Slots de CPU independentes do teto de uploads.
+            this.meshQueue.pump(pcx,pcz,budget.deadline,this.meshVisible);
         }
-        if(this.dirty.size&&this.dirty.size!==this.blockedDirtySize&&(!this.meshQueue?.available||this.meshQueue.canDispatch)){
+        if(!this.meshQueue?.available&&this.dirty.size&&this.dirty.size!==this.blockedDirtySize){
             const selector=this.meshSelector??=createDirtyMeshSelector(this.dirty,(c,x,z)=>this.meshEligible(c,x,z),this.meshVisible);
             while(this.dirty.size&&budget.canStart()){
-                if(this.meshQueue?.available&&!this.meshQueue.canDispatch)break;
                 const c=selector.next(pcx,pcz,budget.deadline);
                 if(!c){if(selector.exhausted)this.blockedDirtySize=this.dirty.size;break;}
                 if(!budget.canStart())break;
-                if(this.meshQueue?.available){
-                    this.dirty.delete(c);
-                    if(!this.meshQueue.hasCurrent(c)){
-                        this.refreshChunkDecorations(c);this.dirty.delete(c);
-                        if(!this.meshQueue.dispatch(c,this.snapshotChunk(c,this.meshQueue.snapshotScratch))){this.dirty.add(c);selector.invalidate();break;}
-                    }
-                    this.blockedDirtySize=-1;
-                }else{this.meshChunk(c);this.frameMesh++;}
+                this.meshChunk(c);this.frameMesh++;
                 selector.invalidate();budget.consume();
             }
         }
@@ -4266,11 +4264,14 @@ function updateDebug(rawDt) {
     fpsFrames = 0; fpsTime = 0;
     if (!debugVisible) return;
     const frameSample = debugFrameSamples.summary();
+    const meshStats=world.meshQueue?.stats;
+    const meshText=meshStats?`Mesher workers: ${meshStats.busy}/${meshStats.workers} ocupados | HIGH ${meshStats.high} (+${meshStats.highReady} prontas) | NORMAL ${meshStats.normal} (+${meshStats.normalReady} prontas) | obsoletas ${meshStats.stale} | média ${meshStats.averageMs.toFixed(1)} ms`:'Mesher síncrono';
     const sampleText = frameSample ? `${frameSample.frames} quadros / ${frameSample.seconds.toFixed(1)} s | FPS médio ${frameSample.fps.toFixed(1)} | p95 ${frameSample.p95.toFixed(1)} ms | >50 ms: ${frameSample.slow}` : 'aguardando quadros';
     if (document.body.classList.contains('touch-mode')) {
         debugEl.textContent = `Diagnóstico | FPS: ${fps}
 ${sampleText}
 Filas: geração ${world.genQueue.length} | malha ${world.meshPending??world.dirty.size} | GLSL ${renderer.info.programs?.length??0}
+${meshText}
 CPU ${perf.avg.toFixed(1)} ms | malha ${world.lastMeshMs.toFixed(1)} ms | luz ${world.lastLightMs.toFixed(1)} ms
 Escala ${gfx.scale.toFixed(2)} (${gfx.auto ? 'auto' : 'manual'})`;
         return;
@@ -4289,6 +4290,7 @@ Seed: ${SEED}
 XYZ: ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)}
 Chunk: ${floorDiv(p.x, CHUNK_SIZE)}, ${floorDiv(p.z, CHUNK_SIZE)}
 Chunks: ${world.chunks.size} | fila geração: ${world.genQueue.length} | fila malha: ${world.meshPending??world.dirty.size} | programas GLSL: ${renderer.info.programs?.length??0}
+${meshText}
 No chão: ${player.onGround}
 Hora do mundo: ${worldClock.format()} (tempo ${worldClock.time.toFixed(3)}) | sol ${worldSky.elevation.toFixed(2)} | luz do dia ${worldSky.day.toFixed(2)}
 Alvo: ${target} | tempo p/ quebrar: ${tt}
@@ -5008,7 +5010,12 @@ async function init() {
     renderer.setSize(window.innerWidth, window.innerHeight);
     document.body.appendChild(renderer.domElement);
     fxaa = createWorldFXAA(THREE, renderer);
-    window.addEventListener('pagehide', () => { fxaa.dispose();world?.meshQueue?.dispose();playerLighting?.dispose(); });
+    window.addEventListener('pagehide', event => {
+        if(event.persisted)return; // BFCache mantém a sessão para pageshow.
+        fxaa.dispose();world?.meshQueue?.dispose();playerLighting?.dispose();
+        world?.terrainWorker?.terminate();
+        if(world?.terrainWorkerUrl)URL.revokeObjectURL(world.terrainWorkerUrl);
+    });
     window.addEventListener('pageshow', () => applyRenderResolution());
     // já nasce com a resolução escolhida nas opções (Janela = tamanho da tela)
     applyRenderResolution();

@@ -1,0 +1,194 @@
+import { meshVersionOf,compareMeshPriority,meshSnapshotTransfers,meshResultTransfers,createDirtyMeshSelector,
+    MAX_MESH_UPLOADS_PER_FRAME,MESH_UPLOAD_BUDGET_MS } from './world-mesher.js';
+
+export const MAX_MESHER_WORKERS=4;
+export const MESH_POOL_RECYCLE_BYTES=32*1024*1024;
+export function mesherPoolSize(cores=globalThis.navigator?.hardwareConcurrency,override){
+    const available=Number.isFinite(cores)&&cores>0?Math.floor(cores):4;
+    const recommended=Math.max(1,available-2); // reserva jogo e terreno
+    const requested=Number.isFinite(override)&&override>0?Math.floor(override):recommended;
+    return Math.max(1,Math.min(MAX_MESHER_WORKERS,requested));
+}
+
+const INPUT_KEYS=['voxels','sky','light','states'];
+/** HIGH preempta a fila NORMAL, não aborta trabalho CPU já em execução.
+ * Um slot por worker, snapshots apenas no despacho; pump e drain por frame. */
+export function createMesherPool({
+    size,cores,workerFactory=()=>new Worker(new URL('./world-mesher-worker.js',import.meta.url),{type:'module'}),
+    current,eligible=()=>true,snapshot,apply,redirty=()=>{},now=()=>performance.now(),
+    timeoutMs=20000,
+}){
+    const capacity=mesherPoolSize(cores,size);
+    const slots=[],high=new Set(),normal=new Set(),highReady=new Map(),normalReady=new Map(),inFlight=new Map();
+    let nextId=1,disposed=false,completed=0,recycled=0,stale=0,failed=0,poolReused=0,totalMs=0,timed=0;
+    let pcx=0,pcz=0,visible=null;
+    const visibleNow=c=>visible?visible(c):true;
+    const canPick=c=>current(c)&&!inFlight.has(c)&&eligible(c,pcx,pcz);
+    const highSelector=createDirtyMeshSelector(high,canPick,visibleNow,now);
+    const normalSelector=createDirtyMeshSelector(normal,canPick,visibleNow,now);
+    function wake(){highSelector.invalidate();normalSelector.invalidate();}
+    const readyCount=()=>highReady.size+normalReady.size;
+    function workerCount(){let count=0;for(const slot of slots)if(slot.worker)count++;return count;}
+    const valid=job=>current(job.chunk)&&meshVersionOf(job.chunk)===job.version&&job.chunk.appliedMeshRevision!==job.version;
+    function recycle(job){
+        const worker=job.slot.worker;
+        if(!worker||!job.pooled)return;
+        const transfer=meshResultTransfers(job.result);
+        if(!transfer.length)return;
+        try{worker.postMessage({kind:'recycle',result:job.result},transfer);recycled++;}
+        catch{ /* buffers exclusivos podem ser coletados sem afetar a geometria */ }
+    }
+    function removeReady(chunk){
+        const job=highReady.get(chunk)??normalReady.get(chunk);
+        if(!job)return null;
+        highReady.delete(chunk);normalReady.delete(chunk);
+        return job;
+    }
+    function hasCurrent(chunk){
+        const version=meshVersionOf(chunk);
+        return high.has(chunk)||normal.has(chunk)||inFlight.get(chunk)?.version===version||
+            (highReady.get(chunk)??normalReady.get(chunk))?.version===version;
+    }
+    function enqueue(chunk,priority=chunk.meshPriority??0){
+        if(disposed||!workerCount()||!current(chunk))return false;
+        chunk.meshPriority=Math.max(chunk.meshPriority??0,priority);
+        const queued=high.has(chunk)||normal.has(chunk);
+        const ready=highReady.get(chunk)??normalReady.get(chunk);
+        if(ready){
+            if(valid(ready)){
+                if(chunk.meshPriority>=1&&normalReady.has(chunk)){
+                    normalReady.delete(chunk);highReady.set(chunk,ready);
+                }
+                return true;
+            }
+            removeReady(chunk);stale++;recycle(ready);
+        }
+        if(inFlight.get(chunk)?.version===meshVersionOf(chunk))return true;
+        if(chunk.appliedMeshRevision===meshVersionOf(chunk))return true;
+        if(chunk.meshPriority>=1){normal.delete(chunk);high.add(chunk);}
+        else if(!queued)normal.add(chunk);
+        wake();return true;
+    }
+    function requeue(chunk){
+        if(!disposed&&current(chunk)&&chunk.appliedMeshRevision!==meshVersionOf(chunk)){
+            if(!enqueue(chunk))redirty(chunk);
+        }
+    }
+    function invalidate(chunk){
+        if(current(chunk)){enqueue(chunk);return;}
+        high.delete(chunk);normal.delete(chunk);
+        const job=removeReady(chunk);
+        if(job){stale++;recycle(job);}
+        wake();
+    }
+    function stopSlot(slot){
+        const worker=slot.worker;slot.worker=null;
+        if(worker){worker.onmessage=worker.onerror=worker.onmessageerror=null;worker.terminate();}
+        const job=slot.job;slot.job=null;slot.scratch={};
+        if(job)inFlight.delete(job.chunk);
+        return job;
+    }
+    function fail(slot,event){
+        if(!slot.worker)return;
+        event?.preventDefault?.();failed++;
+        const job=stopSlot(slot);
+        if(job)requeue(job.chunk);
+        if(!workerCount()){
+            for(const chunk of high)requeue(chunk);
+            for(const chunk of normal)requeue(chunk);
+            for(const ready of highReady.values())requeue(ready.chunk);
+            for(const ready of normalReady.values())requeue(ready.chunk);
+            high.clear();normal.clear();highReady.clear();normalReady.clear();
+        }
+        wake();
+    }
+    function receive(slot,data){
+        const job=slot.job;
+        if(disposed||!job||data?.jobId!==job.id)return;
+        if(data.error||!data.result||(data.meshVersion??data.result.meshVersion??data.result.revision)!==job.version||
+            (data.result.meshVersion??data.result.revision)!==job.version){fail(slot);return;}
+        slot.job=null;inFlight.delete(job.chunk);completed++;
+        for(const key of INPUT_KEYS){
+            const view=data.snapshotBuffers?.[key];
+            if(view?.buffer instanceof ArrayBuffer&&view.buffer.byteLength)slot.scratch[key]=new Uint8Array(view.buffer);
+        }
+        if(Number.isFinite(data.poolReused)){poolReused+=Math.max(0,data.poolReused-slot.reused);slot.reused=data.poolReused;}
+        if(Number.isFinite(data.meshingMs)&&data.meshingMs>=0){totalMs+=data.meshingMs;timed++;}
+        job.result=data.result;job.pooled=data.pooled;
+        if(valid(job)){
+            high.delete(job.chunk);normal.delete(job.chunk);
+            (job.chunk.meshPriority>=1?highReady:normalReady).set(job.chunk,job);
+        }else{stale++;recycle(job);requeue(job.chunk);}
+        wake();
+    }
+    for(let i=0;i<capacity;i++){
+        const slot={worker:null,job:null,scratch:{},reused:0};
+        try{
+            const worker=workerFactory(i);slot.worker=worker;
+            worker.onmessage=({data})=>receive(slot,data);
+            worker.onerror=event=>fail(slot,event);worker.onmessageerror=event=>fail(slot,event);
+            slots.push(slot);
+        }catch{stopSlot(slot);break;}
+    }
+    function pump(x,z,deadline=Infinity,frustum=null){
+        if(disposed)return 0;
+        if(x!==pcx||z!==pcz||frustum!==visible){pcx=x;pcz=z;visible=frustum;wake();}
+        for(const slot of slots)if(slot.job&&now()-slot.job.started>timeoutMs)fail(slot);
+        let sent=0;
+        for(const slot of slots){
+            if(now()>=deadline||readyCount()+inFlight.size>=2*capacity)break;
+            if(!slot.worker||slot.job)continue;
+            const chunk=highSelector.next(pcx,pcz,deadline)??(highSelector.exhausted||!high.size?normalSelector.next(pcx,pcz,deadline):null);
+            if(!chunk||now()>=deadline){if(chunk)wake();break;}
+            high.delete(chunk);normal.delete(chunk);wake();
+            let packet;
+            try{packet=snapshot(chunk,slot.scratch);}
+            catch{requeue(chunk);break;}
+            // A decoração pode ter corrigido voxels e reativado esta entrada.
+            high.delete(chunk);normal.delete(chunk);wake();
+            const version=packet.meshVersion??packet.revision;
+            if(!current(chunk)||version!==meshVersionOf(chunk)){requeue(chunk);continue;}
+            const job={id:nextId++,chunk,version,slot,started:now()};
+            slot.job=job;inFlight.set(chunk,job);
+            try{
+                const transfer=[...new Set(meshSnapshotTransfers(packet))];
+                slot.worker.postMessage({kind:'build',jobId:job.id,meshVersion:version,snapshot:packet,
+                    poolBytes:Math.floor(MESH_POOL_RECYCLE_BYTES/capacity)},transfer);
+                slot.scratch={};sent++;
+            }catch{fail(slot);}
+        }
+        return sent;
+    }
+    function pickReady(queue,x,z,frustum){
+        let best=null;
+        for(const job of queue.values())if(!best||compareMeshPriority(job.chunk,best.chunk,x,z,frustum)<0)best=job;
+        if(best)queue.delete(best.chunk);
+        return best;
+    }
+    function drain(x,z,max=MAX_MESH_UPLOADS_PER_FRAME,budget=MESH_UPLOAD_BUDGET_MS,frustum){
+        if(disposed||max<=0)return 0;
+        const start=now();let count=0;
+        while(readyCount()&&count<max){
+            const urgent=count===0&&highReady.size>0;
+            if(!urgent&&now()-start>=budget)break;
+            const job=pickReady(highReady,x,z,frustum)??pickReady(normalReady,x,z,frustum);
+            if(!valid(job)){stale++;recycle(job);requeue(job.chunk);continue;}
+            try{apply(job.chunk,job.result);count++;}
+            finally{recycle(job);}
+        }
+        return count;
+    }
+    function dispose(){
+        if(disposed)return;
+        disposed=true;
+        for(const slot of slots)stopSlot(slot);
+        high.clear();normal.clear();highReady.clear();normalReady.clear();inFlight.clear();wake();
+    }
+    return {enqueue,invalidate,hasCurrent,pump,drain,dispose,terminate:dispose,
+        get available(){return !disposed&&workerCount()>0;},
+        get pending(){return high.size+normal.size+inFlight.size+readyCount();},
+        get stats(){return {available:this.available,workers:workerCount(),busy:inFlight.size,
+            high:high.size,normal:normal.size,highReady:highReady.size,normalReady:normalReady.size,
+            pending:this.pending,completed,recycled,stale,failed,poolReused,averageMs:timed?totalMs/timed:0};},
+    };
+}

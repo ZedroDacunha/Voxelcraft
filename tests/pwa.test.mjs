@@ -295,3 +295,10 @@ test('o servidor de desenvolvimento entrega o manifest com o tipo certo', () => 
     assert.match(serve, /'\.webmanifest': 'application\/manifest\+json; charset=utf-8'/,
         'sem o MIME correto o Chrome ignora o manifest');
 });
+
+test('pool e worker do mesher entram na casca e no importmap',()=>{
+    for(const file of ['src/world/world-mesher-pool.js','src/world/world-mesher-worker.js']){
+        assert.ok(worker.includes("'./"+file+"'"));
+        assert.ok(html.includes('./'+file+'?v='));
+    }
+});
