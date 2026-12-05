@@ -113,6 +113,16 @@ async def main():
         assert light["neighbor"] == light["cleared"] == light["baseline"], light
         for base, selected in zip(light["baseline"][:3], light["selected"][:3]):
             assert abs(selected - (base + (255 - base) * 0.10)) <= 1, light
+        player_light = await host.evaluate("""async () => {
+            const { testPlayerTorchRender } = await import('/tools/test-player-torch-render.mjs');
+            return testPlayerTorchRender();
+        }""")
+        print("Iluminação do jogador:", player_light)
+        for result in player_light.values():
+            for key in ["placed", "held"]:
+                assert result[key][0] > result["dark"][0] + 10, result
+                assert result[key][0] > result[key][1] > result[key][2], result
+            assert result["day"][0] > result["dark"][0], result
         torch = await host.evaluate("""async () => {
             const { testPlacedTorchRender } = await import('/tools/test-placed-torch-render.mjs');
             return testPlacedTorchRender();
