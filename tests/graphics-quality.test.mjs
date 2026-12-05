@@ -166,7 +166,7 @@ test('modos disponíveis são exatamente os anunciados', () => {
 test('o jogo aplica a escala pendente e mede FPS para adaptar', () => {
     const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(source, /gfx\.consumePending\(\)/);
-    assert.match(source, /gfx\.adapt\(perf\.fps, perf\.avg, document\.hidden, perf\.t, \{/);
+    assert.match(source, /gfx\.adapt\(perf\.fps, perf\.avg, document\.hidden, perf\.t, adaptFrame\)/);
     // a escala vai para o renderer em applyRenderResolution (renderTarget),
     // e não muda o buffer quando há uma resolução fixa escolhida
     assert.match(source, /renderer\.setPixelRatio\(target\.pixelRatio\)/);
