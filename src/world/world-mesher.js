@@ -1,13 +1,6 @@
-// Construtores de geometria do mundo: caixas de bloco, sprites de item,
-// tocha na mão e chama da tocha. Todos são funções puras (desenhadas a partir
-// de tabelas de catálogo e arrays do THREE) e não tocam no estado do jogo —
-// o game.js desempenha o THREE e a dependência e usa as funções devolvidas.
-//
-// Extraídos de `src/core/game.js` para o fatiamento do subsistema de malhas
-// (`src/world/`). A aparência da malha não muda: o mesmo canto, a mesma UV.
-
-import { ID,BLOCKS,TILE,ATLAS_COLUMNS,ATLAS_ROWS,atlasUV,atlasUVInto,ATLAS_UV_PAD_PX } from '../../world-catalog.js';
-import { SAND_EDGE_BITS,SAND_MASK_COLUMNS,getSandMaskTexture } from '../textures/block-textures.js';
+// Núcleo de malhas voxel: arrays e catálogo, sem DOM ou objetos Three.js.
+import { ID,BLOCKS,TILE,atlasUVInto,ATLAS_UV_PAD_PX } from '../../world-catalog.js';
+import { SAND_EDGE_BITS } from './world-sand-bits.js';
 
 import { CHUNK_SIZE, WORLD_HEIGHT } from '../../world-save-settings.js';
 import { FACES,faceNaBordaDaCelula } from '../../world-faces.js';
@@ -26,7 +19,7 @@ function cachedBlockShapes(type,facing,render){
     return SHAPE_CACHE[key]??=(render==='bed'?bedShapes(bedPart(type),facing,bedColor(type)):[doorPartShape(type,facing)]);
 }
 export const MAX_MESH_UPLOADS_PER_FRAME=2;
-export const MESH_UPLOAD_BUDGET_MS=2.5;
+export const MESH_UPLOAD_BUDGET_MS=2;
 export const MESH_CPU_BUDGET_MS=3.5;
 const SAND_NEIGHBORS=Object.freeze([
     [0,-1,SAND_EDGE_BITS.N],[0,1,SAND_EDGE_BITS.S],[1,0,SAND_EDGE_BITS.E],[-1,0,SAND_EDGE_BITS.W],
@@ -47,185 +40,6 @@ export function sandConnectionMaskAt(blockAt,x,y,z,type=blockAt(x,y,z)) {
         else if(exposed(above)&&blockAt(nx,y,nz)===ID.SAND)flat|=bit;
     }
     return flat|(raised<<8);
-}
-
-/**
- * Uma máscara por face, interpolação constante nos quatro vértices.
- * A amostra do tile SAND usa as mesmas UVs locais/pad que a face superior,
- * antes de AO, luz de tocha, seleção, fog e transformação de cor.
- * Não há plano sobreposto, z-fighting, material extra ou draw call.
- */
-export function configureSandConnection(THREE,material) {
-    const original=material.onBeforeCompile,key=material.customProgramCacheKey();
-    const sand=atlasUV(TILE.SAND,0),texture=getSandMaskTexture(THREE);
-    material.customProgramCacheKey=()=>key+'-sand-connection-v1';
-    material.onBeforeCompile=function(shader,renderer){
-        original.call(this,shader,renderer);
-        shader.uniforms.uSandMask={value:texture};
-        shader.uniforms.uSandAtlasGrid={value:new THREE.Vector2(ATLAS_COLUMNS,ATLAS_ROWS)};
-        shader.uniforms.uSandAtlasCell={value:new THREE.Vector2(sand.u0*ATLAS_COLUMNS,sand.v0*ATLAS_ROWS)};
-        shader.vertexShader=shader.vertexShader.replace('#include <common>',
-            '#include <common>\nattribute float sandConnection;\nvarying float vSandConnection;')
-            .replace('#include <uv_vertex>','#include <uv_vertex>\nvSandConnection = sandConnection;');
-        shader.fragmentShader=shader.fragmentShader.replace('#include <common>',
-            '#include <common>\nuniform sampler2D uSandMask;\nuniform vec2 uSandAtlasGrid;\nuniform vec2 uSandAtlasCell;\nvarying float vSandConnection;')
-            .replace('#include <map_fragment>',`#include <map_fragment>
-                if (vSandConnection > 0.5) {
-                    float sandCode = floor(vSandConnection + 0.5);
-                    float flatMask = mod(sandCode, 256.0);
-                    float raisedMask = floor(sandCode / 256.0);
-                    vec2 localUV = fract(vMapUv * uSandAtlasGrid);
-                    vec2 flatCell = vec2(mod(flatMask, 16.0), floor(flatMask / 16.0));
-                    vec2 raisedCell = vec2(mod(raisedMask, 16.0), floor(raisedMask / 16.0));
-                    float cover = 0.0;
-                    if (flatMask > 0.5) cover = texture2D(uSandMask, (flatCell + localUV) / ${SAND_MASK_COLUMNS}.0).r;
-                    if (raisedMask > 0.5 && cover < 0.5) cover = max(cover, texture2D(uSandMask, (raisedCell + localUV) / ${SAND_MASK_COLUMNS}.0).g);
-                    if (cover > 0.5) {
-                        vec3 sandRGB = texture2D(map, (uSandAtlasCell + localUV) / uSandAtlasGrid).rgb;
-                        diffuseColor.rgb = diffuse * sandRGB;
-                    }
-                }`);
-    };
-}
-
-/**
- * Cria a factory dos construtores de geometria. O THREE e as tabelas de
- * catálogo entram por parâmetro, de modo que o módulo não depende de nenhum
- * estado global do jogo e não cria dependência circular com `game.js`.
- */
-export function createMesher(THREE, deps) {
-    const { BLOCKS, FACES, atlasUV, ATLAS_UV_PAD_PX, tileForBlockFace, DEFAULT_BLOCK_FACING, bedHandGeometry } = deps;
-
-    function createTorchFlameTexture() {
-        const canvas = document.createElement('canvas'); canvas.width = 16; canvas.height = 32;
-        const ctx = canvas.getContext('2d'); ctx.imageSmoothingEnabled = false;
-        for (let y = 0; y < 32; y++) {
-            const center = 8 + Math.sin(y * 0.48) * 1.2;
-            const width = y < 5 ? 1.5 + y * 0.55 : y < 15 ? 5 + (y - 5) * 0.2 : y < 25 ? 7 - (y - 15) * 0.22 : 4 - (y - 25) * 0.25;
-            for (let x = 0; x < 16; x++) {
-                const dx = Math.abs(x + 0.5 - center);
-                if (dx > width) continue;
-                const color = y < 6 ? (dx < width * 0.45 ? '#ff7a18' : '#d92e18') : y < 14 ? (dx < width * 0.42 ? '#fff06a' : '#ff7b12') : y < 25 ? (dx < width * 0.48 ? '#fff5a0' : '#ffd52b') : (dx < width * 0.45 ? '#fff9df' : '#ffdc42');
-                ctx.fillStyle = color; ctx.fillRect(x, y, 1, 1);
-            }
-        }
-        const texture = new THREE.CanvasTexture(canvas);
-        texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter; texture.generateMipmaps = false;
-        if ('colorSpace' in texture && THREE.SRGBColorSpace) texture.colorSpace = THREE.SRGBColorSpace;
-        texture.needsUpdate = true;
-        return texture;
-    }
-
-    function buildTorchFlameGeometry(centers) {
-        const positions = [], uvs = [], phases = [], indices = [], half = 0.16, bottom = 0.66, height = 0.36;
-        for (const [x, y, z, phase] of centers) for (let plane = 0; plane < 2; plane++) {
-            const base = positions.length / 3;
-            if (plane === 0) positions.push(x-half,y+bottom,z, x+half,y+bottom,z, x-half,y+bottom+height,z, x+half,y+bottom+height,z);
-            else positions.push(x,y+bottom,z-half, x,y+bottom,z+half, x,y+bottom+height,z-half, x,y+bottom+height,z+half);
-            uvs.push(0,0, 1,0, 0,1, 1,1); phases.push(phase, phase, phase, phase); indices.push(base,base+1,base+2, base+2,base+1,base+3);
-        }
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-        geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-        geometry.setAttribute('flamePhase', new THREE.Float32BufferAttribute(phases, 1));
-        geometry.setIndex(indices); geometry.computeVertexNormals();
-        return geometry;
-    }
-
-    function buildHeldTorchFlameGeometry() {
-        const positions = [], uvs = [], phases = [], indices = [];
-        const halfWidth = 0.119, halfDepth = 0.055, bottom = 0, height = 0.272, phase = 1.9;
-        for (let plane = 0; plane < 2; plane++) {
-            const base = positions.length / 3;
-            if (plane === 0) positions.push(-halfWidth,bottom,0.002, halfWidth,bottom,0.002, -halfWidth,bottom+height,0.002, halfWidth,bottom+height,0.002);
-            else positions.push(0,bottom,-halfDepth, 0,bottom,halfDepth, 0,bottom+height,-halfDepth, 0,bottom+height,halfDepth);
-            uvs.push(0,0, 1,0, 0,1, 1,1); phases.push(phase, phase, phase, phase);
-            indices.push(base,base+1,base+2, base+2,base+1,base+3);
-        }
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-        geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-        geometry.setAttribute('flamePhase', new THREE.Float32BufferAttribute(phases, 1));
-        geometry.setIndex(indices); geometry.computeVertexNormals();
-        return geometry;
-    }
-
-    function buildCubeGeo(tiles, size, facing = DEFAULT_BLOCK_FACING) {
-        const positions = [], normals = [], uvs = [], indices = [];
-        for (const f of FACES) {
-            const tile = tileForBlockFace(tiles, f.kind, f.dir, facing);
-            const { u0, v0, uWidth, vHeight } = atlasUV(tile, ATLAS_UV_PAD_PX);
-            const ndx = positions.length / 3;
-            for (const c of f.corners) {
-                positions.push((c.pos[0] - 0.5) * size, (c.pos[1] - 0.5) * size, (c.pos[2] - 0.5) * size);
-                normals.push(f.dir[0], f.dir[1], f.dir[2]);
-                uvs.push(u0 + c.uv[0] * uWidth, v0 + c.uv[1] * vHeight);
-            }
-            indices.push(ndx, ndx + 1, ndx + 2, ndx + 2, ndx + 1, ndx + 3);
-        }
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-        geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-        geo.setIndex(indices);
-        return geo;
-    }
-
-    function buildSpriteGeo(pix, px, depth) {
-        const pos = [], nor = [], col = [], ind = [];
-        // O lado vem da própria arte: o ícone de bloco é 32×32 e os itens, 16×16.
-        // Fixar 16 cortava a arte maior e esticava o pedaço que sobrava.
-        const n = pix.length, meio = n / 2;
-        const filled = (cx, cy) => cx >= 0 && cx < n && cy >= 0 && cy < n && pix[cy][cx];
-        const tmp = new THREE.Color();
-        for (let cy = 0; cy < n; cy++) {
-            for (let cx = 0; cx < n; cx++) {
-                const c = pix[cy][cx];
-                if (!c) continue;
-                tmp.setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
-                const gy = n - 1 - cy;
-                for (const f of FACES) {
-                    if (f.dir[2] === 0 && filled(cx + f.dir[0], cy - f.dir[1])) continue;
-                    const base = pos.length / 3;
-                    for (const k of f.corners) {
-                        pos.push((cx - meio + k.pos[0]) * px, (gy - meio + k.pos[1]) * px, (k.pos[2] - 0.5) * depth);
-                        nor.push(f.dir[0], f.dir[1], f.dir[2]);
-                        col.push(tmp.r, tmp.g, tmp.b);
-                    }
-                    ind.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
-                }
-            }
-        }
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-        geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-        geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-        geo.setIndex(ind);
-        return geo;
-    }
-
-    /**
-     * A cama na mão: o modelo de duas células, montado a partir dos arrays puros
-     * de `world-bed-hand.js` (é lá que mora a conta e o teste).
-     */
-    function buildHeldBedGeo(color) {
-        const { positions, normals, uvs, indices } = bedHandGeometry(color);
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-        geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-        geo.setIndex(indices);
-        return geo;
-    }
-
-    return {
-        createTorchFlameTexture,
-        buildTorchFlameGeometry,
-        buildHeldTorchFlameGeometry,
-        buildCubeGeo,
-        buildSpriteGeo,
-        buildHeldBedGeo,
-    };
 }
 
 /** Snapshot privado com halo de uma célula, inclusive diagonais para AO,
@@ -273,15 +87,67 @@ export function extractChunkMeshSnapshot(chunk,getChunk,{getFacing=()=>DEFAULT_B
         if(t===ID.CHEST&&isChestOpen(wx,y,wz))state|=8;
         states[i]=state;
     }
-    return {cx:chunk.cx,cz:chunk.cz,maxY,height,revision:chunk.revision??0,voxels,sky,light,states};
+    const meshVersion=meshVersionOf(chunk);
+    return {cx:chunk.cx,cz:chunk.cz,maxY,height,revision:meshVersion,meshVersion,
+        voxels:voxels.subarray(0,size),sky:sky.subarray(0,size),light:light.subarray(0,size),states:states.subarray(0,stateSize)};
 }
-export function meshSnapshotTransfers(snapshot){
-    return [snapshot.voxels.buffer,snapshot.sky.buffer,snapshot.light.buffer,snapshot.states.buffer];
+const SNAPSHOT_KEYS=['voxels','sky','light','states'];
+const RESULT_KEYS=['positions','normals','uvs','colors','torchInfluence','furnaceFlame','sandConnection','indices'];
+function transferBuffers(packet,keys){
+    const list=[];
+    for(const key of keys){
+        const buffer=packet?.[key]?.buffer;
+        if(buffer instanceof ArrayBuffer&&buffer.byteLength>0&&!list.includes(buffer))list.push(buffer);
+    }
+    return list;
 }
-export function meshResultTransfers(result){
-    return [result.positions.buffer,result.normals.buffer,result.uvs.buffer,result.colors.buffer,
-        result.torchInfluence.buffer,result.furnaceFlame.buffer,result.sandConnection.buffer,result.indices.buffer];
+export function meshSnapshotTransfers(snapshot){return transferBuffers(snapshot,SNAPSHOT_KEYS);}
+export function meshResultTransfers(result){return transferBuffers(result,RESULT_KEYS);}
+
+/** Pacotes de saída têm memória exclusiva e views do tamanho ativo. O pool
+ * nunca contém memória viva de chunks/rascunho/BufferAttribute. */
+export function createMeshPacketPool(maxBytes=32*1024*1024,maxPerKey=3){
+    const bins=new Map();
+    let bytes=0,reused=0,allocated=0;
+    function copy(key,source){
+        if(!source.length)return new source.constructor(0);
+        const binKey=key+':'+source.constructor.name;
+        let bin=bins.get(binKey),best=-1;
+        if(bin)for(let i=0;i<bin.length;i++){
+            const n=bin[i].byteLength;
+            if(n>=source.byteLength&&(best<0||n<bin[best].byteLength))best=i;
+        }
+        let buffer;
+        if(best>=0){buffer=bin.splice(best,1)[0];bytes-=buffer.byteLength;reused++;}
+        else{
+            let n=64;while(n<source.byteLength)n*=2;
+            buffer=new ArrayBuffer(n);allocated++;
+        }
+        const view=new source.constructor(buffer,0,source.length);
+        view.set(source);return view;
+    }
+    function pack(result){
+        const packet={...result};
+        for(const key of RESULT_KEYS)packet[key]=copy(key,result[key]);
+        return packet;
+    }
+    function release(result){
+        const seen=new Set();
+        for(const key of RESULT_KEYS){
+            const view=result?.[key],buffer=view?.buffer;
+            if(!(buffer instanceof ArrayBuffer)||!buffer.byteLength||view.byteOffset!==0||seen.has(buffer))continue;
+            seen.add(buffer);
+            if(bytes+buffer.byteLength>maxBytes)continue;
+            const binKey=key+':'+view.constructor.name;
+            let bin=bins.get(binKey);
+            if(!bin)bins.set(binKey,bin=[]);
+            if(bin.length>=maxPerKey)continue;
+            bin.push(buffer);bytes+=buffer.byteLength;
+        }
+    }
+    return {pack,release,get stats(){return {bytes,reused,allocated};}};
 }
+export function meshVersionOf(chunk){return Math.max(chunk.meshVersion??0,chunk.revision??0);}
 /** Mesmo algoritmo de produção: não usa DOM, THREE, cena ou estado global. */
 function meshView(array,count){return array.subarray(0,count);}
 export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
@@ -522,7 +388,7 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
     mergedIndices.set(indices.subarray(0,indexCount),0);
     mergedIndices.set(cutoutIndices.subarray(0,cutoutIndexCount),indexCount);
     mergedIndices.set(waterIndices.subarray(0,waterIndexCount),indexCount+cutoutIndexCount);
-    return {revision:snapshot.revision,vertexCount,indexCount,cutoutIndexCount,waterIndexCount,torchCells,
+    return {revision:snapshot.revision,meshVersion:snapshot.meshVersion??snapshot.revision,vertexCount,indexCount,cutoutIndexCount,waterIndexCount,torchCells,
         positions:borrow?meshView(positions,vertexCount*3):exactMeshBuffer(positions,vertexCount*3),normals:borrow?meshView(normals,vertexCount*3):exactMeshBuffer(normals,vertexCount*3),
         uvs:borrow?meshView(uvs,vertexCount*2):exactMeshBuffer(uvs,vertexCount*2),colors:borrow?meshView(colors,vertexCount*3):exactMeshBuffer(colors,vertexCount*3),
         torchInfluence:borrow?meshView(torchInfluence,vertexCount):exactMeshBuffer(torchInfluence,vertexCount),furnaceFlame:borrow?meshView(furnaceFlame,vertexCount):exactMeshBuffer(furnaceFlame,vertexCount),
@@ -530,7 +396,8 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
 }
 
 export function markChunkDirty(dirty,chunk,priority=0){
-    chunk.revision=(chunk.revision??0)+1;
+    chunk.meshVersion=meshVersionOf(chunk)+1;
+    chunk.revision=chunk.meshVersion; // compatibilidade com o handoff granular
     chunk.meshPriority=Math.max(chunk.meshPriority??0,priority);
     dirty.add(chunk);
 }
@@ -579,39 +446,82 @@ export function createMeshFrameBudget(now=()=>performance.now(),limit=MESH_CPU_B
  * chunk, além da revisão, impede aplicar uma resposta após unload/reload. */
 export function createChunkMeshQueue({workerFactory=()=>new Worker(new URL('./world-mesher-worker.js',import.meta.url),{type:'module'}),
     current,redirty,apply,now=()=>performance.now()}){
-    let worker=null,inflight=null,nextId=1;
+    let worker=null,inflight=null,nextId=1,snapshotScratch={};
     const ready=[];
-    function valid(job){return current(job.chunk)&&job.revision===(job.chunk.revision??0)&&job.chunk.appliedMeshRevision!==job.revision;}
+    let completed=0,recycled=0,stale=0,poolReused=0;
+    function valid(job){return current(job.chunk)&&job.meshVersion===meshVersionOf(job.chunk)&&job.chunk.appliedMeshRevision!==job.meshVersion;}
+    function hasCurrent(chunk){
+        const version=meshVersionOf(chunk);
+        if(inflight?.chunk===chunk&&inflight.meshVersion===version)return true;
+        for(const job of ready)if(job.chunk===chunk&&job.meshVersion===version)return true;
+        return false;
+    }
+    function recycle(result,pooled){
+        if(!worker||!pooled)return;
+        const transfer=meshResultTransfers(result);
+        if(!transfer.length)return;
+        try{worker.postMessage({kind:'recycle',result},transfer);recycled++;}
+        catch{ /* Resultado já consumido: falha de reciclagem não perde edição. */ }
+    }
+    function requeue(job){
+        if(current(job.chunk)&&job.chunk.appliedMeshRevision!==meshVersionOf(job.chunk)&&!hasCurrent(job.chunk))redirty(job.chunk);
+    }
     function fail(event){
         event?.preventDefault?.();
         worker?.terminate();worker=null;
-        if(inflight&&current(inflight.chunk))redirty(inflight.chunk);
-        inflight=null;
-        for(const job of ready)if(current(job.chunk))redirty(job.chunk);
-        ready.length=0;
+        const active=inflight;inflight=null;
+        const pending=ready.splice(0);
+        if(active)requeue(active);
+        for(const job of pending)requeue(job);
+        snapshotScratch={};
+    }
+    function invalidate(chunk){
+        for(let i=ready.length-1;i>=0;i--){
+            const job=ready[i];
+            if(job.chunk!==chunk||valid(job))continue;
+            ready.splice(i,1);stale++;recycle(job.result,job.pooled);
+        }
     }
     try{
         worker=workerFactory();
         worker.onmessage=({data})=>{
             if(!inflight||data?.jobId!==inflight.id)return;
-            if(data.error||!data.result||data.result.revision!==inflight.revision){fail();return;}
-            const job=inflight;inflight=null;
-            if(valid(job)){job.result=data.result;ready.push(job);}
-            else if(current(job.chunk)&&job.chunk.appliedMeshRevision!==(job.chunk.revision??0))redirty(job.chunk);
+            if(data.error||!data.result||(data.meshVersion??data.result.meshVersion??data.result.revision)!==inflight.meshVersion||
+                (data.result.meshVersion??data.result.revision)!==inflight.meshVersion){fail();return;}
+            const job=inflight;inflight=null;completed++;
+            // O worker devolve os quatro buffers de entrada, mesmo para resposta obsoleta.
+            if(data.snapshotBuffers)for(const key of SNAPSHOT_KEYS){
+                const view=data.snapshotBuffers[key];
+                if(view?.buffer instanceof ArrayBuffer&&view.buffer.byteLength)
+                    snapshotScratch[key]=new Uint8Array(view.buffer);
+            }
+            poolReused=data.poolReused??poolReused;
+            if(valid(job)){job.result=data.result;job.pooled=data.pooled;ready.push(job);}
+            else{stale++;recycle(data.result,data.pooled);requeue(job);}
         };
         worker.onerror=fail;worker.onmessageerror=fail;
     }catch{fail();}
     return {
         get available(){return !!worker;},
         get canDispatch(){return !!worker&&!inflight&&ready.length<MAX_MESH_UPLOADS_PER_FRAME;},
+        get snapshotScratch(){return snapshotScratch;},
+        hasCurrent,invalidate,
         dispatch(chunk,snapshot){
+            if(!worker)return false;
+            if(hasCurrent(chunk))return true;
             if(!this.canDispatch)return false;
-            const job={id:nextId++,chunk,revision:snapshot.revision};
+            const meshVersion=snapshot.meshVersion??snapshot.revision;
+            if(meshVersion!==meshVersionOf(chunk))return false;
+            const job={id:nextId++,chunk,meshVersion};
             inflight=job;
-            try{worker.postMessage({jobId:job.id,snapshot},meshSnapshotTransfers(snapshot));return true;}
-            catch{fail();return false;}
+            try{
+                worker.postMessage({kind:'build',jobId:job.id,meshVersion,snapshot},meshSnapshotTransfers(snapshot));
+                // A propriedade dos buffers transferidos agora é do worker.
+                snapshotScratch={};return true;
+            }catch{fail();return false;}
         },
         get pending(){return ready.length+Number(Boolean(inflight));},
+        get stats(){return {available:!!worker,pending:this.pending,completed,recycled,stale,poolReused};},
         drain(pcx,pcz,max=MAX_MESH_UPLOADS_PER_FRAME,budget=MESH_UPLOAD_BUDGET_MS,visible){
             const start=now();let count=0;
             if(ready.length>1&&compareMeshPriority(ready[0].chunk,ready[1].chunk,pcx,pcz,visible)>0){
@@ -619,8 +529,11 @@ export function createChunkMeshQueue({workerFactory=()=>new Worker(new URL('./wo
             }
             while(ready.length&&count<max&&now()-start<budget){
                 const job=ready.shift();
-                if(!valid(job)){if(current(job.chunk)&&job.chunk.appliedMeshRevision!==(job.chunk.revision??0))redirty(job.chunk);continue;}
-                apply(job.chunk,job.result);count++;
+                if(!valid(job)){stale++;recycle(job.result,job.pooled);requeue(job);continue;}
+                // applyChunkMesh copia para buffers próprios da geometria antes
+                // de retornar. Transferir o pacote de volta não destaca VBOs.
+                try{apply(job.chunk,job.result);count++;}
+                finally{recycle(job.result,job.pooled);}
             }
             return count;
         },
