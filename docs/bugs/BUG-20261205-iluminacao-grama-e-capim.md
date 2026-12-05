@@ -21,7 +21,7 @@ O capim é `TALL_GRASS` com render instanciado e não pertence aos buffers cutou
 
 - AO comum a terreno e panorama: capim não sólido é transparente como ar; folhas continuam com AO parcial. A coluna de céu conserva nível no voxel do capim. Halo e amostras de canto permanecem simétricos.
 - Geometria real de capim com tint verde linear e normais para cima. Canais sky/block coletados do próprio voxel durante atualização da decoração; instanceColor transporta esses níveis e mantém a geometria compartilhada. Crescimento e swap-and-pop preservam canais.
-- Shader Lambert compõe tint com luminância da textura e céu, luz artificial quente independente da noite e tremor. Corrige normal traseira, preserva vento, recorte alfa e highlight multiplicativo. Warm-up inclui variante instanciada com cor.
+- Shader Lambert compõe tint com luminância da textura (raiz quadrada em linear para recuperar meios-tons dos PNGs escuros) e céu, luz artificial quente independente da noite e tremor. Corrige normal traseira, preserva vento, recorte alfa e highlight multiplicativo. Warm-up inclui variante instanciada com cor.
 - PWA v55; testes Node de AO/halo, shader e instâncias, integração Chromium com PNG real.
 
 ## Regra de Evolução para a IA

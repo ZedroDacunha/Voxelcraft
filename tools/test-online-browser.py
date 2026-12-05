@@ -123,7 +123,7 @@ async def main():
             return await testGrassLightingRender();
         }""")
         print("Iluminação do capim:", grass_light)
-        assert grass_light["day"][1] > grass_light["day"][0] > 0 and grass_light["day"][1] > grass_light["day"][2], grass_light
+        assert grass_light["day"][1] >= 18 and grass_light["day"][1] > grass_light["day"][0] > 0 and grass_light["day"][1] > grass_light["day"][2], grass_light
         assert grass_light["back"][1] > 0 and abs(grass_light["day"][1] - grass_light["back"][1]) < 5, grass_light
         assert grass_light["selected"][1] > grass_light["selected"][0] and grass_light["selected"][1] > grass_light["selected"][2], grass_light
         assert grass_light["dark"][1] < grass_light["day"][1] and grass_light["night"][1] < grass_light["day"][1], grass_light

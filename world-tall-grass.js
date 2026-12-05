@@ -135,7 +135,7 @@ export function createTallGrassMaterial(THREE, texture, { maxAnisotropy, mipmaps
  * Deve ser instalado após o vento e antes da seleção. */
 export function configureTallGrassLighting(material) {
     const compile=material.onBeforeCompile,key=material.customProgramCacheKey();
-    material.customProgramCacheKey=()=>key+'-grass-voxel-light-v1';
+    material.customProgramCacheKey=()=>key+'-grass-voxel-light-v2';
     material.onBeforeCompile=function(shader,renderer){
         compile.call(this,shader,renderer);
         shader.uniforms.uGrassTorchTime={value:0};
@@ -155,7 +155,9 @@ export function configureTallGrassLighting(material) {
                 // Conserva detalhe luminoso da arte, inclusive PNG neutro,
                 // e aplica a tint uma vez, em espaço linear.
                 float grassValue=max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b));
-                diffuseColor.rgb=vec3(grassValue);
+                // Eleva os meios-tons do PNG escuro em linear, sem somar
+                // branco nem clarear o mundo quando não há iluminação.
+                diffuseColor.rgb=vec3(sqrt(max(0.0,grassValue)));
                 vec3 grassAlbedo=diffuseColor.rgb*vGrassTint;
                 #include <color_fragment>`)
             .replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>
