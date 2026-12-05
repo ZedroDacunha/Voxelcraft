@@ -24,7 +24,7 @@
     "./src/audio/sound-engine.js": "./src/audio/sound-engine.js?v=07cc07e4a9",
     "./src/core/game-pause-menu.js": "./src/core/game-pause-menu.js?v=f625baba0f",
     "./src/core/game-pointer-lock.js": "./src/core/game-pointer-lock.js?v=cf53899b88",
-    "./src/core/game.js": "./src/core/game.js?v=68d5c426db",
+    "./src/core/game.js": "./src/core/game.js?v=0e2663ff00",
     "./src/entities/creature-entity.js": "./src/entities/creature-entity.js?v=8b6aad2406",
     "./src/entities/sheep-entity.js": "./src/entities/sheep-entity.js?v=8592d639f0",
     "./src/entities/zombie-entity.js": "./src/entities/zombie-entity.js?v=ddb607c035",
@@ -41,7 +41,7 @@
     "./src/inventory/inventory-recipe-search.js": "./src/inventory/inventory-recipe-search.js?v=e910d2e22b",
     "./src/inventory/inventory-touch-gesture.js": "./src/inventory/inventory-touch-gesture.js?v=4e6b5fd9cd",
     "./src/inventory/inventory-view.js": "./src/inventory/inventory-view.js?v=ccfc239e3b",
-    "./src/menu/menu-background.js": "./src/menu/menu-background.js?v=8746a3053d",
+    "./src/menu/menu-background.js": "./src/menu/menu-background.js?v=a4ae136464",
     "./src/menu/menu-framing.js": "./src/menu/menu-framing.js?v=1063d5c3c8",
     "./src/menu/menu-horizon.js": "./src/menu/menu-horizon.js?v=083c218179",
     "./src/menu/menu-music.js": "./src/menu/menu-music.js?v=da27e10149",
@@ -81,6 +81,7 @@
     "./src/world/world-catalog.js": "./src/world/world-catalog.js?v=548adda76d",
     "./src/world/world-constants.js": "./src/world/world-constants.js?v=d23ca47ae9",
     "./src/world/world-falling-blocks.js": "./src/world/world-falling-blocks.js?v=825b9654a2",
+    "./src/world/world-fxaa.js": "./src/world/world-fxaa.js?v=4a9e306f2d",
     "./src/world/world-geometry.js": "./src/world/world-geometry.js?v=5fb8b0aab2",
     "./src/world/world-lighting.js": "./src/world/world-lighting.js?v=dd201cc26c",
     "./src/world/world-mesher.js": "./src/world/world-mesher.js?v=3abdedc74a",
@@ -123,9 +124,9 @@
     "./world-furnace-rules.js": "./world-furnace-rules.js?v=195bb6a8fc",
     "./world-furnace-sounds.js": "./world-furnace-sounds.js?v=a844b58f3c",
     "./world-gait.js": "./world-gait.js?v=59f38aef73",
-    "./world-game-settings.js": "./world-game-settings.js?v=a446ef8535",
+    "./world-game-settings.js": "./world-game-settings.js?v=1bdfce1721",
     "./world-gold-armor-icons.js": "./world-gold-armor-icons.js?v=51c6342989",
-    "./world-graphics-quality.js": "./world-graphics-quality.js?v=1aafc939df",
+    "./world-graphics-quality.js": "./world-graphics-quality.js?v=9d87fadfc3",
     "./world-grid.js": "./world-grid.js?v=be11481d71",
     "./world-ground-textures.js": "./world-ground-textures.js?v=5c24679862",
     "./world-hand-animation.js": "./world-hand-animation.js?v=5db4d45ae7",
@@ -152,7 +153,7 @@
     "./world-mutton-model.js": "./world-mutton-model.js?v=7f4ef75820",
     "./world-online-menu.js": "./world-online-menu.js?v=89e4a3af28",
     "./world-online.js": "./world-online.js?v=824498f9e8",
-    "./world-options-view.js": "./world-options-view.js?v=26ed1a5a02",
+    "./world-options-view.js": "./world-options-view.js?v=7cc87d6fa7",
     "./world-ore-generation.js": "./world-ore-generation.js?v=7fe35588d3",
     "./world-performance-samples.js": "./world-performance-samples.js?v=65fe75cba2",
     "./world-pickaxe-animation.js": "./world-pickaxe-animation.js?v=ec9089044a",
@@ -420,6 +421,9 @@
         <div class="options-grid" id="options-graphics-grid" hidden>
             <button type="button" class="classic-btn option-btn" id="opt-graphics" aria-label="Gráficos">
                 <span class="option-text"><span class="option-name">Gráficos</span>: <span class="option-value" id="opt-graphics-value">Automática</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn" id="opt-fxaa" aria-label="Suavização (FXAA)">
+                <span class="option-text"><span class="option-name">Suavização (FXAA)</span>: <span class="option-value" id="opt-fxaa-value">Ligada</span></span>
             </button>
             <button type="button" class="classic-btn option-btn option-slider" id="opt-brightness" aria-label="Brilho">
                 <span class="option-track" aria-hidden="true"><span class="option-knob"></span></span>

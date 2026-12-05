@@ -9,6 +9,8 @@ import { FACES } from '../../world-faces.js';
 import { createWorldSkySystem } from '../../world-sky.js';
 import { MENU_CAMERA, MENU_SUN_TIME, menuCameraPosition } from './menu-framing.js';
 import { buildMenuPanorama, panoramaGeometry } from './menu-panorama.js';
+import { createWorldFXAA } from '../world/world-fxaa.js';
+import { loadGameSettings, onGameSettingsChange } from '../../world-game-settings.js';
 
 const canvas = document.getElementById('menu-world');
 const titleScreen = document.getElementById('title-screen');
@@ -36,6 +38,12 @@ const renderer = new THREE.WebGLRenderer({
 });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+const fxaa = createWorldFXAA(THREE, renderer);
+let fxaaPreferred = loadGameSettings().fxaa !== 'off';
+let menuDpr = window.devicePixelRatio || 1;
+function syncMenuFXAA() {
+    fxaa.setEnabled(fxaaPreferred && !titleScreen.hidden && !document.hidden);
+}
 
 
 // Mesmos valores do `init()` do jogo: quem manda neles depois é o céu.
@@ -114,7 +122,10 @@ function resize() {
     const height = window.innerHeight;
     camera.aspect = width / Math.max(1, height);
     camera.updateProjectionMatrix();
+    menuDpr = window.devicePixelRatio || 1;
+    renderer.setPixelRatio(Math.min(menuDpr, 1.25));
     renderer.setSize(width, height, false);
+    fxaa.resize();
     if (reduceMotion.matches && !document.hidden && !titleScreen.hidden) render(0, 0);
 }
 window.addEventListener('resize', resize, { passive: true });
@@ -146,11 +157,14 @@ function render(now, deltaSeconds) {
     water.lightDirection.value.copy(sunLight.position).normalize();
     water.lightColor.value.copy(sunLight.color).multiplyScalar(sunLight.intensity);
     water.daylight.value = worldSky.day;
+    fxaa.begin();
     renderer.render(scene, camera);
+    fxaa.end();
 }
 function animate(now) {
     frameId = 0;
     if (document.hidden || titleScreen.hidden) return;
+    if ((window.devicePixelRatio || 1) !== menuDpr) resize();
     if (now - previousFrame >= 1000 / 30) {
         const delta = Math.min(now - previousFrame, 100);
         previousFrame = now;
@@ -161,6 +175,7 @@ function animate(now) {
 }
 function start() {
     if (frameId || document.hidden || titleScreen.hidden) return;
+    syncMenuFXAA();
     if (reduceMotion.matches) {
         render(0, 0);
         return;
@@ -169,6 +184,7 @@ function start() {
     frameId = requestAnimationFrame(animate);
 }
 function stop() {
+    fxaa.dispose();
     if (!frameId) return;
     cancelAnimationFrame(frameId);
     frameId = 0;
@@ -183,5 +199,12 @@ reduceMotion.addEventListener?.('change', () => {
     stop();
     start();
 });
+onGameSettingsChange(settings => {
+    fxaaPreferred = settings.fxaa !== 'off';
+    syncMenuFXAA();
+    if (reduceMotion.matches && !document.hidden && !titleScreen.hidden) render(0, 0);
+});
+window.addEventListener('pagehide', stop);
+window.addEventListener('pageshow', start);
 resize();
 start();

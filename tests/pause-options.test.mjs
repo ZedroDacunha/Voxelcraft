@@ -112,7 +112,7 @@ test('o rótulo de cada controle bate com o texto da tela', () => {
         const start = dialog.indexOf(`id="${button}"`);
         assert.ok(start > 0, `#${button} ausente`);
         const block = dialog.slice(start, dialog.indexOf('</button>', start));
-        assert.match(block, new RegExp(`aria-label="${label}"`), `#${button}: aria-label deveria ser "${label}"`);
+        assert.ok(block.includes(`aria-label="${label}"`), `#${button}: aria-label deveria ser "${label}"`);
         assert.ok(block.includes(`<span class="option-name">${label}</span>`), `#${button}: nome na tela difere de "${label}"`);
     }
 });

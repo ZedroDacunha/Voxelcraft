@@ -23,6 +23,7 @@ export const AUDIO_OPTION_CONTROLS = [
 
 export const GRAPHICS_OPTION_CONTROLS = [
     { key: 'graphics', button: 'opt-graphics', output: 'opt-graphics-value', label: 'Gráficos' },
+    { key: 'fxaa', button: 'opt-fxaa', output: 'opt-fxaa-value', label: 'Suavização (FXAA)' },
     { key: 'brightness', button: 'opt-brightness', output: 'opt-brightness-value', label: 'Brilho' },
     { key: 'resolution', button: 'opt-resolution', output: 'opt-resolution-value', label: 'Resolução' },
     { key: 'fov', button: 'opt-fov', output: 'opt-fov-value', label: 'Campo de visão' },
