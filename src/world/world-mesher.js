@@ -295,22 +295,6 @@ export function buildChunkMeshBuffers(snapshot,scratch={}){
         return waterHeights[index] ||= WaterSystem.cornerHeight(blockAt, x, y, z);
     };
 
-    const sampleLight = (channel, lx, y, lz, outsideY) => {
-        if (y < 0 || y >= WORLD_HEIGHT) return outsideY;
-        const xOffset = lx < 0 ? -1 : lx >= CS ? 1 : 0;
-        const zOffset = lz < 0 ? -1 : lz >= CS ? 1 : 0;
-        const target = neighbors[zOffset + 1][xOffset + 1];
-        if (!target) return 0;
-        const localX = lx - xOffset * CS, localZ = lz - zOffset * CS;
-        return target[channel][localX + localZ * CS + y * CS2];
-    };
-    const skyLightAt = (lx, y, lz) => {
-        return sampleLight('skyLight', lx, y, lz, y < 0 ? 0 : 15);
-    };
-
-    const blockLightAt = (lx, y, lz) => {
-        return sampleLight('blockLight', lx, y, lz, 0);
-    };
     const isLayeredLeafFace = dir => dir[0] > 0 || dir[1] > 0 || dir[2] > 0;
     const solid = (nType, currentType, dir, shape) => {
         const currentRender = BLOCKS[currentType]?.render;

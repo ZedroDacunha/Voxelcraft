@@ -332,7 +332,7 @@ class World {
         this.dirty = new Set();
         this.meshQueue=createChunkMeshQueue({
             current:c=>this.getChunk(c.cx,c.cz)===c,
-            redirty:c=>{this.dirty.add(c);this.blockedDirtySize=-1;},
+            redirty:c=>{if(c.appliedMeshRevision!==(c.revision??0)){this.dirty.add(c);this.blockedDirtySize=-1;}},
             apply:(c,result)=>this.applyChunkMesh(c,result),
         });
         this.blockedDirtySize = -1;
@@ -868,6 +868,7 @@ class World {
 
     applyChunkMesh(chunk,result) {
         chunk.meshPriority=0;
+        chunk.appliedMeshRevision=result.revision;
         if(result.torchCells||chunk.torchModels)this.placedTorches.sync(chunk,result.torchCells);
         if(!result.vertexCount){
             if(chunk.mesh){this.scene.remove(chunk.mesh);chunk.mesh.geometry.dispose();chunk.mesh=null;}
@@ -1599,7 +1600,7 @@ function breakBlock(x, y, z) {
     // A célula fica vazia; a água em volta escorre para dentro como fluxo
     // (nunca como fonte). Ver `world-water.js` › `onBlockBroken()`.
     world.water.onBlockBroken(world, x, y, z);
-    world.prioritizePlayerMesh(x,z);
+    world.prioritizePlayerMesh?.(x,z);
     breakParticles.spawn(x, y, z, type);
     if (!isCreative() && harvest && drop && Math.random() < dropChance) {
         spawnItemEntity(
@@ -5300,7 +5301,7 @@ async function init() {
                 ? placeBed(px, py, pz, facing, placedType)
                 : world.setBlock(px, py, pz, placedType, facing);
         if (placed) {
-            world.prioritizePlayerMesh(px,pz);
+            world.prioritizePlayerMesh?.(px,pz);
             if (!isCreative()) inventory.removeOne(selectedSlot);
             updateHotbarUI();
             startPunch(handAnim);
