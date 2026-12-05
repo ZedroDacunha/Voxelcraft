@@ -56,8 +56,11 @@ export function createWaterSurfaceMaterial(THREE) {
                 float depth = smoothstep(0.2, 4.8, waterData.x);
                 float sky = clamp(waterData.y, 0.0, 1.0);
                 vec3 tint = mix(vec3(0.045, 0.32, 0.26), vec3(0.012, 0.13, 0.21), depth);
-                float light = 0.20 + 0.80 * max(daylight, waterData.z);
+                float light = 0.20 + 0.80 * daylight;
+                // O RGB de vértice agora contém só céu/AO. O canal artificial
+                // aquece a superfície sem depender do sol nem de PointLights.
                 vec3 water = tint * voxelLight * light;
+                water += vec3(0.20, 0.12, 0.045) * waterData.z;
                 water *= 1.0 + relief * (0.10 * crossWave + 0.055 * swell) + detail * 0.045 * ripple;
                 float current = wall ? 1.0 : clamp(length(faceDirection.xz) * 2.0, 0.0, 1.0);
                 water *= 1.0 + 0.18 * current * stream * relief;

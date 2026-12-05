@@ -27,7 +27,6 @@ export function testPlacedTorchRender() {
         held.group.rotation.set(0, 0, 0);
         const scale = held.group.scale.x;
         held.group.position.set(0.5 - scale * held.coal.position.x, 0, 0.5 - scale * held.coal.position.z);
-        for (const light of held.fireLightRing) light.visible = false;
         scene.add(held.group);
         updateHeldTorch(held, 900, 0);
         const reference = frame();

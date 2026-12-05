@@ -28,11 +28,17 @@ export function configureTorchFlicker(material, skyUniforms) {
         );
         shader.fragmentShader = shader.fragmentShader.replace(
             '#include <color_fragment>',
-            '#include <color_fragment>\nfloat torchFlicker = 1.0 + vTorchInfluence * (0.035 * sin(uTorchTime * 8.7) + 0.02 * sin(uTorchTime * 13.1 + 1.2));\ndiffuseColor.rgb *= torchFlicker;\nfloat fireMask = smoothstep(0.16, 0.48, diffuseColor.r - diffuseColor.b);\nfloat firePulse = 0.91 + 0.13 * sin(uTorchTime * 10.0 + vMapUv.y * 47.0 + vMapUv.x * 11.0);\ndiffuseColor.rgb *= 1.0 + vFurnaceFlame * fireMask * (firePulse - 1.0);'
+            '#include <color_fragment>\nfloat torchFlicker = 1.0 + vTorchInfluence * (0.035 * sin(uTorchTime * 8.7) + 0.02 * sin(uTorchTime * 13.1 + 1.2));\nfloat fireMask = smoothstep(0.16, 0.48, voxelTorchAlbedo.r - voxelTorchAlbedo.b);\nfloat firePulse = 0.91 + 0.13 * sin(uTorchTime * 10.0 + vMapUv.y * 47.0 + vMapUv.x * 11.0);\ndiffuseColor.rgb *= 1.0 + vFurnaceFlame * fireMask * (firePulse - 1.0);'
         );
+        // Lambert: emissão da textura em luz linear, independente do sol/lua.
+        // O canal já incorpora AO; captura a cor do atlas antes da cor de céu.
+        shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>',
+            'vec3 voxelTorchAlbedo = diffuseColor.rgb;\n#include <color_fragment>');
+        shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
+            '#include <emissivemap_fragment>\n totalEmissiveRadiance += voxelTorchAlbedo * vec3(1.0, 0.58, 0.26) * (0.82 * vTorchInfluence * torchFlicker);\n totalEmissiveRadiance += voxelTorchAlbedo * (0.48 * vFurnaceFlame * fireMask * firePulse);');
         material.userData.torchFlickerShader = shader;
     };
-    material.customProgramCacheKey = () => skyUniforms ? 'voxel-terrain-daylight-v1' : 'voxel-torch-flicker-v5-map-uv';
+    material.customProgramCacheKey = () => skyUniforms ? 'voxel-terrain-daylight-v3-emission' : 'voxel-torch-flicker-v7-emission';
 }
 
 export function configureTorchFlameAnimation(material) {

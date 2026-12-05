@@ -26,7 +26,8 @@ export function testTerrainLight() {
     updateBlockSelection(center, null);
     configureBlockSelection(lit, center);
     const face = new THREE.Mesh(geometry, old);
-    scene.add(face, new THREE.AmbientLight(0xffffff, 1));
+    const ambient = new THREE.AmbientLight(0xffffff, 1);
+    scene.add(face, ambient);
     renderer.setRenderTarget(target);
     function sample(x = 16) {
         renderer.render(scene, camera);
@@ -47,6 +48,11 @@ export function testTerrainLight() {
         geometry.attributes.torchInfluence.array.fill(1);
         geometry.attributes.torchInfluence.needsUpdate = true;
         const torch = sample();
+        sky.daylight.value = 0;
+        const torchNight = sample();
+        ambient.intensity = 0;
+        const torchNoSceneLight = sample();
+        ambient.intensity = 1;
         face.material = old;
         const oldTorch = sample();
         face.material = lit;
@@ -59,7 +65,7 @@ export function testTerrainLight() {
         const neighbor = sample(8);
         updateBlockSelection(center, null);
         const cleared = sample(24);
-        return { selected, neighbor, cleared, baseline, night, sun, shade, torch, oldTorch, before, after };
+        return { selected, neighbor, cleared, baseline, night, sun, shade, torch, oldTorch, torchNight, torchNoSceneLight, before, after };
     } finally {
         old.dispose();
         lit.dispose();
