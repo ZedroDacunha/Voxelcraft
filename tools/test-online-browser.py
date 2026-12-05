@@ -69,6 +69,31 @@ async def main():
             await guest.locator("#online-leave").click()
         await guest.locator("#btn-open-worlds").click()
         await guest.locator("#world-list .world-empty").wait_for()
+        # Prova IndexedDB real em Worker de módulo, sem fallback da página.
+        worker_save = await host.evaluate("""async () => {
+            const { openDatabase, storeRequest } = await import('/world-storage.js');
+            const { createWorldSaveLock } = await import('/world-save-lock.js');
+            const { createSaveWorkerClient } = await import('/world-save-worker-client.js');
+            const { createWorldSaveCodec } = await import('/world-save-codec.js');
+            const { PLAYER_INVENTORY_SIZE } = await import('/world-save-settings.js');
+            const saveKey='ci-save-worker',backupKey=saveKey+'-backup',worldId='ci-save-worker',tabId='ci';
+            const lock=createWorldSaveLock({openDatabase,saveKey,backupKey,tabId});
+            const client=createSaveWorkerClient();
+            await lock.acquire();
+            try {
+                await storeRequest('readwrite',store=>store.put({id:worldId},'world-meta:'+worldId));
+                const snapshot={v:1,seed:7,time:123,worldTime:.4,player:{x:0,y:30,z:0,health:20,hunger:20},
+                    inventory:Array(PLAYER_INVENTORY_SIZE).fill(null),edits:[['0,0',new Map([[5,0]])]]};
+                const ack=await client.save({saveKey,backupKey,worldId,tabId,saveToken:'ci:1'},snapshot);
+                const raw=await storeRequest('readonly',store=>store.get(saveKey));
+                const meta=await storeRequest('readonly',store=>store.get('world-meta:'+worldId));
+                return {wrote:ack.wrote,valid:!!createWorldSaveCodec().validate(raw,7),time:meta.lastSavedAt};
+            } finally {
+                client.close();await lock.release();
+                await storeRequest('readwrite',store=>{store.delete(saveKey);store.delete(backupKey);store.delete('world-meta:'+worldId);});
+            }
+        }""")
+        assert worker_save == {"wrote": True, "valid": True, "time": 123}, worker_save
         pixels = await host.evaluate("""async () => {
             const { testWaterRender } = await import('/tools/test-water-render.mjs');
             return testWaterRender();

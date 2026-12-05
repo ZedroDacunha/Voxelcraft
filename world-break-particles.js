@@ -179,5 +179,5 @@ export function createBreakParticleSystem({
         particles.length = 0;
     }
 
-    return { spawn, update, clear, get count() { return particles.length; } };
+    return { spawn, update, clear, warmupMaterials: () => [materialFor(ID.STONE, null), materialFor(null, 0xffffff)], get count() { return particles.length; } };
 }
