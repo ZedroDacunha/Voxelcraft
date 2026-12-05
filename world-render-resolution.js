@@ -18,6 +18,18 @@
 
 export const RESOLUTION_AUTO = 'auto';
 
+// Largura CSS vezes DPR aproxima a largura física do monitor.
+// Usa a preferência FXAA para não elevar o DPR durante bypass de emergência.
+export function automaticPixelRatio({ devicePixelRatio = 1, screenWidth = 0,
+    fxaa = true, mode = 'auto', headroom = false, override = null } = {}) {
+    if (override === 1) return 1;
+    const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
+    const highDensity = dpr > 1 && Number.isFinite(screenWidth) && screenWidth * dpr > 2560;
+    const cap = fxaa ? (mode === 'max' && highDensity ? 1.25 : 1)
+        : (mode === 'max' && headroom ? 1.5 : 1.25);
+    return Math.min(dpr, cap, Number.isFinite(override) && override > 0 ? override : Infinity);
+}
+
 // Ordenadas por número de pixels: a barra das opções anda da mais leve para a
 // mais pesada, do jeito que se lê uma escada de resolução.
 export const RESOLUTION_MODES = Object.freeze([
@@ -72,11 +84,11 @@ export function resolutionSize(id) {
  * o tamanho clampado sem o jogador saber por quê — melhor clampar aqui e dizer
  * qual foi o tamanho aplicado.
  */
-export function renderTarget(resolution, { width, height, scale = 1, limit } = {}) {
+export function renderTarget(resolution, { width, height, scale = 1, limit, lockedPixelRatio = null } = {}) {
     const size = resolutionSize(resolution);
     const w = Number(width) > 0 ? Math.round(Number(width)) : 1;
     const h = Number(height) > 0 ? Math.round(Number(height)) : 1;
-    const autoScale = Number(scale) > 0 ? Number(scale) : 1;
+    const autoScale = lockedPixelRatio === 1 ? 1 : (Number(scale) > 0 ? Number(scale) : 1);
     if (!size) return { auto: true, width: w, height: h, pixelRatio: autoScale, clamped: false };
     const cap = Number(limit) > 0 ? Number(limit) : null;
     // limitar as duas medidas pelo mesmo fator mantém a proporção: 3840×2160 com

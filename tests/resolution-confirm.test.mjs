@@ -137,6 +137,6 @@ test('o jogo pergunta o teto à GPU e avisa o tamanho aplicado', () => {
 
 test('redimensionar a janela não recria o buffer da resolução fixa', () => {
     assert.match(sliceFn(game, 'applyRenderResolution'), /function applyRenderResolution\(\{ buffer = true \} = \{\}\) \{/);
-    assert.match(sliceFn(game, 'applyRenderResolution'), /if \(buffer\) renderer\.setSize\(target\.width, target\.height, false\);/);
+    assert.match(sliceFn(game, 'applyRenderResolution'), /if \(sizeChanged\) renderer\.setSize\(target\.width, target\.height, false\);/);
     assert.match(game, /applyRenderResolution\(\{ buffer: false \}\);/);
 });

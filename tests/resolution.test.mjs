@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 import {
     RESOLUTION_AUTO, RESOLUTION_IDS, RESOLUTION_MODES,
-    renderAspect, renderTarget, resolutionLabel, resolutionMode, resolutionSize,
+    automaticPixelRatio, renderAspect, renderTarget, resolutionLabel, resolutionMode, resolutionSize,
 } from '../world-render-resolution.js';
 import {
     DEFAULT_GAME_SETTINGS, GAME_SETTING_FIELDS, formatSetting, sanitizeGameSettings,
@@ -204,7 +204,27 @@ test('o renderer nasce com a resolução salva e o resize não estraga a fixa', 
     // com resolução fixa, redimensionar a janela só reestica a imagem
     assert.match(game, /if \(resolutionSize\(resolutionMode\)\) \{\n {12}\/\/ o buffer continua do mesmo tamanho; só a imagem esticada muda\n {12}applyRenderResolution\(\{ buffer: false \}\);/);
     // a escala automática de qualidade fica guardada para quando voltar a Janela
-    assert.match(game, /if \(pendingScale !== null && !resolutionSize\(resolutionMode\)\) renderer\.setPixelRatio\(pendingScale\);/);
+    assert.match(game, /if \(!resolutionSize\(resolutionMode\)\) applyRenderResolution\(\);/);
     // o F3 diz em que resolução o jogo está desenhando
     assert.match(game, /resolução \$\{resolutionLabel\(resolutionMode\)\}/);
+});
+
+test('teto DPR nativo distingue FXAA, monitor e modo máximo', () => {
+    for (const dpr of [1.25, 1.5, 2]) {
+        const fhd = { devicePixelRatio: dpr, screenWidth: 1920 / dpr };
+        assert.equal(automaticPixelRatio({ ...fhd, fxaa: true }), 1);
+        assert.equal(automaticPixelRatio({ ...fhd, fxaa: true, mode: 'max' }), 1);
+        assert.equal(automaticPixelRatio({ ...fhd, fxaa: false }), 1.25);
+    }
+    const hd = { devicePixelRatio: 2, screenWidth: 1920 };
+    assert.equal(automaticPixelRatio({ ...hd, mode: 'max' }), 1.25);
+    assert.equal(automaticPixelRatio({ ...hd, mode: 'max', fxaa: false }), 1.25);
+    assert.equal(automaticPixelRatio({ ...hd, mode: 'max', fxaa: false, headroom: true }), 1.5);
+    assert.equal(automaticPixelRatio({ ...hd, override: 1 }), 1);
+    assert.equal(automaticPixelRatio({ devicePixelRatio: 0.8, override: 1 }), 1);
+    assert.equal(renderTarget(RESOLUTION_AUTO, { scale: .5, lockedPixelRatio: 1 }).pixelRatio, 1);
+    for (const mode of RESOLUTION_MODES.slice(1)) {
+        const target = renderTarget(mode.id, { scale: 1.5, lockedPixelRatio: 1 });
+        assert.deepEqual([target.width, target.height, target.pixelRatio], [mode.width, mode.height, 1]);
+    }
 });
