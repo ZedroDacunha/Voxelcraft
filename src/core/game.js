@@ -156,7 +156,7 @@ import {
     clampOffsetPx, emptyTouchPositions, loadTouchPositions, offsetPercent, offsetPixels,
     saveTouchPositions,
 } from '../../world-touch-positions.js';
-import { renderAspect, renderTarget, resolutionLabel, resolutionSize } from '../../world-render-resolution.js';
+import { automaticPixelRatio, renderAspect, renderTarget, resolutionLabel, resolutionSize } from '../../world-render-resolution.js';
 import { rightClickIntent } from '../../world-interaction-rules.js';
 import { applyUiScale, loadGameSettings, onGameSettingsChange } from '../../world-game-settings.js';
 import { DEFAULT_INPUT_BINDINGS, loadInputBindings, onInputBindingsChange } from '../../world-input-bindings.js';
@@ -248,7 +248,7 @@ const creativeFlight = { flying: false, lastTap: -Infinity };
 const isCreative = () => gameMode === CREATIVE;
 const EAT_TIME = EAT_DURATION;
 const GPU_PREF = new URLSearchParams(location.search).get('gpu') === 'default' ? 'default' : 'high-performance';
-const MAX_PIXEL_RATIO = Number(new URLSearchParams(location.search).get('pr')) || 1.5;
+const FORCED_PIXEL_RATIO = Number(new URLSearchParams(location.search).get('pr')) || null;
 
 // Física do jogador
 // Constantes de física, sobrevivência, ciclo e terrain são importadas de
@@ -3645,13 +3645,19 @@ const deathEl = document.getElementById('death');
 let prevTime = performance.now();
 const perf = { t: 0, frames: 0, sum: 0, worst: 0, avg: 0, worstShown: 0, buildMs: 0, fps: 0, long: 0, lastLong: '—', ctxLost: 0 };
 let deviceDpr = window.devicePixelRatio || 1;
+let deviceScreenWidth = window.screen?.width || 0;
 let fxaa;
 const gfx = createWorldGraphicsQuality({
-    max: Math.min(deviceDpr, MAX_PIXEL_RATIO),
-    min: 0.5,
+    max: automaticPixelRatio({ devicePixelRatio: deviceDpr, screenWidth: deviceScreenWidth,
+        fxaa: GAME_SETTINGS.fxaa !== 'off', mode: GAME_SETTINGS.graphics, override: FORCED_PIXEL_RATIO }),
+    min: FORCED_PIXEL_RATIO === 1 ? 1 : 0.5,
     notify: showToast,
 });
 const cycleQuality = () => gfx.cycle();
+document.addEventListener('visibilitychange', () => {
+    gfx.resetTiming();
+    perf.t = 0; perf.frames = 0; perf.sum = 0; perf.worst = 0;
+});
 
 // Resolução de renderização (world-render-resolution.js). "Janela (nativa)"
 // devolve o canvas ao tamanho da tela com a escala de qualidade; uma resolução
@@ -3682,26 +3688,40 @@ function deviceRenderLimit() {
     return max > 0 ? max : undefined;
 }
 
+function refreshDprLimit() {
+    deviceDpr = window.devicePixelRatio || 1;
+    deviceScreenWidth = window.screen?.width || 0;
+    gfx.setMax(automaticPixelRatio({ devicePixelRatio: deviceDpr, screenWidth: deviceScreenWidth,
+        fxaa: GAME_SETTINGS.fxaa !== 'off', mode: gfx.mode,
+        headroom: gfx.headroom, override: FORCED_PIXEL_RATIO }));
+}
+
 function syncFXAA() {
     fxaa?.setEnabled(GAME_SETTINGS.fxaa !== 'off' && gfx.fxaaAllowed);
 }
 
+let appliedRenderTarget = null;
 function applyRenderResolution({ buffer = true } = {}) {
+    refreshDprLimit();
     if (!renderer) return;
     const target = renderTarget(resolutionMode, {
         width: window.innerWidth,
         height: window.innerHeight,
         scale: gfx.scale,
         limit: deviceRenderLimit(),
+        lockedPixelRatio: FORCED_PIXEL_RATIO === 1 ? 1 : null,
     });
     const canvasEl = renderer.domElement;
-    if (buffer) renderer.setPixelRatio(target.pixelRatio);
+    const sizeChanged = buffer && (!appliedRenderTarget || appliedRenderTarget.auto !== target.auto ||
+        appliedRenderTarget.width !== target.width || appliedRenderTarget.height !== target.height);
+    const ratioChanged = buffer && renderer.getPixelRatio() !== target.pixelRatio;
+    if (ratioChanged) renderer.setPixelRatio(target.pixelRatio);
     if (target.auto) {
         canvasEl.style.removeProperty('display');
-        if (buffer) renderer.setSize(target.width, target.height);
+        if (sizeChanged) renderer.setSize(target.width, target.height);
     } else {
         // `updateStyle = false`: o tamanho do buffer é nosso, o CSS também
-        if (buffer) renderer.setSize(target.width, target.height, false);
+        if (sizeChanged) renderer.setSize(target.width, target.height, false);
         canvasEl.style.display = 'block';
         canvasEl.style.width = `${window.innerWidth}px`;
         canvasEl.style.height = `${window.innerHeight}px`;
@@ -3716,8 +3736,12 @@ function applyRenderResolution({ buffer = true } = {}) {
         handCamera.aspect = aspect;
         handCamera.updateProjectionMatrix();
     }
+    if (buffer) {
+        appliedRenderTarget = target;
+        gfx.consumePending();
+    }
     syncFXAA();
-    if (buffer) fxaa?.resize();
+    if (sizeChanged || ratioChanged) fxaa?.resize();
 }
 
 // O navegador não muda a resolução da janela, mas deixa a página ocupar a tela
@@ -3798,6 +3822,7 @@ function applyGameSettings(settings, { quiet = false } = {}) {
     // Resolução de renderização: vale na hora, e numa resolução fixa pede tela
     // cheia (esticar para a janela pequena não é o que o jogador escolheu).
     const resolutionChanged = settings.resolution !== resolutionMode;
+    if (resolutionChanged) gfx.resetTiming();
     resolutionMode = settings.resolution;
     GAME_SETTINGS.resolution = settings.resolution;
     applyRenderResolution();
@@ -5872,16 +5897,12 @@ function animate() {
 
     // Com resolução fixa quem manda é ela: a escala automática fica guardada
     // para quando o jogador voltar para "Janela (nativa)".
-    const dpr = window.devicePixelRatio || 1;
-    if (dpr !== deviceDpr) {
-        deviceDpr = dpr;
-        gfx.setMax(Math.min(dpr, MAX_PIXEL_RATIO));
-    }
+    const monitorChanged = (window.devicePixelRatio || 1) !== deviceDpr ||
+        (window.screen?.width || 0) !== deviceScreenWidth;
     const pendingScale = gfx.consumePending();
-    if (pendingScale !== null && !resolutionSize(resolutionMode)) renderer.setPixelRatio(pendingScale);
-    if (pendingScale !== null) {
-        syncFXAA();
-        fxaa.resize();
+    if (monitorChanged || pendingScale !== null) {
+        if (!resolutionSize(resolutionMode)) applyRenderResolution();
+        else { refreshDprLimit(); gfx.consumePending(); syncFXAA(); }
     }
     renderer.info.reset();
     if (online) updateOnlinePlay(now, dt);
@@ -5942,7 +5963,11 @@ function animate() {
         perf.avg = perf.sum / perf.frames; perf.worstShown = perf.worst;
         perf.fps = perf.frames / perf.t;
         const fxaaWasAllowed = gfx.fxaaAllowed;
-        gfx.adapt(perf.fps, perf.avg, document.hidden);
+        const hadHeadroom = gfx.headroom;
+        gfx.adapt(perf.fps, perf.avg, document.hidden, perf.t, {
+            lockScale: FORCED_PIXEL_RATIO === 1 || resolutionSize(resolutionMode) !== null,
+        });
+        if (hadHeadroom !== gfx.headroom) refreshDprLimit();
         // Em um aparelho no piso, o FXAA pode mudar sem mudar o buffer.
         if (fxaaWasAllowed !== gfx.fxaaAllowed) syncFXAA();
         perf.t = 0; perf.frames = 0; perf.sum = 0; perf.worst = 0;

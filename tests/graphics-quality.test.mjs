@@ -37,13 +37,15 @@ test('max abaixo do min é elevado ao min; min é respeitado', () => {
     assert.equal(quality.scale, 0.5, 'nunca desce abaixo do mínimo');
 });
 
-test('fps baixo com GPU no limite reduz a escala a cada duas leituras', () => {
+test('fps baixo com GPU no limite reduz a escala após três segundos sustentados', () => {
     const { quality } = makeQuality();
 
     adapt(quality, GPU_BOUND.fps, GPU_BOUND.cpu);
     assert.equal(quality.scale, 1, 'a primeira leitura só conta');
     assert.equal(quality.consumePending(), null);
 
+    adapt(quality, GPU_BOUND.fps, GPU_BOUND.cpu);
+    assert.equal(quality.scale, 1);
     adapt(quality, GPU_BOUND.fps, GPU_BOUND.cpu);
     assert.equal(quality.scale, 0.85);
     assert.equal(quality.consumePending(), 0.85, 'a nova escala fica pendente para o renderer');
@@ -57,13 +59,14 @@ test('fps baixo com CPU ocupada não mexe na resolução', () => {
     assert.equal(quality.consumePending(), null);
 });
 
-// desce uma escala com duas leituras de FPS estável (mantém o automático ligado)
+// desce uma escala com três leituras de FPS estável (mantém o automático ligado)
 const descendStep = (quality, fps) => {
+    adapt(quality, fps, 5);
     adapt(quality, fps, 5);
     adapt(quality, fps, 5);
 };
 
-test('fps alto sobe a escala devagar (oito leituras)', () => {
+test('fps alto sobe a escala devagar (seis segundos)', () => {
     const { quality } = makeQuality({ max: 1 });
     descendStep(quality, 30); // 1 -> 0.85
     descendStep(quality, 34); // 0.85 -> 0.70
@@ -72,8 +75,8 @@ test('fps alto sobe a escala devagar (oito leituras)', () => {
     assert.ok(Math.abs(low - 0.55) < 1e-9, `escala baixou até ${low}`);
     assert.equal(quality.auto, true, 'FPS melhorando mantém o automático');
 
-    for (let i = 0; i < 7; i++) adapt(quality, 60, 1);
-    assert.equal(quality.scale, low, 'sete leituras boas ainda não bastam');
+    for (let i = 0; i < 5; i++) adapt(quality, 60, 1);
+    assert.equal(quality.scale, low, 'cinco segundos bons ainda não bastam');
 
     adapt(quality, 60, 1);
     assert.ok(Math.abs(quality.scale - Math.min(1, low + 0.1)) < 1e-9);
@@ -93,7 +96,9 @@ test('leitura escondida, manual ou inválida é ignorada', () => {
         adapt(quality, 30, 5, true); // aba escondida
         adapt(quality, 30, 5, false);
     }
-    assert.ok(quality.scale < 1, 'sem escondida ainda desce');
+    assert.equal(quality.scale, 1, 'aba escondida interrompe a janela sustentada');
+    for (let i = 0; i < 3; i++) adapt(quality, 30, 5);
+    assert.ok(quality.scale < 1);
 
     const manual = makeQuality();
     manual.quality.cycle(); // sai do automático
@@ -161,11 +166,11 @@ test('modos disponíveis são exatamente os anunciados', () => {
 test('o jogo aplica a escala pendente e mede FPS para adaptar', () => {
     const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(source, /gfx\.consumePending\(\)/);
-    assert.match(source, /gfx\.adapt\(perf\.fps, perf\.avg, document\.hidden\)/);
+    assert.match(source, /gfx\.adapt\(perf\.fps, perf\.avg, document\.hidden, perf\.t, \{/);
     // a escala vai para o renderer em applyRenderResolution (renderTarget),
     // e não muda o buffer quando há uma resolução fixa escolhida
     assert.match(source, /renderer\.setPixelRatio\(target\.pixelRatio\)/);
-    assert.match(source, /if \(pendingScale !== null && !resolutionSize\(resolutionMode\)\) renderer\.setPixelRatio\(pendingScale\);/);
+    assert.match(source, /if \(!resolutionSize\(resolutionMode\)\) applyRenderResolution\(\);/);
     assert.match(source, /const cycleQuality = \(\) => gfx\.cycle\(\)/);
 });
 
@@ -213,4 +218,49 @@ test('cycle continua andando de onde a escolha direta parou', () => {
     quality.setMode(0.75);
     quality.cycle();
     assert.equal(quality.mode, 0.5, 'o F4 segue a lista a partir do modo atual');
+});
+
+test('histerese usa tempo real e não alterna com amostras intercaladas', () => {
+    const { quality } = makeQuality();
+    for (let i = 0; i < 20; i++) {
+        quality.adapt(30, 1, false, 0.5);
+        quality.adapt(60, 1, false, 0.5);
+    }
+    assert.equal(quality.scale, 1);
+    for (let i = 0; i < 5; i++) quality.adapt(30, 1, false, 0.5);
+    assert.equal(quality.scale, 1);
+    quality.adapt(30, 1, false, 0.25);
+    assert.equal(quality.scale, 0.85);
+    for (let i = 0; i < 10; i++) quality.adapt(60, 1, false, 0.5);
+    assert.equal(quality.scale, 0.85);
+    quality.adapt(60, 1, false, 0.5);
+    assert.ok(Math.abs(quality.scale - 0.95) < 1e-9);
+});
+
+test('resolução fixa e pr=1 não adaptam DPR; FXAA respeita as janelas', () => {
+    const { quality } = makeQuality();
+    const lock = { lockScale: true };
+    for (let i = 0; i < 2; i++) quality.adapt(30, 1, false, 1, lock);
+    assert.equal(quality.fxaaAllowed, true);
+    quality.adapt(30, 1, false, 1, lock);
+    assert.equal(quality.fxaaAllowed, false);
+    assert.equal(quality.scale, 1);
+    for (let i = 0; i < 5; i++) quality.adapt(60, 1, false, 1, lock);
+    assert.equal(quality.fxaaAllowed, false);
+    quality.adapt(60, 1, false, 1, lock);
+    assert.equal(quality.fxaaAllowed, true);
+    assert.equal(quality.consumePending(), null);
+});
+
+test('modo máximo exige margem sustentada para permitir DPR de 1.5', () => {
+    const { quality } = makeQuality();
+    quality.setMode('max');
+    for (let i = 0; i < 5; i++) quality.adapt(60, 2);
+    assert.equal(quality.headroom, false);
+    quality.adapt(60, 2);
+    assert.equal(quality.headroom, true);
+    for (let i = 0; i < 2; i++) quality.adapt(40, 2);
+    assert.equal(quality.headroom, true);
+    quality.adapt(40, 2);
+    assert.equal(quality.headroom, false);
 });

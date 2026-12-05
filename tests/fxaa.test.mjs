@@ -40,13 +40,20 @@ test('resolução física e DPR: setSize só quando muda, reaproveita alvo, shad
     const a=setup();a.fxaa.setEnabled(true);a.fxaa.begin();a.fxaa.end();
     const target=a.fxaa.renderTarget,tri=a.calls[2][1].children[0];
     let resizes=0;const old=target.setSize.bind(target);target.setSize=(...args)=>{resizes++;old(...args);};
-    a.fxaa.resize();a.fxaa.setEnabled(true);assert.equal(resizes,0);
+    const inverse=tri.material.uniforms.uInvResolution.value;
+    assert.deepEqual(inverse.toArray(),[1/1280,1/720]);
+    let uniformUpdates=0;const oldSet=inverse.set.bind(inverse);
+    inverse.set=(...args)=>{uniformUpdates++;return oldSet(...args);};
+    a.fxaa.resize();a.fxaa.setEnabled(true);assert.equal(resizes,0);assert.equal(uniformUpdates,0);
     a.size(3840,2160);a.fxaa.resize();
     assert.equal(a.fxaa.renderTarget,target);assert.equal(resizes,1);
-    assert.deepEqual(tri.material.uniforms.uResolution.value.toArray(),[3840,2160]);
+    assert.deepEqual(tri.material.uniforms.uInvResolution.value.toArray(),[1/3840,1/2160]);
     a.clear();for(let i=0;i<10;i++){a.fxaa.begin();a.fxaa.end();}
     assert.equal(resizes,1);assert.ok(a.calls.filter(c=>c[0]==='render').every(c=>c[1].children[0]===tri));
-    a.size(640,360);a.fxaa.resize();assert.equal(resizes,2);
+    assert.equal(uniformUpdates,1);
+    a.size(640,360);a.fxaa.resize();assert.equal(resizes,2);assert.equal(uniformUpdates,2);
+    assert.equal(tri.material.uniforms.uInvResolution.value,inverse);
+    assert.deepEqual(inverse.toArray(),[1/640,1/360]);
 });
 test('bypass desenha direto, dispose idempotente e reativação limpa',()=>{
     const a=setup();assert.equal(a.fxaa.begin(),false);assert.equal(a.fxaa.end(),false);
@@ -88,11 +95,13 @@ test('preferência persistente, opção de clique e notificação imediata',()=>
 test('auto emergência desliga FXAA, recuperação com histerese, modo manual preserva escolha',()=>{
     const q=createWorldGraphicsQuality({max:.65,min:.5});
     assert.ok(q.fxaaAllowed);
-    q.adapt(30,1);q.adapt(30,1);assert.equal(q.scale,.5);assert.equal(q.fxaaAllowed,false);
-    for(let i=0;i<8;i++)q.adapt(60,1);
-    assert.equal(q.scale,.6);assert.equal(q.fxaaAllowed,false);
-    for(let i=0;i<8;i++)q.adapt(60,1);
-    assert.equal(q.scale,.65);assert.equal(q.fxaaAllowed,true);
+    q.adapt(30,1);q.adapt(30,1);assert.equal(q.fxaaAllowed,true);
+    q.adapt(30,1);assert.equal(q.scale,.5);assert.equal(q.fxaaAllowed,false);
+    for(let i=0;i<5;i++)q.adapt(60,1);
+    assert.equal(q.fxaaAllowed,false);
+    q.adapt(60,1);assert.equal(q.scale,.5);assert.equal(q.fxaaAllowed,true);
+    for(let i=0;i<6;i++)q.adapt(60,1);
+    assert.equal(q.scale,.6);assert.equal(q.fxaaAllowed,true);
     q.setMode(.5);assert.ok(q.fxaaAllowed);q.setMode('max');assert.ok(q.fxaaAllowed);
     assert.equal(q.setMax(1.5),true);assert.equal(q.scale,1.5);
     assert.equal(q.setMax(1.5),false);
@@ -114,7 +123,7 @@ test('jogo e panorama usam o mesmo pipeline, resolução fixa e mão preservadas
     assert.match(game,/fxaa\.begin\(\);\s*renderer\.clear\(\);\s*renderer\.render\(scene/);
     assert.match(game,/renderer\.render\(handScene, handCamera\);\s*fxaa\.end\(\);/);
     assert.match(game,/fxaa\?\.resize\(\)/);
-    assert.match(game,/gfx\.setMax\(Math\.min\(dpr, MAX_PIXEL_RATIO\)\)/);
+    assert.match(game,/gfx\.setMax\(automaticPixelRatio\(/);
     assert.match(menu,/fxaa\.begin\(\);\s*renderer\.render\(scene, camera\);\s*fxaa\.end\(\);/);
     assert.match(menu,/function stop\(\) \{\s*fxaa\.dispose\(\)/);
 });
@@ -122,9 +131,20 @@ test('jogo e panorama usam o mesmo pipeline, resolução fixa e mão preservadas
 test('emergência também funciona com DPR no piso e sem redimensionar',()=>{
     const q=createWorldGraphicsQuality({max:.5,min:.5});
     assert.equal(q.fxaaAllowed,true);
-    q.adapt(30,1);q.adapt(30,1);
+    q.adapt(30,1);q.adapt(30,1);assert.equal(q.fxaaAllowed,true);
+    q.adapt(30,1);
     assert.equal(q.fxaaAllowed,false);assert.equal(q.consumePending(),null);
-    for(let i=0;i<8;i++)q.adapt(60,1);
+    for(let i=0;i<6;i++)q.adapt(60,1);
     assert.equal(q.fxaaAllowed,true);assert.equal(q.consumePending(),null);
     q.setMode('auto');assert.equal(q.fxaaAllowed,true);
+});
+
+test('shader recebe inverso pré-calculado e renderer não usa MSAA',()=>{
+    assert.match(FXAA_FRAGMENT,/uniform vec2 uInvResolution;/);
+    assert.match(FXAA_FRAGMENT,/vec2 rcp = uInvResolution;/);
+    assert.doesNotMatch(FXAA_FRAGMENT,/\buResolution\b/);
+    const game=readFileSync(new URL('../src/core/game.js',import.meta.url),'utf8');
+    const menu=readFileSync(new URL('../src/menu/menu-background.js',import.meta.url),'utf8');
+    assert.match(game,/new THREE\.WebGLRenderer\(\{ antialias: false,/);
+    assert.match(menu,/antialias: false/);
 });

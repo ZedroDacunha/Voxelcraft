@@ -18,7 +18,7 @@ export const FXAA_VERTEX = `
 
 export const FXAA_FRAGMENT = `
     uniform sampler2D tScene;
-    uniform vec2 uResolution;
+    uniform vec2 uInvResolution;
     uniform float edgeThresholdMin;
     uniform float edgeThresholdMax;
     uniform float subpixelQuality;
@@ -32,7 +32,7 @@ export const FXAA_FRAGMENT = `
     float lumAt(vec2 p) { return luma(texture2D(tScene, p).rgb); }
 
     void main() {
-        vec2 rcp = 1.0 / max(uResolution, vec2(1.0));
+        vec2 rcp = uInvResolution;
         vec4 center = texture2D(tScene, vUv);
         float m = luma(center.rgb);
         float n = lumAt(vUv + vec2(0.0, rcp.y));
@@ -129,7 +129,7 @@ export function createWorldFXAA(THREE, renderer) {
             material=new THREE.ShaderMaterial({
                 name:'VoxelCraft FXAA',
                 uniforms:{
-                    tScene:{value:target.texture},uResolution:{value:new THREE.Vector2(w,h)},
+                    tScene:{value:target.texture},uInvResolution:{value:new THREE.Vector2(1/w,1/h)},
                     edgeThresholdMin:{value:FXAA_CONFIG.edgeThresholdMin},
                     edgeThresholdMax:{value:FXAA_CONFIG.edgeThresholdMax},
                     subpixelQuality:{value:FXAA_CONFIG.subpixelQuality},
@@ -143,7 +143,7 @@ export function createWorldFXAA(THREE, renderer) {
             triangle.frustumCulled=false;scene.add(triangle);
         } else if (target.width!==w || target.height!==h) {
             target.setSize(w,h);
-            material.uniforms.uResolution.value.set(w,h);
+            material.uniforms.uInvResolution.value.set(1/w,1/h);
         }
         return true;
     }
