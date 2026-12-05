@@ -2,16 +2,19 @@ import { buildChunkMeshBuffers,meshResultTransfers,meshSnapshotTransfers,createM
 
 // Função testável em Node com structuredClone; a instância real vive no Worker.
 export function createMesherWorkerHandler(post){
-    const scratch={},pool=createMeshPacketPool();
+    const scratch={};let pool=null;
     return ({data})=>{
-        if(data?.kind==='recycle'){pool.release(data.result);return;}
+        if(data?.kind==='recycle'){pool?.release(data.result);return;}
         try{
             const snapshot=data.snapshot,meshVersion=data.meshVersion??snapshot.meshVersion??snapshot.revision;
             if(meshVersion!==(snapshot.meshVersion??snapshot.revision))throw Error('meshVersion incompatível');
+            pool??=createMeshPacketPool(Number.isFinite(data.poolBytes)?Math.max(0,Math.min(32*1024*1024,data.poolBytes)):undefined);
+            const start=performance.now();
             const result=pool.pack(buildChunkMeshBuffers(snapshot,scratch,true));
+            const meshingMs=performance.now()-start;
             const snapshotBuffers={voxels:snapshot.voxels,sky:snapshot.sky,light:snapshot.light,states:snapshot.states};
             const transfers=[...meshResultTransfers(result),...meshSnapshotTransfers(snapshotBuffers)];
-            post({jobId:data.jobId,meshVersion,result,snapshotBuffers,pooled:true,poolReused:pool.stats.reused},[...new Set(transfers)]);
+            post({jobId:data.jobId,meshVersion,result,snapshotBuffers,pooled:true,poolReused:pool.stats.reused,meshingMs},[...new Set(transfers)]);
         }catch(error){post({jobId:data?.jobId,error:String(error)},[]);}
     };
 }
