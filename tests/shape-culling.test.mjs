@@ -146,8 +146,8 @@ test('a cama inteira (as duas metades) é a mesma do modelo da mão', () => {
 });
 
 test('o game.js usa a regra da borda no mesher', () => {
-    const jogo = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
-    assert.match(jogo, /import \{ FACES, faceNaBordaDaCelula \} from '\.\.\/\.\.\/world-faces\.js';/);
+    const jogo = readFileSync(new URL('../src/world/world-mesher.js', import.meta.url), 'utf8');
+    assert.match(jogo, /import \{ FACES,\s*faceNaBordaDaCelula \} from '\.\.\/\.\.\/world-faces\.js';/);
     assert.match(jogo, /return neighborRender === currentRender && faceNaBordaDaCelula\(shape, dir\);/);
     // O mesher tem de passar a forma para o `solid`: sem ela a regra não tem o
     // que medir e volta a descartar tudo.

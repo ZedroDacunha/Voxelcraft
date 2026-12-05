@@ -4,6 +4,9 @@ import { readFileSync } from 'node:fs';
 import { chunkKey, floorDiv, idx } from '../../world-grid.js';
 import { CHUNK_SIZE, WORLD_HEIGHT } from '../../world-save-settings.js';
 
+import { extractChunkMeshSnapshot,buildChunkMeshBuffers,markChunkDirty,compareMeshPriority,MAX_MESH_UPLOADS_PER_FRAME,MESH_UPLOAD_BUDGET_MS } from '../../src/world/world-mesher.js';
+import { updateChunkGeometry } from '../../world-mesh-buffers.js';
+
 const source = readFileSync(new URL('../../src/core/game.js', import.meta.url), 'utf8');
 export function section(from, until) {
     const start = source.indexOf(from);
@@ -13,7 +16,7 @@ export function section(from, until) {
 }
 
 export function worldFixture(bindings = {}, declarations = '') {
-    const scope = { chunkKey, floorDiv, idx, CHUNK_SIZE, WORLD_HEIGHT, RENDER_DISTANCE: 2, ...bindings };
+    const scope = { chunkKey, floorDiv, idx, CHUNK_SIZE, WORLD_HEIGHT, RENDER_DISTANCE: 2, extractChunkMeshSnapshot,buildChunkMeshBuffers,markChunkDirty,compareMeshPriority,MAX_MESH_UPLOADS_PER_FRAME,MESH_UPLOAD_BUDGET_MS,updateChunkGeometry,...bindings };
     const World = new Function(...Object.keys(scope), `"use strict";\n${declarations}\nreturn ${section('class World {', '// =====')}`)(...Object.values(scope));
     return Object.assign(Object.create(World.prototype), {
         sightRevision: 0, chunks: new Map(), dirty: new Set(), lightDirty: new Set(), lightSourceChunks: new Set(),
