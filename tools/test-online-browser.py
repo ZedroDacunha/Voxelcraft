@@ -43,6 +43,16 @@ async def main():
             assert await sender.evaluate("([b, pos]) => dbg.setBlock(b, ...pos)", [block, coords])
             await receiver.wait_for_function("([b, pos]) => dbg.blockAt(...pos) === b", arg=[block, coords])
 
+        # O jogo real mantém a luz da mão mesmo guardada; tocha colocada
+        # altera apenas o mapa de luz, sem objetos PointLight extras.
+        torch_id = await host.evaluate("async () => (await import('/world-catalog.js')).ID.TORCH")
+        assert await host.evaluate("dbg.pointLights()") == {"count": 1, "active": 0}
+        assert await host.evaluate("([id,pos]) => dbg.setBlock(id,...pos)", [torch_id, coords])
+        await host.wait_for_function("pos => dbg.lightAt(...pos)?.block === 14", arg=coords)
+        assert await host.evaluate("dbg.pointLights()") == {"count": 1, "active": 0}
+        assert await host.evaluate("pos => dbg.setBlock(0,...pos)", coords)
+        await host.wait_for_function("pos => dbg.lightAt(...pos)?.block === 0", arg=coords)
+
         await guest.locator("#btn-play").tap()
         await guest.locator('[data-touch="chat"]').tap()
         await guest.locator("#chat-input").fill("Oi, colega!")
@@ -72,6 +82,7 @@ async def main():
         assert light["before"] == light["after"] == 1, light
         assert light["night"] == light["baseline"] and light["torch"] == light["oldTorch"] == light["torchNight"], light
         assert light["torchNight"][0] >= light["torchNight"][2], light
+        assert light["torchNoSceneLight"][0] > light["torchNoSceneLight"][1] > light["torchNoSceneLight"][2] > 0, light
         assert light["sun"][0] > light["baseline"][0] > light["shade"][0], light
         assert light["sun"][2] < light["baseline"][2] < light["shade"][2], light
         assert light["neighbor"] == light["cleared"] == light["baseline"], light

@@ -423,8 +423,10 @@ class World {
         const blockLightRegionIndex = hasExternalBlockEmitter ? blockRegionIndex : regionIndex;
         const savedBlock = new Map();
         for (const part of blockLightRegion) {
-            savedBlock.set(part,{values:part.blockLight,changed:part.lightChanged});
-            part.blockLight=new Uint8Array(part.data.length);
+            if(hasBlockEmitter){
+                savedBlock.set(part,{values:part.blockLight,changed:part.lightChanged});
+                part.blockLight=new Uint8Array(part.data.length);
+            }
             part.lightChanged=false;
         }
         for (const part of region) {
@@ -438,6 +440,12 @@ class World {
         for(const part of blockLightRegion)part.lightChanged=false;
         if (hasBlockEmitter) this.propagateLightChannel(blockLightRegion, blockLightRegionIndex, 'blockLight', true);
         for(const part of blockLightRegion){
+            if(!hasBlockEmitter){
+                const differs=part.blockLight.some(level=>level!==0);
+                if(differs)part.blockLight.fill(0);
+                part.lightChanged=differs||skyChanged.has(part);
+                continue;
+            }
             const saved=savedBlock.get(part), next=part.blockLight;
             part.blockLight=saved.values;
             if(!regionIndex.has(part)){part.lightChanged=saved.changed;continue;}
@@ -5618,6 +5626,13 @@ async function init() {
             time: (t) => { worldClock.time = t; updateSky(); },
             // Ajuda a testar portas e blocos sem precisar mirar com o mouse.
             blockAt: (x, y, z) => world.getBlock(x, y, z),
+            pointLights: () => {
+                let count=0, active=0;
+                scene.traverse(object=>{
+                    if(object.isPointLight){count++;if(object.intensity>0)active++;}
+                });
+                return {count,active};
+            },
             lightAt: (x, y, z) => {
                 const chunk = world.getChunk(floorDiv(x, CHUNK_SIZE), floorDiv(z, CHUNK_SIZE));
                 if (!chunk || y < 0 || y >= WORLD_HEIGHT) return null;
