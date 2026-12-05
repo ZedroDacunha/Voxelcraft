@@ -1,5 +1,5 @@
 // Executado no Chromium/SwiftShader pela CI, não é dependência do jogo.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three/three.module.js';
 import {createWorldFXAA} from '../src/world/world-fxaa.js';
 import {installBrightnessToneMapping,gammaForBrightness} from '../world-brightness.js';
 export function testFXAARender(){
