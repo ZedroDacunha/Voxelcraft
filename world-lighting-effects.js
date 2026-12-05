@@ -13,20 +13,24 @@ vec3 voxelWarmLight(float level) {
  * original nem emissive da chama. Uniforme estável: nenhuma recompilação
  * ao alternar tocha, armadura ou intensidade da luz. */
 export function configureVoxelObjectLighting(material, uniform, source = material) {
-    const original=source.onBeforeCompile, key=source.customProgramCacheKey();
+    const key=source.customProgramCacheKey();
+    // Materiais derivados do terreno não têm os atributos de chunk em
+    // criaturas/itens. Evita declarar duas vezes voxelWarmLight.
+    const fromTerrain=key.startsWith('voxel-terrain-daylight')||key.startsWith('voxel-torch-flicker');
+    const original=fromTerrain ? null : source.onBeforeCompile;
     material.onBeforeCompile=function(shader,renderer){
-        original.call(this,shader,renderer);
+        original?.call(this,shader,renderer);
         shader.uniforms.uVoxelObjectLight=uniform;
         shader.fragmentShader=shader.fragmentShader.replace('#include <common>',
-            '#include <common>\\nuniform vec2 uVoxelObjectLight;\\n'+WARM_LIGHT_GLSL)
+            '#include <common>\nuniform vec2 uVoxelObjectLight;\n'+WARM_LIGHT_GLSL)
             .replace('#include <color_fragment>',
-            '#include <color_fragment>\\nvec3 voxelObjectAlbedo=diffuseColor.rgb;\\ndiffuseColor.rgb *= uVoxelObjectLight.x;');
+            '#include <color_fragment>\nvec3 voxelObjectAlbedo=diffuseColor.rgb;\ndiffuseColor.rgb *= uVoxelObjectLight.x;');
         if(material.isMeshBasicMaterial){
             shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',
-                'outgoingLight += voxelObjectAlbedo * (0.86 * voxelWarmLight(uVoxelObjectLight.y));\\n#include <opaque_fragment>');
+                'outgoingLight += voxelObjectAlbedo * (0.86 * voxelWarmLight(uVoxelObjectLight.y));\n#include <opaque_fragment>');
         }else{
             shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
-                '#include <emissivemap_fragment>\\ntotalEmissiveRadiance += voxelObjectAlbedo * (0.86 * voxelWarmLight(uVoxelObjectLight.y));');
+                '#include <emissivemap_fragment>\ntotalEmissiveRadiance += voxelObjectAlbedo * (0.86 * voxelWarmLight(uVoxelObjectLight.y));');
         }
     };
     material.customProgramCacheKey=()=>key+'-voxel-object-light-v2';

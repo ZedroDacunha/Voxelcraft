@@ -389,7 +389,7 @@ export function updateCreatureVoxelLighting(THREE, root, light) {
         state = { uniform: { value: new THREE.Vector2(1,0) }, copies: new Map(), parts: [] };
         objectLightStates.set(root,state);
         const cloneMaterial = source => {
-            if (!voxelObjectMaterial(source)) return source;
+            if (!voxelObjectMaterial(source) || source.isMeshBasicMaterial) return source; // brilho emissivo próprio do Mofim
             if (state.copies.has(source)) return state.copies.get(source);
             const copy = source.clone();
             configureVoxelObjectLighting(copy,state.uniform,source);

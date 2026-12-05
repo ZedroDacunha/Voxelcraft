@@ -2599,7 +2599,12 @@ function buildInventoryUI() {
         try {
             refreshHeldItem();
             const heldInfo = ITEMS[heldId];
-            renderInventoryPlayer({
+            // A prévia tem iluminação de estúdio; neutraliza apenas o uniforme
+            // dos itens compartilhados durante esta renderização síncrona.
+            const previewLight=playerLighting.uniform.value;
+            const previousSky=previewLight.x,previousBlock=previewLight.y;
+            previewLight.set(1,0);
+            try { renderInventoryPlayer({
                 THREE,
                 renderer,
                 canvas: playerCanvas,
@@ -2612,7 +2617,7 @@ function buildInventoryUI() {
                     isSprite: Boolean(heldInfo && heldInfo.sprite?.kind !== 'bed' && itemRenderMode(heldInfo) === 'sprite'),
                     isTool: Boolean(heldInfo && HELD_TOOL_KINDS.has(heldInfo.sprite?.kind)),
                 } : null,
-            });
+            }); } finally { previewLight.set(previousSky,previousBlock); }
         }
         catch (error) {
             playerCanvas.hidden = true;

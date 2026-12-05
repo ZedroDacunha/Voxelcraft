@@ -21,6 +21,7 @@ export function createPlayerLighting(THREE) {
     function clearHeld(){
         for(const {part,original,replacement} of heldParts)if(part.material===replacement)part.material=original;
         heldParts.length=0;
+        heldId=-1;
         for(const copy of heldCopies.values())copy.dispose();
         heldCopies.clear();
     }
@@ -35,9 +36,7 @@ export function createPlayerLighting(THREE) {
                 // A malha da mão não contém torchInfluence/furnaceFlame.
                 // O efeito voxel do objeto substitui o hook de terreno,
                 // sem modificar o material compartilhado.
-                const fromTerrain=source.customProgramCacheKey().startsWith('voxel-terrain-daylight')||
-                    source.customProgramCacheKey().startsWith('voxel-torch-flicker');
-                configureVoxelObjectLighting(copy,uniform,fromTerrain?copy:source);
+                configureVoxelObjectLighting(copy,uniform,source);
                 heldCopies.set(source,copy);
             }
             return copy;

@@ -9,6 +9,7 @@ import { createFirstPersonArms } from '../src/player/player-first-person-arms.js
 import { rigLocomotion } from '../src/player/player-locomotion.js';
 import { ID } from '../world-catalog.js';
 import { createHeldPointLight, updateHeldPointLight } from '../world-point-lights.js';
+import { configureTorchFlicker } from '../world-lighting-effects.js';
 
 test('amostragem nos olhos, torso e pés mantém luz artificial à noite, suave entre voxels',()=>{
     const out={sky:0,block:0}, scratch={sky:0,block:0};
@@ -38,10 +39,11 @@ test('avatar, mangas, armaduras e item usam luz estável sem modificar material 
         if(!part.isMesh)return;
         for(const material of Array.isArray(part.material)?part.material:[part.material]){
             if(!material.isMeshLambertMaterial&&!material.isMeshStandardMaterial&&!material.isMeshBasicMaterial)continue;
-            const shader={uniforms:{},fragmentShader:'#include <common>\\n#include <color_fragment>\\n#include <emissivemap_fragment>\\n#include <opaque_fragment>'};
+            const shader={uniforms:{},fragmentShader:'#include <common>\n#include <color_fragment>\n#include <emissivemap_fragment>\n#include <opaque_fragment>'};
             material.onBeforeCompile(shader);
             assert.ok(shader.uniforms.uVoxelObjectLight);
             assert.match(shader.fragmentShader,/voxelWarmLight/);
+            assert.ok(!shader.fragmentShader.includes('\\n'), 'GLSL não recebe escapes literais');
             uniforms.add(shader.uniforms.uVoxelObjectLight);
         }
     });
@@ -63,4 +65,17 @@ test('avatar, mangas, armaduras e item usam luz estável sem modificar material 
     assert.deepEqual(scene.children,[light]);assert.equal(light.intensity,0);
     lighting.clearHeld();assert.equal(first.material,terrain);
     armor.dispose();model.dispose();first.geometry.dispose();terrain.dispose();
+});
+
+test('item com material de terreno não herda atributos de chunk nem duplica a função GLSL',()=>{
+    const terrain=new THREE.MeshLambertMaterial({map:new THREE.Texture(),vertexColors:true});
+    configureTorchFlicker(terrain);
+    const mesh=new THREE.Mesh(new THREE.BoxGeometry(),terrain),lighting=createPlayerLighting(THREE);
+    lighting.syncHeld(ID.LEAVES,mesh,null);
+    const shader={uniforms:{},vertexShader:'#include <common>',fragmentShader:'#include <common>\n#include <color_fragment>\n#include <emissivemap_fragment>'};
+    mesh.material.onBeforeCompile(shader);
+    assert.equal((shader.fragmentShader.match(/vec3 voxelWarmLight\(/g)??[]).length,1);
+    assert.equal(shader.uniforms.uTorchTime,undefined);
+    assert.ok(shader.uniforms.uVoxelObjectLight);
+    lighting.clearHeld();mesh.geometry.dispose();terrain.map.dispose();terrain.dispose();
 });
