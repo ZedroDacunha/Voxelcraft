@@ -52,6 +52,10 @@ async def main():
         assert await host.evaluate("dbg.pointLights()") == {"count": 1, "active": 0}
         assert await host.evaluate("pos => dbg.setBlock(0,...pos)", coords)
         await host.wait_for_function("pos => dbg.lightAt(...pos)?.block === 0", arg=coords)
+        await host.wait_for_function("pos => {const v=dbg.meshVersionAt(pos[0],pos[2]);return v && v.applied===v.version}", arg=coords)
+        stats = await host.evaluate("dbg.meshWorker()")
+        assert stats["available"] and stats["completed"] > 0 and stats["recycled"] > 0 and stats["poolReused"] > 0, stats
+        print("Worker mesher:", stats)
 
         await guest.locator("#btn-play").tap()
         await guest.locator('[data-touch="chat"]').tap()

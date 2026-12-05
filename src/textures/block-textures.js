@@ -38,7 +38,7 @@ export function sandPixel(x, y) {
 }
 
 // Conexão da areia: bits N,S,E,W,NE,NW,SE,SW em coordenadas de mundo.
-export const SAND_EDGE_BITS = Object.freeze({N:1,S:2,E:4,W:8,NE:16,NW:32,SE:64,SW:128});
+export { SAND_EDGE_BITS } from '../world/world-sand-bits.js';
 export const SAND_MASK_COLUMNS = 16;
 const MASK_SIZE = SAND_MASK_COLUMNS * TILE_PX;
 const SAND_EMPTY = [0,0,0,0];

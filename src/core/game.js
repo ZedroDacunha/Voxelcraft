@@ -40,7 +40,8 @@ import { createHaptics } from '../audio/haptics.js';
 import { createCreatureSystem } from '../entities/creature-entity.js';
 import { createSheepSystem } from '../entities/sheep-entity.js';
 import { createZombieVisibilitySystem, createZombiePopulationSystem, updateZombiePopulation } from '../entities/zombie-entity.js';
-import { createMesher, sandConnectionMaskAt, configureSandConnection, extractChunkMeshSnapshot, buildChunkMeshBuffers, createChunkMeshQueue, markChunkDirty, createDirtyMeshSelector, createMeshFrameBudget, MAX_MESH_UPLOADS_PER_FRAME, MESH_UPLOAD_BUDGET_MS } from '../world/world-mesher.js';
+import { createMesher, configureSandConnection } from '../world/world-mesher-render.js';
+import { sandConnectionMaskAt, extractChunkMeshSnapshot, buildChunkMeshBuffers, createChunkMeshQueue, markChunkDirty, createDirtyMeshSelector, createMeshFrameBudget, MAX_MESH_UPLOADS_PER_FRAME, MESH_UPLOAD_BUDGET_MS } from '../world/world-mesher.js';
 import { rebuildSkyLightColumn, sampleVoxelLight, samplePlayerLightingAt, smoothPlayerLighting, daylightForObjects } from '../world/world-lighting.js';
 import { createPlayerLighting } from '../player/player-lighting.js';
 import { createFallingBlocksSystem } from '../world/world-falling-blocks.js';
@@ -288,6 +289,7 @@ class Chunk {
         this.blockLight = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
         this.maxY = 0;
         this.revision = 0;
+        this.meshVersion = 0;
         this.meshPriority = 0;
         this.mesh = null;
         this.torchModels = null;
@@ -826,7 +828,7 @@ class World {
         if(!c?.mesh)return false;
         if(c.appliedMeshRevision===(c.revision??0))return false;
         c.meshPriority=Math.max(c.meshPriority??0,1);
-        this.dirty.add(c);this.blockedDirtySize=-1;this.meshSelector?.invalidate();
+        if(!this.meshQueue.hasCurrent(c)){this.dirty.add(c);this.blockedDirtySize=-1;this.meshSelector?.invalidate();}
         let pending=this.granularMeshHandoffs.get(c);
         if(!pending){pending=[];this.granularMeshHandoffs.set(c,pending);}
         pending.push({revision:c.revision??0,done});
@@ -956,6 +958,7 @@ class World {
 
     markChunkDirty(chunk,priority=0) {
         markChunkDirty(this.dirty,chunk,priority);
+        this.meshQueue?.invalidate(chunk);
         this.blockedDirtySize=-1;this.meshSelector?.invalidate();
     }
 
@@ -1090,6 +1093,7 @@ class World {
                 if(this.urgentMesh===c)this.urgentMesh=null;
                 this.meshSelector?.invalidate();
                 this.chunks.delete(key);
+                this.meshQueue?.invalidate(c);
                 this.rain?.ceilings.invalidateChunk(c.cx, c.cz);
                 this.sightRevision++;
                 for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
@@ -1110,6 +1114,7 @@ class World {
     }
 
     meshEligible(c,pcx,pcz) {
+        if(c.meshPriority>=2)return true;
         const distance=Math.max(Math.abs(c.cx-pcx),Math.abs(c.cz-pcz));
         const existingPriority=c.meshPriority>=1&&c.mesh;
         return (distance<=RENDER_DISTANCE||existingPriority)&&(existingPriority||this.hasAllNeighbors(c));
@@ -1162,8 +1167,9 @@ class World {
         budget.begin(unlimited);
         const urgent=this.urgentMesh;
         this.urgentMesh=null;
-        // Uma interação direta pode começar mesmo fora do teto; nunca duas.
-        if(urgent&&this.dirty.has(urgent)&&budget.takeUrgent()){
+        // Worker disponível: interação segue a prioridade alta, não o CPU local.
+        // A exceção síncrona de uma edição existe apenas no fallback.
+        if(!this.meshQueue?.available&&urgent&&this.dirty.has(urgent)&&budget.takeUrgent()){
             this.meshChunk(urgent);this.frameMesh++;
             this.meshSelector?.invalidate();
         }
@@ -1180,8 +1186,11 @@ class World {
                 if(!c){if(selector.exhausted)this.blockedDirtySize=this.dirty.size;break;}
                 if(!budget.canStart())break;
                 if(this.meshQueue?.available){
-                    this.refreshChunkDecorations(c);this.dirty.delete(c);
-                    if(!this.meshQueue.dispatch(c,this.snapshotChunk(c))){this.dirty.add(c);selector.invalidate();break;}
+                    this.dirty.delete(c);
+                    if(!this.meshQueue.hasCurrent(c)){
+                        this.refreshChunkDecorations(c);this.dirty.delete(c);
+                        if(!this.meshQueue.dispatch(c,this.snapshotChunk(c,this.meshQueue.snapshotScratch))){this.dirty.add(c);selector.invalidate();break;}
+                    }
                     this.blockedDirtySize=-1;
                 }else{this.meshChunk(c);this.frameMesh++;}
                 selector.invalidate();budget.consume();
@@ -5735,6 +5744,11 @@ async function init() {
             // Ajuda a testar portas e blocos sem precisar mirar com o mouse.
             blockAt: (x, y, z) => world.getBlock(x, y, z),
             performance: () => ({mesherMs:world.lastMeshMs,meshPending:world.meshPending??world.dirty.size,programs:renderer.info.programs?.length??0}),
+            meshWorker: () => world.meshQueue.stats,
+            meshVersionAt: (x,z) => {
+                const c=world.getChunk(floorDiv(x,CHUNK_SIZE),floorDiv(z,CHUNK_SIZE));
+                return c?{version:c.meshVersion,applied:c.appliedMeshRevision??-1}:null;
+            },
             pointLights: () => {
                 let count=0, active=0;
                 scene.traverse(object=>{

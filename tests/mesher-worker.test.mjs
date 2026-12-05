@@ -6,6 +6,7 @@ import { createFallingBlocksSystem } from '../src/world/world-falling-blocks.js'
 import {CHUNK_SIZE as S,WORLD_HEIGHT as H} from '../world-save-settings.js';
 import {extractChunkMeshSnapshot,buildChunkMeshBuffers,meshSnapshotTransfers,meshResultTransfers,createChunkMeshQueue,markChunkDirty,compareMeshPriority} from '../src/world/world-mesher.js';
 import {updateChunkGeometry} from '../world-mesh-buffers.js';
+import {createMesherWorkerHandler} from '../src/world/world-mesher-worker.js';
 const chunk=(cx=0,cz=0)=>({cx,cz,maxY:5,revision:0,data:new Uint8Array(S*S*H),skyLight:new Uint8Array(S*S*H).fill(15),blockLight:new Uint8Array(S*S*H)});
 const put=(c,x,y,z,id)=>c.data[x+z*S+y*S*S]=id;
 const emptyNeighbors=()=>new Map();
@@ -91,4 +92,58 @@ test('handoff granular adia visibilidade e física até a revisão da origem, ma
     assert.equal(falling.activeCount,0);assert.equal(world.getBlock(0,1,0),ID.SAND);
     assert.equal(mesh.parent,scene);assert.equal(callbacks.length,1);
     callbacks.shift()(true);assert.equal(mesh.parent,null);falling.dispose(world);material.dispose();
+});
+
+test('transferList não inclui buffers vazios nem duplicados',()=>{
+    const shared=new Uint8Array(16),empty=new Uint8Array(0);
+    assert.deepEqual(meshSnapshotTransfers({voxels:shared,sky:shared,light:empty,states:shared.subarray(2)}),[shared.buffer]);
+    const c=chunk(),r=buildChunkMeshBuffers(snapshot(c));
+    assert.equal(r.vertexCount,0);assert.equal(meshResultTransfers(r).length,0);
+});
+test('halo diagonal e lateral conserva luz, areia e versão; snapshot não lê edição posterior',()=>{
+    const a=chunk(),b=chunk(1,0),d=chunk(1,1),map=new Map([['0,0',a],['1,0',b],['1,1',d]]);
+    put(a,S-1,5,S-1,ID.GRASS);put(b,0,5,S-1,ID.SAND);put(d,0,5,0,ID.SAND);
+    b.blockLight[5*S*S+(S-1)*S]=12;
+    markChunkDirty(new Set(),a,2);
+    const snap=snapshot(a,map),side=S+2,at=(x,y,z)=>x+1+(z+1)*side+y*side*side;
+    assert.equal(snap.voxels.length,side*side*snap.height);
+    assert.equal(snap.light[at(S,5,S-1)],12);
+    assert.equal(snap.voxels[at(S,5,S)],ID.SAND);
+    assert.equal(snap.meshVersion,a.meshVersion);
+    const before=buildChunkMeshBuffers(snap);
+    assert.ok(before.sandConnection.some(mask=>(mask&4)&&(mask&64)));
+    put(b,0,5,S-1,0);put(d,0,5,0,0);markChunkDirty(new Set(),a);
+    assert.deepEqual(buildChunkMeshBuffers(snap),before);
+    assert.notEqual(a.meshVersion,snap.meshVersion);
+    assert.ok(!buildChunkMeshBuffers(snapshot(a,map)).sandConnection.some(mask=>mask&4));
+});
+test('ping-pong real de ownership via structuredClone: pool reutiliza saída e entrada; GPU independente',()=>{
+    const c=chunk();put(c,3,5,3,ID.STONE);
+    const incoming=[],outgoing=[];
+    const handler=createMesherWorkerHandler((data,transfer)=>{
+        assert.equal(transfer.length,new Set(transfer).size);
+        assert.ok(transfer.every(b=>b.byteLength>0));
+        incoming.push(structuredClone(data,{transfer}));
+    });
+    const worker={postMessage(data,transfer){outgoing.push(structuredClone(data,{transfer}));},terminate(){}};
+    let geometry,applied=0;
+    const q=createChunkMeshQueue({workerFactory:()=>worker,current:()=>true,redirty(){},
+        apply(c,result){geometry=updateChunkGeometry(THREE,geometry,result);c.appliedMeshRevision=result.revision;applied++;}});
+    const send=()=>{const snap=extractChunkMeshSnapshot(c,()=>null,{scratch:q.snapshotScratch});
+        const owned=snap.voxels;assert.ok(q.dispatch(c,snap));assert.equal(owned.byteLength,0);};
+    const pump=()=>{while(outgoing.length)handler({data:outgoing.shift()});while(incoming.length)worker.onmessage({data:incoming.shift()});};
+    send();pump();assert.equal(q.drain(0,0,2,Infinity),1);
+    assert.equal(q.stats.recycled,1);
+    const attr=geometry.attributes.position,first=attr.array.slice();
+    pump();markChunkDirty(new Set(),c,2);
+    assert.ok(q.snapshotScratch.voxels.byteLength>0);
+    send();assert.equal(q.hasCurrent(c),true);
+    const duplicate=snapshot(c);assert.equal(q.dispatch(c,duplicate),true);assert.equal(outgoing.length,1);
+    assert.ok(duplicate.voxels.byteLength>0);
+    pump();assert.ok(q.stats.poolReused>=8);assert.equal(q.drain(0,0,2,Infinity),1);
+    assert.equal(geometry.attributes.position,attr);assert.deepEqual(attr.array,first);assert.ok(attr.array.byteLength>0);
+    pump();assert.equal(applied,2);
+    markChunkDirty(new Set(),c);send();markChunkDirty(new Set(),c);
+    pump();assert.equal(q.drain(0,0,2,Infinity),0);assert.equal(q.stats.stale,1);
+    pump();geometry.dispose();q.dispose();
 });
