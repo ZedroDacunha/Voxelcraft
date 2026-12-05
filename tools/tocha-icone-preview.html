@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tocha 16×16 · VoxelCraft</title>
+<link rel="stylesheet" href="../styles.css"><link rel="stylesheet" href="../inventory.css">
+<style>
+body{margin:0;overflow:auto;background:#1d201e;color:#eee;font:15px/1.5 system-ui}
+main{max-width:1080px;margin:auto;padding:24px;box-sizing:border-box}h1{margin:0}h2{margin-top:32px}p{color:#c7c3b7}
+.samples{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-end}.sample{margin:0;display:grid;gap:8px;justify-items:center}
+.preview-panel{background:#2b2b2b;padding:12px;border:3px solid #111;outline:2px solid #555}
+.sample .islot{width:var(--size);height:var(--size);min-width:32px;min-height:32px;padding:6px;box-sizing:content-box}
+.sample canvas,.compare canvas{image-rendering:pixelated;display:block;width:var(--size);height:var(--size);position:static}
+.compare{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.compare .slot,.compare .islot{width:48px;height:48px;--size:32px}
+.compare figure{display:grid;justify-items:center;gap:5px;margin:0}.compare figcaption{font-size:12px}
+.hotbar-preview{background:rgba(0,0,0,.5);padding:6px;border-radius:4px;width:max-content;max-width:100%}
+.recipe-mini-output{--size:20px}.recipe-mini-output canvas{width:20px;height:20px;image-rendering:pixelated;position:static}
+.recipe-mini-output .slot-count{position:absolute}.recipe-demo{display:flex;gap:10px;align-items:center;background:#292621;padding:10px;width:max-content;max-width:100%}
+</style>
+<main><h1>Tocha — ícone autoral</h1><p>Arte nativa de 16×16, extraída do atlas real do jogo. Sem interpolação ou brilho fora da grade.</p>
+<h2>Escalas de inspeção</h2><div class="preview-panel samples" id="samples"></div>
+<h2>Inventário</h2><div class="preview-panel compare" id="inventory-samples"></div>
+<h2>Hotbar</h2><div class="hotbar-preview compare" id="hotbar-samples"></div>
+<h2>Saída da receita</h2><div class="recipe-demo"><span>Carvão + graveto</span><span class="recipe-mini-arrow">➜</span><span class="recipe-mini-output" id="craft"><span class="slot-count">4</span></span><span>4× Tocha</span></div>
+<p>O cabo usa a rampa das tábuas, a cabeça larga de carvão mostra a faixa superior inclinada, a inferior horizontal e fissuras de brasa, e a chama tem três temperaturas. O modelo 3D permanece intacto.</p></main>
+<script type="module" src="./tocha-icone-preview.js"></script></html>
