@@ -43,6 +43,13 @@ export const GAME_SETTING_FIELDS = Object.freeze({
         default: 'auto',
         format: value => GAME_SETTING_FIELDS.graphics.labels[value] ?? 'Automática',
     }),
+    // A preferência permanece ligada mesmo durante o bypass de emergência.
+    fxaa: Object.freeze({
+        choices: Object.freeze(['on', 'off']),
+        labels: Object.freeze({ on: 'Ligada', off: 'Desligada' }),
+        default: 'on',
+        format: value => GAME_SETTING_FIELDS.fxaa.labels[value] ?? 'Ligada',
+    }),
     // Brilho: gama do mundo inteiro (ver world-brightness.js). 1 = 100%, o
     // jogo de sempre; 2 = 200%, caverna e noite sobem sem estourar o sol.
     brightness: {

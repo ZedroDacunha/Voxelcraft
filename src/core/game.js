@@ -64,6 +64,7 @@ import { createWorldRain, readRainCeiling } from '../world/world-rain.js';
 import { createWorldClouds, WORLD_CLOUD_CONFIG } from '../../world-clouds.js';
 import { createWorldSkySystem } from '../../world-sky.js';
 import { createWorldGraphicsQuality } from '../../world-graphics-quality.js';
+import { createWorldFXAA } from '../world/world-fxaa.js';
 import { createFrameSamples } from '../../world-performance-samples.js';
 import { raycastVoxels } from '../../world-raycast.js';
 import { createBreakParticleSystem } from '../../world-break-particles.js';
@@ -3841,8 +3842,10 @@ const deathEl = document.getElementById('death');
 
 let prevTime = performance.now();
 const perf = { t: 0, frames: 0, sum: 0, worst: 0, avg: 0, worstShown: 0, buildMs: 0, fps: 0, long: 0, lastLong: '—', ctxLost: 0 };
+let deviceDpr = window.devicePixelRatio || 1;
+let fxaa;
 const gfx = createWorldGraphicsQuality({
-    max: Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO),
+    max: Math.min(deviceDpr, MAX_PIXEL_RATIO),
     min: 0.5,
     notify: showToast,
 });
@@ -3877,6 +3880,10 @@ function deviceRenderLimit() {
     return max > 0 ? max : undefined;
 }
 
+function syncFXAA() {
+    fxaa?.setEnabled(GAME_SETTINGS.fxaa !== 'off' && gfx.fxaaAllowed);
+}
+
 function applyRenderResolution({ buffer = true } = {}) {
     if (!renderer) return;
     const target = renderTarget(resolutionMode, {
@@ -3907,6 +3914,8 @@ function applyRenderResolution({ buffer = true } = {}) {
         handCamera.aspect = aspect;
         handCamera.updateProjectionMatrix();
     }
+    syncFXAA();
+    if (buffer) fxaa?.resize();
 }
 
 // O navegador não muda a resolução da janela, mas deixa a página ocupar a tela
@@ -3965,6 +3974,7 @@ function applyGameSettings(settings, { quiet = false } = {}) {
     // Efeitos: os cinco on/off entram no snapshot que o laço de animação lê a
     // cada quadro; as nuvens levam a notícia na hora (a malha pode já estar na
     // cena, e o valor persiste para quando o próximo mundo carregar).
+    GAME_SETTINGS.fxaa = settings.fxaa;
     GAME_SETTINGS.particles = settings.particles;
     if (settings.particles === 'off') {
         world?.rain?.splashes.clear();
@@ -5096,6 +5106,9 @@ async function init() {
     renderer.info.autoReset = false;
     renderer.setSize(window.innerWidth, window.innerHeight);
     document.body.appendChild(renderer.domElement);
+    fxaa = createWorldFXAA(THREE, renderer);
+    window.addEventListener('pagehide', () => fxaa.dispose());
+    window.addEventListener('pageshow', () => applyRenderResolution());
     // já nasce com a resolução escolhida nas opções (Janela = tamanho da tela)
     applyRenderResolution();
     renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); perf.ctxLost++; showToast('Contexto WebGL perdido (driver/GPU)'); });
@@ -5108,11 +5121,7 @@ async function init() {
             applyRenderResolution({ buffer: false });
             return;
         }
-        camera.aspect = window.innerWidth / window.innerHeight;
-        camera.updateProjectionMatrix();
-        handCamera.aspect = camera.aspect;
-        handCamera.updateProjectionMatrix();
-        renderer.setSize(window.innerWidth, window.innerHeight);
+        applyRenderResolution();
     });
 
     const decorations = new InstancedBlockManager(THREE, scene, { maxCapacity: 2000 });
@@ -6060,10 +6069,18 @@ function animate() {
 
     // Com resolução fixa quem manda é ela: a escala automática fica guardada
     // para quando o jogador voltar para "Janela (nativa)".
+    const dpr = window.devicePixelRatio || 1;
+    if (dpr !== deviceDpr) {
+        deviceDpr = dpr;
+        gfx.setMax(Math.min(dpr, MAX_PIXEL_RATIO));
+    }
     const pendingScale = gfx.consumePending();
     if (pendingScale !== null && !resolutionSize(resolutionMode)) renderer.setPixelRatio(pendingScale);
+    if (pendingScale !== null) {
+        syncFXAA();
+        fxaa.resize();
+    }
     renderer.info.reset();
-    renderer.clear();
     if (online) updateOnlinePlay(now, dt);
     const thirdViewActive = updateThirdPerson();
     playerModel.root.visible = thirdViewActive
@@ -6102,11 +6119,14 @@ function animate() {
         sheltered = rain.ceilings.get(Math.floor(eye.x), Math.floor(eye.z)) > eye.y;
     }
     audio.setRainLevel(worldRunning && !dead && !document.hidden ? intensity : 0, sheltered);
+    fxaa.begin();
+    renderer.clear();
     renderer.render(scene, thirdViewActive ? thirdCamera : visualCamera);
     renderer.clearDepth();
     // Pausado, a mão sai do quadro: o fundo do menu é o mundo, sem um braço
     // atravessado na frente.
     if (!pauseMenuShown && !sleep.active && !thirdViewActive) renderer.render(handScene, handCamera);
+    fxaa.end();
 
     const cpu = performance.now() - now;
     perf.sum += cpu; perf.frames++; perf.t += rawDt;
@@ -6119,6 +6139,8 @@ function animate() {
         perf.avg = perf.sum / perf.frames; perf.worstShown = perf.worst;
         perf.fps = perf.frames / perf.t;
         gfx.adapt(perf.fps, perf.avg, document.hidden);
+        // Pode haver emergência mesmo sem mudança de escala (sem ganho de FPS).
+        if (!gfx.fxaaAllowed) syncFXAA();
         perf.t = 0; perf.frames = 0; perf.sum = 0; perf.worst = 0;
     }
 }

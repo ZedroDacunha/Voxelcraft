@@ -11,12 +11,17 @@ export function createWorldGraphicsQuality({ max, min = 0.5, notify = () => {} }
         lastFps: null,
         noGain: 0,
         pending: null,
+        fxaaEmergency: false,
     };
     let qualityIndex = 0;
 
     function setScale(value) {
         state.scale = Math.max(state.min, Math.min(state.max, value));
         state.pending = state.scale;
+        if (QUALITY_MODES[qualityIndex] === 'auto') {
+            if (state.scale <= state.min + 1e-6) state.fxaaEmergency = true;
+            else if (state.scale >= state.min + .15 - 1e-6) state.fxaaEmergency = false;
+        }
     }
 
     function adapt(fpsNow, cpuMs, isHidden = false) {
@@ -26,6 +31,8 @@ export function createWorldGraphicsQuality({ max, min = 0.5, notify = () => {} }
             state.lastFps = null;
             if (state.noGain >= 3) {
                 state.auto = false;
+                // Sem ganho em três reduções, não gasta GPU com AA no modo auto.
+                state.fxaaEmergency = fpsNow < 55;
                 notify('Escala mantida: FPS não melhorou com menos resolução; verifique aceleração gráfica');
                 return;
             }
@@ -59,6 +66,7 @@ export function createWorldGraphicsQuality({ max, min = 0.5, notify = () => {} }
         state.lastFps = null;
         state.slow = 0;
         state.fast = 0;
+        state.fxaaEmergency = false;
 
         if (mode === 'auto') {
             state.auto = true;
@@ -89,6 +97,19 @@ export function createWorldGraphicsQuality({ max, min = 0.5, notify = () => {} }
         return true;
     }
 
+    // O DPR pode mudar ao arrastar a janela entre monitores ou dar zoom.
+    function setMax(max) {
+        if (!Number.isFinite(max) || max <= 0) return false;
+        const next = Math.max(state.min,max);
+        if (next === state.max) return false;
+        const old = state.max;
+        state.max = next;
+        const mode = QUALITY_MODES[qualityIndex];
+        if (mode === 'max' || (mode === 'auto' && state.scale === old)) setScale(next);
+        else setScale(mode === 'auto' ? state.scale : mode);
+        return true;
+    }
+
     function consumePending() {
         const pending = state.pending;
         state.pending = null;
@@ -99,6 +120,8 @@ export function createWorldGraphicsQuality({ max, min = 0.5, notify = () => {} }
         get auto() { return state.auto; },
         get scale() { return state.scale; },
         get mode() { return QUALITY_MODES[qualityIndex]; },
+        get fxaaAllowed() { return QUALITY_MODES[qualityIndex] !== 'auto' || !state.fxaaEmergency; },
+        setMax,
         adapt,
         consumePending,
         cycle,
