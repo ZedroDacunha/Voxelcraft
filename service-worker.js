@@ -25,7 +25,7 @@
 // versões antigas do cache.
 
 const CACHE_PREFIX = 'voxel-sandbox';
-const CACHE_VERSION = 'v46';
+const CACHE_VERSION = 'v47';
 const CACHE_NAME = `${CACHE_PREFIX}-${CACHE_VERSION}`;
 const OFFLINE_DOCUMENT = './index.html';
 const TOOLS_PATH = new URL('./tools/', self.location).pathname;
@@ -47,6 +47,7 @@ const MINIMUM_SHELL = [
     './world-menu.js',
     './src/core/game.js',
     './src/world/world-fxaa.js',
+    './src/world/world-mesher-worker.js',
 ];
 
 // Imagens que o jogo carrega já dentro do mundo (não aparecem no index.html).
@@ -217,6 +218,21 @@ async function handleAsset(event, request) {
     // nova = resposta do servidor, nunca a cópia velha.
     const key = request;
     const cached = await cache.match(key);
+    // Workers de módulo não herdam import maps. Para imports sem query,
+    // resolve apenas a versão presente no HTML da casca atual (não uma
+    // versão arbitrária antiga). O cache já contém estes mesmos bytes.
+    const url=new URL(request.url);
+    if(!url.search&&url.pathname.endsWith('.js')){
+        const page=await cache.match(OFFLINE_DOCUMENT);
+        if(page){
+            const files=pageFilesFromHtml(await page.text());
+            const version=files.find(file=>{
+                const u=new URL(file,self.location);
+                return u.pathname===url.pathname&&u.searchParams.has('v');
+            });
+            if(version){const hit=await cache.match(version);if(hit)return hit;}
+        }
+    }
 
     const network = fetch(request)
         .then((response) => {

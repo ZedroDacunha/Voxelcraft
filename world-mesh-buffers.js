@@ -77,3 +77,47 @@ export function exactMeshBuffer(array, length) {
     const size = Number.isFinite(length) && length > 0 ? Math.min(Math.floor(length), array.length) : 0;
     return array.slice(0, size);
 }
+
+const GEOMETRY_ATTRIBUTES=Object.freeze([
+    ['position','positions',3],['normal','normals',3],['uv','uvs',2],['color','colors',3],
+    ['torchInfluence','torchInfluence',1],['furnaceFlame','furnaceFlame',1],['sandConnection','sandConnection',1],
+]);
+/** Mantém atributos e VAO quando a capacidade é suficiente. A cauda não
+ * desenhada é excluída dos limites, sem percorrer posições obsoletas. */
+export function updateChunkGeometry(THREE,geometry,result){
+    const count=result.indices.length;
+    const reusable=geometry&&GEOMETRY_ATTRIBUTES.every(([name,key])=>{
+        const a=geometry.getAttribute(name);
+        return a&&a.array.constructor===result[key].constructor&&a.array.length>=result[key].length;
+    })&&geometry.index&&geometry.index.array.constructor===result.indices.constructor&&geometry.index.array.length>=count;
+    if(!reusable){
+        geometry?.dispose();geometry=new THREE.BufferGeometry();
+        for(const [name,key,size] of GEOMETRY_ATTRIBUTES){
+            geometry.setAttribute(name,new THREE.BufferAttribute(result[key],size).setUsage(THREE.DynamicDrawUsage));
+        }
+        geometry.setIndex(new THREE.BufferAttribute(result.indices,1).setUsage(THREE.DynamicDrawUsage));
+    }else{
+        for(const [name,key] of GEOMETRY_ATTRIBUTES){
+            const attr=geometry.getAttribute(name);attr.array.set(result[key]);
+            attr.clearUpdateRanges();attr.addUpdateRange(0,result[key].length);attr.needsUpdate=true;
+        }
+        geometry.index.array.set(result.indices);
+        geometry.index.clearUpdateRanges();geometry.index.addUpdateRange(0,count);geometry.index.needsUpdate=true;
+    }
+    geometry.clearGroups();let offset=0;
+    for(const [n,material] of [[result.indexCount,0],[result.cutoutIndexCount,1],[result.waterIndexCount,2]]){
+        if(n){geometry.addGroup(offset,n,material);offset+=n;}
+    }
+    geometry.setDrawRange(0,count);
+    // Bounding sphere calculada apenas com vértices válidos, mesmo com folga.
+    const p=result.positions,box=geometry.boundingBox??=new THREE.Box3(),sphere=geometry.boundingSphere??=new THREE.Sphere();
+    box.makeEmpty();
+    for(let i=0;i<p.length;i+=3){
+        box.min.x=Math.min(box.min.x,p[i]);box.min.y=Math.min(box.min.y,p[i+1]);box.min.z=Math.min(box.min.z,p[i+2]);
+        box.max.x=Math.max(box.max.x,p[i]);box.max.y=Math.max(box.max.y,p[i+1]);box.max.z=Math.max(box.max.z,p[i+2]);
+    }
+    box.getCenter(sphere.center);let r2=0;
+    for(let i=0;i<p.length;i+=3)r2=Math.max(r2,(p[i]-sphere.center.x)**2+(p[i+1]-sphere.center.y)**2+(p[i+2]-sphere.center.z)**2);
+    sphere.radius=Math.sqrt(r2);
+    return geometry;
+}

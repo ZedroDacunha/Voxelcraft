@@ -7,6 +7,7 @@ import {
 } from '../world-mesh-buffers.js';
 
 const gameSource = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+const mesherSource=readFileSync(new URL('../src/world/world-mesher.js',import.meta.url),'utf8');
 
 const VERTICES = 256;
 const INDEXES = 512;
@@ -130,13 +131,13 @@ test('exactMeshBuffer com tamanho inválido devolve buffer vazio', () => {
 
 test('o mesher usa os buffers de rascunho e copia o tamanho exato', () => {
     assert.match(gameSource, /this\.meshScratch = \{\}/);
-    assert.match(gameSource, /acquireMeshScratch\(this\.meshScratch, CS \* CS \* 8, CS \* CS \* 12\)/);
-    assert.match(gameSource, /storeScratch\(\); return;/, 'malha vazia também devolve o rascunho');
-    assert.match(gameSource, /storeMeshScratch\(this\.meshScratch, \{/);
-    assert.match(gameSource, /exactMeshBuffer\(positions, vertexCount \* 3\)/);
-    assert.match(gameSource, /exactMeshBuffer\(torchInfluence, vertexCount\)/);
+    assert.match(mesherSource, /acquireMeshScratch\(scratch, CS \* CS \* 8, CS \* CS \* 12\)/);
+    assert.match(mesherSource, /storeScratch\(\);/, 'malha vazia também devolve o rascunho');
+    assert.match(mesherSource, /storeMeshScratch\(scratch, \{/);
+    assert.match(mesherSource, /exactMeshBuffer\(positions,\s*vertexCount\s*\*\s*3\)/);
+    assert.match(mesherSource, /exactMeshBuffer\(torchInfluence,\s*vertexCount\)/);
     // as alocações por malha não existem mais
-    assert.doesNotMatch(gameSource, /new Float32Array\(initialVertexCapacity \* 3\)/);
-    assert.doesNotMatch(gameSource, /positions\.subarray\(0, vertexCount \* 3\)/);
-    assert.doesNotMatch(gameSource, /torchInfluence\.subarray\(0, vertexCount\)/);
+    assert.doesNotMatch(mesherSource, /new Float32Array\(initialVertexCapacity \* 3\)/);
+    assert.doesNotMatch(mesherSource, /positions\.subarray\(0, vertexCount \* 3\)/);
+    assert.doesNotMatch(mesherSource, /torchInfluence\.subarray\(0, vertexCount\)/);
 });

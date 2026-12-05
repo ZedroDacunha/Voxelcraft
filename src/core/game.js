@@ -3,7 +3,7 @@ import { createFirstPersonBody } from '../player/player-first-person-body.js';
 import { openDatabase as dbOpen, storeRequest as dbRun } from '../../world-storage.js';
 import { clamp01, hash2, mulberry32, Noise2D, smoothstep } from '../../world-math.js';
 import {
-    ATLAS_UV_PAD_PX, BLOCKS, FUEL, ID, ITEMS, atlasUV, atlasUVInto, matchRecipe, RECIPES, SMELT, TILE, TILE_PX,
+    ATLAS_UV_PAD_PX, BLOCKS, FUEL, ID, ITEMS, atlasUV, matchRecipe, RECIPES, SMELT, TILE_PX,
 } from '../world/world-catalog.js';
 import { findSpawn, TerrainGenerator } from '../../world-terrain.js';
 import { createTerrainWorkerSource } from '../../world-terrain-worker.js';
@@ -16,9 +16,6 @@ import {
     SPRINT_SPEED, SKY_COLOR, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS,
     WATER_LEVEL, WALK_SPEED, CROUCH_SPEED, EYE_STAND, EYE_CROUCH,
 } from '../world/world-constants.js';
-import {
-    NO_SHAPES, doorPartShape, variantTile,
-} from '../world/world-geometry.js';
 import { Inventory } from '../inventory/inventory-model.js';
 import { armorClick, canEquipArmor } from '../inventory/inventory-armor.js';
 import { CREATIVE, SURVIVAL, parseGameMode, creativeItems, creativeStack, flightTap } from '../../world-creative.js';
@@ -43,12 +40,12 @@ import { createHaptics } from '../audio/haptics.js';
 import { createCreatureSystem } from '../entities/creature-entity.js';
 import { createSheepSystem } from '../entities/sheep-entity.js';
 import { createZombieVisibilitySystem, createZombiePopulationSystem, updateZombiePopulation } from '../entities/zombie-entity.js';
-import { createMesher, sandConnectionMaskAt, configureSandConnection } from '../world/world-mesher.js';
+import { createMesher, sandConnectionMaskAt, configureSandConnection, extractChunkMeshSnapshot, buildChunkMeshBuffers, createChunkMeshQueue, markChunkDirty, compareMeshPriority, MAX_MESH_UPLOADS_PER_FRAME, MESH_UPLOAD_BUDGET_MS } from '../world/world-mesher.js';
 import { rebuildSkyLightColumn } from '../world/world-lighting.js';
 import { createFallingBlocksSystem } from '../world/world-falling-blocks.js';
 import { isGravityBlock } from '../world/world-catalog.js';
 import { itemRenderMode } from '../../world-block-icons.js';
-import { FACES, faceNaBordaDaCelula } from '../../world-faces.js';
+import { FACES } from '../../world-faces.js';
 import { HELD_BED, bedHandGeometry } from '../../world-bed-hand.js';
 import { createWorldSaveCodec, WORLD_SAVE_VERSION } from '../../world-save-codec.js';
 import { createWorldSaveLoader } from '../../world-save-loader.js';
@@ -56,7 +53,7 @@ import { createWorldSaveManager } from '../../world-save-manager.js';
 import { markWorldSaved } from '../../world-list-store.js';
 import { furnaceChunk, stepFurnace } from '../../world-furnace-rules.js';
 import { furnaceDistance, furnaceSoundFor } from '../../world-furnace-sounds.js';
-import { acquireMeshScratch, exactMeshBuffer, storeMeshScratch } from '../../world-mesh-buffers.js';
+import { updateChunkGeometry } from '../../world-mesh-buffers.js';
 import { createWorldSaveIndicator } from '../../world-save-indicator.js';
 import { createWorldClock } from '../../world-clock.js';
 import { createPlacedTorches } from '../world/world-placed-torches.js';
@@ -82,7 +79,7 @@ import { FurnaceSmokeSystem } from '../../world-furnace-effects.js';
 import { canHarvest, damageTool as damageToolStack, getBreakTime } from '../../world-tool-rules.js';
 import { boxOverlapsXZ, woodDoorCollision, woodDoorPart, woodDoorType } from '../../world-door.js';
 import {
-    bedCells, bedCellsFrom, bedColor, bedHoldsCell, bedOtherCell, bedPart, bedShapes, bedTypeForPart,
+    bedCells, bedCellsFrom, bedColor, bedHoldsCell, bedOtherCell, bedPart, bedTypeForPart,
     isBedBlock, isBedFoot, supportsBed,
 } from '../../world-bed.js';
 import { DAWN_TIME, bedRespawnPoint, canSleepAt, sleepPhaseAt } from '../../world-sleep.js';
@@ -165,7 +162,7 @@ import { applyUiScale, loadGameSettings, onGameSettingsChange } from '../../worl
 import { DEFAULT_INPUT_BINDINGS, loadInputBindings, onInputBindingsChange } from '../../world-input-bindings.js';
 import { advanceStarvation, deathTitle, HUNGER_WARNINGS, hungerStage } from '../../world-survival-rules.js';
 import {
-    BlockFacingStore, DEFAULT_BLOCK_FACING, facingTowardPlayer, isFrontFace, isHorizontalFacing,
+    BlockFacingStore, DEFAULT_BLOCK_FACING, facingTowardPlayer, isHorizontalFacing,
     tileForBlockFace,
 } from '../../world-block-orientation.js';
 import {
@@ -290,6 +287,8 @@ class Chunk {
         this.skyLight = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
         this.blockLight = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
         this.maxY = 0;
+        this.revision = 0;
+        this.meshPriority = 0;
         this.mesh = null;
         this.torchModels = null;
         // Marcado quando algum valor de luz realmente muda, para evitar
@@ -331,6 +330,12 @@ class World {
         this.edits = new Map();
         this.blockFacings = new BlockFacingStore();
         this.dirty = new Set();
+        this.granularMeshHandoffs=new Map();
+        this.meshQueue=createChunkMeshQueue({
+            current:c=>this.getChunk(c.cx,c.cz)===c,
+            redirty:c=>{if(c.appliedMeshRevision!==(c.revision??0)){this.dirty.add(c);this.blockedDirtySize=-1;}},
+            apply:(c,result)=>this.applyChunkMesh(c,result),
+        });
         this.blockedDirtySize = -1;
         this.lightDirty = new Set();
         this.lightSourceChunks = new Set();
@@ -362,7 +367,7 @@ class World {
                 { count: 4 + Math.round(8 * strength), speed: 0.5 + strength, impact: true }),
             onWaterEntry: (w, x, y, z) => breakParticles.spawn(x + 0.5, y, z + 0.5, null,
                 { color: 0x9bcbd8, count: 4, spread: 0.45, speed: 0.35 }),
-            remesh: (w, x, y, z) => this.remeshGranular(x, z),
+            remesh: (w, x, y, z, done) => this.requestGranularMesh(x,z,done),
             sampleLight: (w, x, y, z, mesh) => {
                 const c = this.getChunk(floorDiv(x, CHUNK_SIZE), floorDiv(z, CHUNK_SIZE));
                 if (!c) return;
@@ -435,7 +440,13 @@ class World {
         }
         this.propagateLightChannel(region, regionIndex, 'skyLight', false);
         if (hasBlockEmitter) this.propagateLightChannel(blockLightRegion, blockLightRegionIndex, 'blockLight', true);
-        for (const part of blockLightRegion) if (part.lightChanged) this.dirty.add(part);
+        for (const part of blockLightRegion) if (part.lightChanged) {
+            this.markChunkDirty(part);
+            // A luz na borda é lida também pelas oito malhas vizinhas.
+            if(this.meshQueue)for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){
+                if(dx||dz)this.remeshIfReady(part.cx+dx,part.cz+dz);
+            }
+        }
     }
 
     propagateLightChannel(region, regionIndex, channel, seedEmitters) {
@@ -711,7 +722,7 @@ class World {
         if (online && !fromPeer) online.send({ kind: 'block', x, y, z, type, facing: this.getBlockFacing(x, y, z) });
 
         // Agenda a remalha para o orçamento de frame de World.update().
-        this.dirty.add(chunk);
+        this.markChunkDirty(chunk);
         const edgeX = lx === 0 ? -1 : lx === CHUNK_SIZE - 1 ? 1 : 0;
         const edgeZ = lz === 0 ? -1 : lz === CHUNK_SIZE - 1 ? 1 : 0;
         if (edgeX) this.remeshIfReady(cx + edgeX, cz);
@@ -719,7 +730,7 @@ class World {
         if (edgeX && edgeZ) this.remeshIfReady(cx + edgeX, cz + edgeZ);
         // A alteração de areia é visualmente atômica também nas diagonais.
         // A queda usa a mesma rotina; chunks já atualizados saem de dirty.
-        if(this.sandConnectionMaskAt && oldType!==type && (oldType===ID.SAND||type===ID.SAND)) this.remeshGranular(x,z);
+        if(!this.meshQueue && this.sandConnectionMaskAt && oldType!==type && (oldType===ID.SAND||type===ID.SAND)) this.remeshGranular(x,z);
         return true;
     }
 
@@ -734,7 +745,34 @@ class World {
         return perdidas;
     }
 
-    // Reconstrói a malha visível no mesmo frame da troca entidade/voxel.
+    // Handoff: o mesh dinâmico só troca de visibilidade quando a revisão
+    // estática correspondente chega. Também funciona no fallback orçado.
+    requestGranularMesh(x,z,done) {
+        const c=this.getChunk(floorDiv(x,CHUNK_SIZE),floorDiv(z,CHUNK_SIZE));
+        if(!this.meshQueue){this.remeshGranular(x,z);return false;}
+        if(!c?.mesh)return false;
+        if(c.appliedMeshRevision===(c.revision??0))return false;
+        c.meshPriority=Math.max(c.meshPriority??0,1);
+        this.dirty.add(c);this.blockedDirtySize=-1;
+        let pending=this.granularMeshHandoffs.get(c);
+        if(!pending){pending=[];this.granularMeshHandoffs.set(c,pending);}
+        pending.push({revision:c.revision??0,done});
+        return true;
+    }
+
+    finishGranularHandoffs(chunk,revision,visible=true) {
+        const pending=this.granularMeshHandoffs?.get(chunk);
+        if(!pending)return;
+        let count=0;
+        for(const item of pending){
+            if(item.revision<=revision)item.done?.(visible);
+            else pending[count++]=item;
+        }
+        pending.length=count;
+        if(!count)this.granularMeshHandoffs.delete(chunk);
+    }
+
+    // Caminho imediato legado para fixtures e clientes sem fila instalada.
     remeshGranular(x, z) {
         const cx = floorDiv(x, CHUNK_SIZE), cz = floorDiv(z, CHUNK_SIZE);
         const lx = x - cx * CHUNK_SIZE, lz = z - cz * CHUNK_SIZE;
@@ -770,7 +808,7 @@ class World {
 
     remeshIfReady(cx, cz) {
         const c = this.getChunk(cx, cz);
-        if (c) this.dirty.add(c);
+        if (c) this.markChunkDirty(c);
     }
 
     generateChunk(cx, cz) {
@@ -831,303 +869,50 @@ class World {
         }
     }
 
+    snapshotChunk(chunk) {
+        return extractChunkMeshSnapshot(chunk,(cx,cz)=>this.getChunk(cx,cz),{
+            getFacing:(x,y,z)=>this.getBlockFacing(x,y,z),
+            isBurning:(x,y,z)=>furnaces.get(`${x},${y},${z}`)?.burn>0,
+            isChestOpen:(x,y,z)=>openChests.has(`${x},${y},${z}`),
+        });
+    }
+
+    markChunkDirty(chunk,priority=0) {
+        markChunkDirty(this.dirty,chunk,priority);
+    }
+
+    prioritizePlayerMesh(x,z) {
+        const c=this.getChunk(floorDiv(x,CHUNK_SIZE),floorDiv(z,CHUNK_SIZE));
+        if(c)this.markChunkDirty(c,2);
+    }
+
     meshChunk(chunk) {
-        this.blockedDirtySize = -1;
+        this.blockedDirtySize=-1;
         this.dirty.delete(chunk);
         this.refreshChunkDecorations(chunk);
-        if (chunk.mesh) {
-            this.scene.remove(chunk.mesh);
-            chunk.mesh.geometry.dispose();
-            chunk.mesh = null;
+        const result=buildChunkMeshBuffers(this.snapshotChunk(chunk),this.meshScratch);
+        this.applyChunkMesh(chunk,result);
+        // Decorações podem corrigir voxels durante o build. O snapshot já
+        // inclui essas correções; não repetir a mesma revisão.
+        if(chunk.revision===result.revision)this.dirty.delete(chunk);
+    }
+
+    applyChunkMesh(chunk,result) {
+        chunk.meshPriority=0;
+        chunk.appliedMeshRevision=result.revision;
+        if(result.torchCells||chunk.torchModels)this.placedTorches.sync(chunk,result.torchCells);
+        if(!result.vertexCount){
+            if(chunk.mesh){this.scene.remove(chunk.mesh);chunk.mesh.geometry.dispose();chunk.mesh=null;}
+            this.finishGranularHandoffs(chunk,result.revision);
+            return;
         }
-
-        const CS = CHUNK_SIZE, CS2 = CS * CS;
-        const data = chunk.data;
-        const nxm = this.getChunk(chunk.cx - 1, chunk.cz);
-        const nxp = this.getChunk(chunk.cx + 1, chunk.cz);
-        const nzm = this.getChunk(chunk.cx, chunk.cz - 1);
-        const nzp = this.getChunk(chunk.cx, chunk.cz + 1);
-        const neighbors = [
-            [this.getChunk(chunk.cx - 1, chunk.cz - 1), nzm, this.getChunk(chunk.cx + 1, chunk.cz - 1)],
-            [nxm, chunk, nxp],
-            [this.getChunk(chunk.cx - 1, chunk.cz + 1), nzp, this.getChunk(chunk.cx + 1, chunk.cz + 1)]
-        ];
-
-        const blockAt = (lx, y, lz) => {
-            if (y < 0) return 1;
-            if (y >= WORLD_HEIGHT) return 0;
-            if (lx < 0 || lx >= CS || lz < 0 || lz >= CS) {
-                const xOffset = lx < 0 ? -1 : lx >= CS ? 1 : 0;
-                const zOffset = lz < 0 ? -1 : lz >= CS ? 1 : 0;
-                const neighbor = neighbors[zOffset + 1][xOffset + 1];
-                if (!neighbor) return xOffset && zOffset ? 0 : 1;
-                const localX = lx - xOffset * CS, localZ = lz - zOffset * CS;
-                return neighbor.data[localX + localZ * CS + y * CS2];
-            }
-            return data[lx + lz * CS + y * CS2];
-        };
-
-        const cornerStride = CS + 1;
-        const waterHeights = this.meshScratch.waterHeights ??= new Float32Array(cornerStride * cornerStride);
-        const waterDepths = this.meshScratch.waterDepths ??= new Float32Array(cornerStride * cornerStride);
-        let depthLayer = -1;
-        const waterDepthAt = (x, y, z) => {
-            if (depthLayer !== y) {
-                waterDepths.fill(-1);
-                depthLayer = y;
-            }
-            const i = x + z * cornerStride;
-            if (waterDepths[i] < 0) waterDepths[i] = WaterSystem.cornerDepth(blockAt, x, y, z);
-            return waterDepths[i];
-        };
-        let waterLayer = -1;
-        const waterCornerAt = (x, y, z) => {
-            if (y !== waterLayer) {
-                waterHeights.fill(0);
-                waterLayer = y;
-            }
-            const index = x + z * cornerStride;
-            return waterHeights[index] ||= WaterSystem.cornerHeight(blockAt, x, y, z);
-        };
-
-        const sampleLight = (channel, lx, y, lz, outsideY) => {
-            if (y < 0 || y >= WORLD_HEIGHT) return outsideY;
-            const xOffset = lx < 0 ? -1 : lx >= CS ? 1 : 0;
-            const zOffset = lz < 0 ? -1 : lz >= CS ? 1 : 0;
-            const target = neighbors[zOffset + 1][xOffset + 1];
-            if (!target) return 0;
-            const localX = lx - xOffset * CS, localZ = lz - zOffset * CS;
-            return target[channel][localX + localZ * CS + y * CS2];
-        };
-        const skyLightAt = (lx, y, lz) => {
-            return sampleLight('skyLight', lx, y, lz, y < 0 ? 0 : 15);
-        };
-
-        const blockLightAt = (lx, y, lz) => {
-            return sampleLight('blockLight', lx, y, lz, 0);
-        };
-        const isLayeredLeafFace = dir => dir[0] > 0 || dir[1] > 0 || dir[2] > 0;
-        const solid = (nType, currentType, dir, shape) => {
-            const currentRender = BLOCKS[currentType]?.render;
-            const neighborRender = BLOCKS[nType]?.render;
-            // Portas e camas ocupam mais de uma célula: quando o vizinho é a
-            // outra metade, some só a face que está no plano da emenda. As
-            // outras continuam aparecendo — a cama tem peça que para no meio da
-            // célula (o travesseiro), e descartar a face dela abria um vão preto.
-            if (currentRender === 'door' || currentRender === 'bed') {
-                return neighborRender === currentRender && faceNaBordaDaCelula(shape, dir);
-            }
-            if (currentRender === 'liquid') {
-                return neighborRender === 'liquid' || (nType !== 0 && BLOCKS[nType]?.opaque !== false);
-            }
-            // Folhas recortadas não devem apagar a face do tronco: ela precisa aparecer nos vãos da textura.
-            if (neighborRender === 'cutout') {
-                if (currentRender !== 'cutout') return false;
-                // Mantém uma face interna por par de folhas para que os vãos revelem outras camadas da copa.
-                return !isLayeredLeafFace(dir);
-            }
-            return nType !== 0 && BLOCKS[nType]?.opaque !== false;
-        };
-
-        const ambientOcclusionWeight = type => {
-            if (type === 0 || BLOCKS[type]?.render === 'liquid' || BLOCKS[type]?.render === 'torch') return 0;
-            const render = BLOCKS[type]?.render;
-            return render === 'cutout' || render === 'door' || render === 'bed' ? 0.35 : 1;
-        };
-        const shade = new Float32Array(4);
-        const ambientOcclusionAt = (lx, y, lz, face, corner, includeAO = true) => {
-            let axisA, axisB;
-            if (face.dir[0] !== 0) { axisA = 1; axisB = 2; }
-            else if (face.dir[1] !== 0) { axisA = 0; axisB = 2; }
-            else { axisA = 0; axisB = 1; }
-            const signA = corner.pos[axisA] === 0 ? -1 : 1;
-            const signB = corner.pos[axisB] === 0 ? -1 : 1;
-            const baseX = lx + face.dir[0], baseY = y + face.dir[1], baseZ = lz + face.dir[2];
-            let ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0;
-            if (axisA === 0) ax = signA; else if (axisA === 1) ay = signA; else az = signA;
-            if (axisB === 0) bx = signB; else if (axisB === 1) by = signB; else bz = signB;
-            const sideAType = includeAO ? blockAt(baseX + ax, baseY + ay, baseZ + az) : 0;
-            const sideBType = includeAO ? blockAt(baseX + bx, baseY + by, baseZ + bz) : 0;
-            const cornerType = includeAO ? blockAt(baseX + ax + bx, baseY + ay + by, baseZ + az + bz) : 0;
-            const sideA = ambientOcclusionWeight(sideAType);
-            const sideB = ambientOcclusionWeight(sideBType);
-            const cornerOcclusion = ambientOcclusionWeight(cornerType);
-            const level = includeAO
-                ? (sideA === 1 && sideB === 1 ? 0 : Math.max(0, 3 - sideA - sideB - cornerOcclusion))
-                : 3;
-            const sky = (skyLightAt(baseX, baseY, baseZ) + skyLightAt(baseX + ax, baseY + ay, baseZ + az) +
-                skyLightAt(baseX + bx, baseY + by, baseZ + bz) + skyLightAt(baseX + ax + bx, baseY + ay + by, baseZ + az + bz)) / 60;
-            const local = (blockLightAt(baseX, baseY, baseZ) + blockLightAt(baseX + ax, baseY + ay, baseZ + az) +
-                blockLightAt(baseX + bx, baseY + by, baseZ + bz) + blockLightAt(baseX + ax + bx, baseY + ay + by, baseZ + az + bz)) / 60;
-            const localIllumination = Math.min(BLOCK_LIGHT_MAX, local * BLOCK_LIGHT_GAIN);
-            const illumination = Math.max(0.18 + sky * 0.82, 0.18 + localIllumination * 0.82);
-            const base = (0.58 + level * 0.14) * illumination;
-            const warmth = Math.min(0.3, local * 0.32);
-            shade[0] = base * (1 + warmth);
-            shade[1] = base;
-            shade[2] = base * (1 - warmth * 0.85);
-            shade[3] = local;
-        };
-
-        // Buffers de rascunho reaproveitados entre chunks: `growTypedArray` pode
-        // trocar as arrays no meio do caminho, e `storeScratch()` devolve a versão
-        // final para a próxima malha usar.
-        let { positions, normals, uvs, colors, torchInfluence, furnaceFlame, sandConnection, indices, cutoutIndices, waterIndices } =
-            acquireMeshScratch(this.meshScratch, CS * CS * 8, CS * CS * 12);
-        const storeScratch = () => storeMeshScratch(this.meshScratch, {
-            positions, normals, uvs, colors, torchInfluence, furnaceFlame, sandConnection, indices, cutoutIndices, waterIndices,
-        });
-        let vertexCount = 0, indexCount = 0, cutoutIndexCount = 0, waterIndexCount = 0;
-        const growTypedArray = (array, required) => {
-            if (required <= array.length) return array;
-            let capacity = Math.max(64, array.length);
-            while (capacity < required) capacity *= 2;
-            const grown = new array.constructor(capacity);
-            grown.set(array);
-            return grown;
-        };
-        let torchCells;
-        const tileUV = { u0: 0, v0: 0, uWidth: 0, vHeight: 0 };
-
-        for (let y = 0; y <= chunk.maxY; y++) {
-            for (let lz = 0; lz < CS; lz++) {
-                for (let lx = 0; lx < CS; lx++) {
-                    const t = data[lx + lz * CS + y * CS2];
-                    if (t === 0) continue;
-                    const block = BLOCKS[t];
-                    if (block.render === 'instanced') continue;
-                    if (block.render === 'torch') {
-                        (torchCells ??= []).push([lx, y, lz, t]);
-                        continue;
-                    }
-                    const tiles = block.tiles;
-                    const renderMode = block.render;
-                    const wx = chunk.cx * CS + lx, wz = chunk.cz * CS + lz;
-                    // A cama desenha forma própria em qualquer direção, então
-                    // ela lê `facing` mesmo sem ter face frontal.
-                    const facing = tiles.front !== undefined || renderMode === 'bed'
-                        ? this.getBlockFacing(wx, y, wz) : DEFAULT_BLOCK_FACING;
-                    const doorShape = renderMode === 'door' ? doorPartShape(t, facing) : null;
-                    // Uma cama é feita de várias caixas (pernas, travessa, colchão,
-                    // aba e travesseiro) — o mesmo laço que já servia à tocha.
-                    const shapes = renderMode === 'bed' ? bedShapes(bedPart(t), facing, bedColor(t))
-                        : renderMode === 'door' ? [doorShape] : NO_SHAPES;
-                    const shapeCount = shapes.length;
-                    for (let shapeIndex = 0; shapeIndex < shapeCount; shapeIndex++) {
-                        const shape = shapes[shapeIndex];
-                        for (const f of FACES) {
-                        const neighborX = lx + f.dir[0], neighborY = y + f.dir[1], neighborZ = lz + f.dir[2];
-                        const neighborType = blockAt(neighborX, neighborY, neighborZ);
-                        const leafLayerFace = renderMode === 'cutout' && BLOCKS[neighborType]?.render === 'cutout' && isLayeredLeafFace(f.dir);
-                        if (solid(neighborType, t, f.dir, shape)) continue;
-                        const frontFace = tiles.front !== undefined && isFrontFace(f.dir, facing);
-                        let faceTile = tileForBlockFace(tiles, f.kind, f.dir, facing);
-                        const furnaceFlameFace = frontFace && t === ID.FURNACE && furnaces.get(`${wx},${y},${wz}`)?.burn > 0;
-                        if (furnaceFlameFace) {
-                            faceTile = TILE.FURNACE_FRONT_ON;
-                        }
-                        if (frontFace && t === ID.CHEST && openChests.has(`${wx},${y},${wz}`)) {
-                            faceTile = TILE.CHEST_FRONT_OPEN;
-                        }
-                        const tile = shape ? shape.tiles[f.kind] : variantTile(faceTile, wx, y, wz);
-                        // Peça de forma própria pode declarar uma face como
-                        // enterrada (`null`): ela existe dentro de outra caixa do
-                        // mesmo modelo e nunca é vista.
-                        if (tile == null) continue;
-                        atlasUVInto(tile, ATLAS_UV_PAD_PX, tileUV);
-                        const ndx = vertexCount;
-                        positions = growTypedArray(positions, (vertexCount + 4) * 3);
-                        normals = growTypedArray(normals, (vertexCount + 4) * 3);
-                        uvs = growTypedArray(uvs, (vertexCount + 4) * 2);
-                        colors = growTypedArray(colors, (vertexCount + 4) * 3);
-                        torchInfluence = growTypedArray(torchInfluence, vertexCount + 4);
-                        furnaceFlame = growTypedArray(furnaceFlame, vertexCount + 4);
-                        sandConnection = growTypedArray(sandConnection, vertexCount + 4);
-                        const sandMask = !shape && f.kind==='top' && this.sandConnectionMaskAt
-                            ? this.sandConnectionMaskAt(blockAt,lx,y,lz,t) : 0;
-                        let target, targetOffset;
-                        if (renderMode === 'cutout' || renderMode === 'door' || renderMode === 'bed') {
-                            cutoutIndices = growTypedArray(cutoutIndices, cutoutIndexCount + 6);
-                            target = cutoutIndices; targetOffset = cutoutIndexCount; cutoutIndexCount += 6;
-                        } else if (renderMode === 'liquid') {
-                            waterIndices = growTypedArray(waterIndices, waterIndexCount + 6);
-                            target = waterIndices; targetOffset = waterIndexCount; waterIndexCount += 6;
-                        } else {
-                            indices = growTypedArray(indices, indexCount + 6);
-                            target = indices; targetOffset = indexCount; indexCount += 6;
-                        }
-                        let nx = f.dir[0], nz = f.dir[2];
-                        if (renderMode === 'liquid' && f.kind === 'top') {
-                            const h00 = waterCornerAt(lx, y, lz), h11 = waterCornerAt(lx + 1, y, lz + 1);
-                            const h10 = waterCornerAt(lx + 1, y, lz), h01 = waterCornerAt(lx, y, lz + 1);
-                            nx = (h00 + h01 - h10 - h11) * 0.5;
-                            nz = (h00 + h10 - h01 - h11) * 0.5;
-                        }
-                        let cornerIndex = 0;
-                        for (const c of f.corners) {
-                            let py = y + (shape ? shape.min[1] + c.pos[1] * (shape.max[1] - shape.min[1]) : c.pos[1]);
-                            if (renderMode === 'liquid' && c.pos[1] === 1) {
-                                py = y + waterCornerAt(lx + c.pos[0], y, lz + c.pos[2]);
-                            }
-                            const vertex = vertexCount + cornerIndex++;
-                            const p = vertex * 3, uv = vertex * 2;
-                            const layerInset = leafLayerFace ? 0.008 : 0;
-                            positions[p] = lx + (shape ? shape.min[0] + c.pos[0] * (shape.max[0] - shape.min[0]) : c.pos[0]) - f.dir[0] * layerInset;
-                            positions[p + 1] = py - f.dir[1] * layerInset;
-                            positions[p + 2] = lz + (shape ? shape.min[2] + c.pos[2] * (shape.max[2] - shape.min[2]) : c.pos[2]) - f.dir[2] * layerInset;
-                            normals[p] = nx; normals[p + 1] = f.dir[1]; normals[p + 2] = nz;
-                            if (renderMode === 'liquid') {
-                                uvs[uv] = waterDepthAt(lx + c.pos[0], y, lz + c.pos[2]);
-                                uvs[uv + 1] = skyLightAt(lx, y + 1, lz) / 15;
-                            } else {
-                                uvs[uv] = tileUV.u0 + c.uv[0] * tileUV.uWidth;
-                                uvs[uv + 1] = tileUV.v0 + c.uv[1] * tileUV.vHeight;
-                            }
-                            ambientOcclusionAt(lx, y, lz, f, c, renderMode !== 'liquid');
-                            colors[p] = shade[0]; colors[p + 1] = shade[1]; colors[p + 2] = shade[2];
-                            torchInfluence[vertex] = shade[3];
-                            furnaceFlame[vertex] = furnaceFlameFace ? 1 : 0;
-                            sandConnection[vertex] = sandMask;
-                        }
-                        vertexCount += 4;
-                        target[targetOffset] = ndx; target[targetOffset + 1] = ndx + 1;
-                        target[targetOffset + 2] = ndx + 2; target[targetOffset + 3] = ndx + 2;
-                        target[targetOffset + 4] = ndx + 1; target[targetOffset + 5] = ndx + 3;
-                        }
-                    }
-                }
-            }
-        }
-
-        if (torchCells || chunk.torchModels) this.placedTorches.sync(chunk, torchCells);
-        if (vertexCount === 0) { storeScratch(); return; }
-
-        // Cópia do tamanho exato: a geometria não fica presa ao buffer grande do
-        // rascunho (nem é sobrescrita pela próxima malha).
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.BufferAttribute(exactMeshBuffer(positions, vertexCount * 3), 3));
-        geo.setAttribute('normal', new THREE.BufferAttribute(exactMeshBuffer(normals, vertexCount * 3), 3));
-        geo.setAttribute('uv', new THREE.BufferAttribute(exactMeshBuffer(uvs, vertexCount * 2), 2));
-        geo.setAttribute('color', new THREE.BufferAttribute(exactMeshBuffer(colors, vertexCount * 3), 3));
-        geo.setAttribute('torchInfluence', new THREE.BufferAttribute(exactMeshBuffer(torchInfluence, vertexCount), 1));
-        geo.setAttribute('furnaceFlame', new THREE.BufferAttribute(exactMeshBuffer(furnaceFlame, vertexCount), 1));
-        geo.setAttribute('sandConnection', new THREE.BufferAttribute(exactMeshBuffer(sandConnection, vertexCount),1));
-
-        const totalIndexCount = indexCount + cutoutIndexCount + waterIndexCount;
-        const mergedIndices = vertexCount > 65535 ? new Uint32Array(totalIndexCount) : new Uint16Array(totalIndexCount);
-        let offset = 0;
-        if (indexCount) { mergedIndices.set(indices.subarray(0, indexCount), offset); geo.addGroup(offset, indexCount, 0); offset += indexCount; }
-        if (cutoutIndexCount) { mergedIndices.set(cutoutIndices.subarray(0, cutoutIndexCount), offset); geo.addGroup(offset, cutoutIndexCount, 1); offset += cutoutIndexCount; }
-        if (waterIndexCount) { mergedIndices.set(waterIndices.subarray(0, waterIndexCount), offset); geo.addGroup(offset, waterIndexCount, 2); }
-        geo.setIndex(new THREE.BufferAttribute(mergedIndices, 1));
-
-        storeScratch();
-
-        const mesh = new THREE.Mesh(geo, [this.chunkMaterial, this.cutoutMaterial, this.water.surfaceMaterial]);
-        mesh.position.set(chunk.cx * CS, 0, chunk.cz * CS);
-        this.scene.add(mesh);
-        chunk.mesh = mesh;
-
+        const geo=updateChunkGeometry(THREE,chunk.mesh?.geometry,result);
+        if(chunk.mesh){chunk.mesh.geometry=geo;this.finishGranularHandoffs(chunk,result.revision);return;}
+        const mesh=new THREE.Mesh(geo,[this.chunkMaterial,this.cutoutMaterial,this.water.surfaceMaterial]);
+        mesh.position.set(chunk.cx*CHUNK_SIZE,0,chunk.cz*CHUNK_SIZE);
+        mesh.matrixAutoUpdate=false;mesh.updateMatrix();
+        this.scene.add(mesh);chunk.mesh=mesh;
+        this.finishGranularHandoffs(chunk,result.revision);
     }
 
     refreshChunkDecorations(chunk) {
@@ -1218,6 +1003,7 @@ class World {
                 this.decorationsByChunk.delete(key);
                 this.blockedDirtySize = -1;
                 this.dirty.delete(c);
+                this.finishGranularHandoffs(c,Infinity,false);
                 this.lightDirty.delete(c);
                 this.lightSourceChunks.delete(key);
                 if (this.lastChunk === c) this.lastChunk = null;
@@ -1229,7 +1015,7 @@ class World {
                     const neighbor = this.getChunk(c.cx + dx, c.cz + dz);
                     if (neighbor) {
                         this.lightDirty.add(neighbor);
-                        this.dirty.add(neighbor);
+                        this.markChunkDirty(neighbor);
                     }
                 }
             }
@@ -1275,27 +1061,45 @@ class World {
             if (++lightCount >= 1 && !unlimited) break;
         }
 
+        this.lastMeshMs=0;
+        const uploadStart=performance.now();
+        // Prioridade de edição direta: no próximo quadro usa o núcleo puro
+        // local, sem aguardar um job distante. Conta no mesmo teto de uploads.
+        if(this.meshQueue){
+            let urgent=null;
+            for(const c of this.dirty)if(c.meshPriority>=2&&(!urgent||compareMeshPriority(c,urgent,pcx,pcz)<0))urgent=c;
+            if(urgent){this.meshChunk(urgent);this.frameMesh++;}
+            this.frameMesh+=this.meshQueue.drain(pcx,pcz,MAX_MESH_UPLOADS_PER_FRAME-this.frameMesh,
+                Math.max(0,MESH_UPLOAD_BUDGET_MS-(performance.now()-uploadStart)));
+        }
+
+        this.lastMeshMs+=performance.now()-uploadStart;
         // Só dorme quando a busca completa não encontrou trabalho. Inserções
         // aumentam o tamanho; remoções, troca de centro e geração invalidam.
-        if (this.dirty.size && this.dirty.size !== this.blockedDirtySize) {
+        if (this.dirty.size && this.dirty.size !== this.blockedDirtySize && (!this.meshQueue?.available||this.meshQueue.canDispatch)) {
             const cand = [];
             for (const c of this.dirty) {
                 const d = Math.max(Math.abs(c.cx - pcx), Math.abs(c.cz - pcz));
-                if (d > RENDER_DISTANCE || !this.hasAllNeighbors(c)) continue;
+                if ((d > RENDER_DISTANCE && !(c.meshPriority>=1&&c.mesh)) || (!this.hasAllNeighbors(c)&&!(c.meshPriority>=1&&c.mesh))) continue;
                 cand.push({ c, d: (c.cx - pcx) ** 2 + (c.cz - pcz) ** 2 });
             }
             this.blockedDirtySize = cand.length ? -1 : this.dirty.size;
-            if (cand.length > 1) cand.sort((a, b) => a.d - b.d);
+            if (cand.length > 1) cand.sort((a, b) => (b.c.meshPriority??0)-(a.c.meshPriority??0)||a.d-b.d);
             let n = 0;
-            this.lastMeshMs = 0;
             for (; n < cand.length && (unlimited || performance.now() < meshDeadline); n++) {
-                const meshStart = performance.now();
-                this.meshChunk(cand[n].c);
-                this.lastMeshMs += performance.now() - meshStart;
+                const meshStart=performance.now(),c=cand[n].c;
+                if(this.meshQueue?.available){
+                    if(!this.meshQueue.canDispatch)break;
+                    this.refreshChunkDecorations(c);
+                    this.dirty.delete(c);
+                    if(!this.meshQueue.dispatch(c,this.snapshotChunk(c))){this.dirty.add(c);break;}
+                    this.blockedDirtySize=-1;
+                }else{
+                    if(this.meshQueue&&(this.frameMesh>=MAX_MESH_UPLOADS_PER_FRAME||performance.now()-uploadStart>=MESH_UPLOAD_BUDGET_MS))break;
+                    this.meshChunk(c);this.frameMesh++;
+                }
+                this.lastMeshMs+=performance.now()-meshStart;
             }
-            this.frameMesh = n;
-        } else {
-            this.lastMeshMs = 0;
         }
     }
 }
@@ -1404,7 +1208,7 @@ function updateFurnaces(dt) {
         if (litChanged) {
             world.refreshLightSourceChunk(chunk.cx, chunk.cz, chunk);
             world.lightDirty.add(chunk);
-            world.dirty.add(chunk);
+            world.markChunkDirty(chunk);
         }
     }
 }
@@ -1434,7 +1238,7 @@ function setChestOpen(key, isOpen) {
     if (isOpen) openChests.add(key); else openChests.delete(key);
     const [x, , z] = key.split(',').map(Number);
     const chunk = world?.getChunk(floorDiv(x, CHUNK_SIZE), floorDiv(z, CHUNK_SIZE));
-    if (chunk) world.dirty.add(chunk);
+    if (chunk) world.markChunkDirty(chunk);
 }
 
 function spillChest(x, y, z) {
@@ -1829,6 +1633,7 @@ function breakBlock(x, y, z) {
     // A célula fica vazia; a água em volta escorre para dentro como fluxo
     // (nunca como fonte). Ver `world-water.js` › `onBlockBroken()`.
     world.water.onBlockBroken(world, x, y, z);
+    world.prioritizePlayerMesh?.(x,z);
     breakParticles.spawn(x, y, z, type);
     if (!isCreative() && harvest && drop && Math.random() < dropChance) {
         spawnItemEntity(
@@ -5104,7 +4909,7 @@ async function init() {
     renderer.setSize(window.innerWidth, window.innerHeight);
     document.body.appendChild(renderer.domElement);
     fxaa = createWorldFXAA(THREE, renderer);
-    window.addEventListener('pagehide', () => fxaa.dispose());
+    window.addEventListener('pagehide', () => { fxaa.dispose();world?.meshQueue?.dispose(); });
     window.addEventListener('pageshow', () => applyRenderResolution());
     // já nasce com a resolução escolhida nas opções (Janela = tamanho da tela)
     applyRenderResolution();
@@ -5529,6 +5334,7 @@ async function init() {
                 ? placeBed(px, py, pz, facing, placedType)
                 : world.setBlock(px, py, pz, placedType, facing);
         if (placed) {
+            world.prioritizePlayerMesh?.(px,pz);
             if (!isCreative()) inventory.removeOne(selectedSlot);
             updateHotbarUI();
             startPunch(handAnim);
