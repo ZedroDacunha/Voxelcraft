@@ -48,27 +48,28 @@ export {
 
 import { CABO_PALETA } from '../../world-tool-textures.js';
 
-// Tocha 16×16: ponta sinuosa, núcleo quente, carvão fissurado entre
-// duas faixas do pavio e haste chanfrada da mesma tábua das ferramentas.
+// Tocha 16×16: miniatura da referência aprovada do modelo 3D.
+// Haste quadrada estreita, carvão squircle largo, faixa oblíqua acima da
+// faixa horizontal e labaredas aderidas ao topo e às laterais do carvão.
 // O alfabeto térmico é próprio de uma fonte de luz, não da família de metal.
 // Margem de 1 px, alpha binário: nada de halo semitransparente ou AA no sprite.
 export const TORCH_ICON_SIZE = 16;
 export const TORCH_ICON_GRADE = Object.freeze([
     '................',
-    '........F.......',
-    '.......FG.......',
-    '.....F.FGF......',
-    '.....FGGCGF.....',
+    '.........F......',
+    '........FG......',
+    '......F.FG......',
+    '......FGCGF.....',
     '.....FGCCGF.....',
-    '.....KEHKEK.....',
-    '.....TBBTTK.....',
-    '......KHEK......',
-    '.....TBTBTK.....',
-    '......Odca......',
-    '......Odba......',
-    '......Odca......',
-    '......Obca......',
-    '.......Oa.......',
+    '....FGQCCQGF....',
+    '....FQEQBTKF....',
+    '....KQBBTHEF....',
+    '....TBBTTBTK....',
+    '.....KQKEQK.....',
+    '.......Oba......',
+    '.......dca......',
+    '.......dba......',
+    '.......cbO......',
     '................',
 ]);
 
@@ -76,10 +77,11 @@ export const TORCH_ICON_PALETTE = Object.freeze({
     ...CABO_PALETA,
     O: Object.freeze([59, 40, 25]),     // contorno madeira tingido
     K: Object.freeze([43, 36, 34]),     // crosta de carvão
+    Q: Object.freeze([68, 65, 66]),     // relevo grafite da cabeça 3D
     E: Object.freeze([232, 93, 26]),    // fissura de brasa
     H: Object.freeze([255, 140, 36]),   // brasa viva
-    T: Object.freeze([79, 53, 40]),     // faixa carbonizada
-    B: Object.freeze([139, 92, 58]),    // luz no tecido/resina
+    T: Object.freeze([79, 70, 63]),     // sombra do tecido chamuscado
+    B: Object.freeze([137, 111, 91]),   // relevo do tecido à luz da chama
     F: Object.freeze([242, 106, 27]),   // âmbar externo
     G: Object.freeze([255, 184, 51]),   // corpo dourado
     C: Object.freeze([255, 242, 166]),  // núcleo creme

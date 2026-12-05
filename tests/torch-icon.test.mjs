@@ -25,11 +25,11 @@ test('16×16, alpha binário, margem vazia e pixels determinísticos independent
             }
         }
     }
-    a[1][8][0]=0;assert.notDeepEqual(a,b);assert.deepEqual(b,createTorchSpritePixels());
+    a[1][9][0]=0;assert.notDeepEqual(a,b);assert.deepEqual(b,createTorchSpritePixels());
 });
 test('perfil autoral, peça conectada e eixo central com chama assimétrica',()=>{
-    assert.deepEqual(silhueta(TORCH_ICON_GRADE),[0,1,2,4,6,6,6,6,4,6,4,4,4,4,2,0]);
-    assert.equal(cheios(TORCH_ICON_GRADE),59);
+    assert.deepEqual(silhueta(TORCH_ICON_GRADE),[0,1,2,3,5,6,8,8,8,8,6,3,3,3,3,0]);
+    assert.equal(cheios(TORCH_ICON_GRADE),67);
     assert.equal(pecaUnica(TORCH_ICON_GRADE),cheios(TORCH_ICON_GRADE));
     assert.notEqual(TORCH_ICON_GRADE[3],TORCH_ICON_GRADE[3].split('').reverse().join(''));
     const old=[3,3,3,5,5,5,7,7,3,3,3,3,3,3,3,3];
@@ -41,18 +41,26 @@ test('três temperaturas de chama e brasa viva entre duas faixas escuras',()=>{
     const flame=TORCH_ICON_GRADE.slice(1,6).join('');
     for(const c of ['F','G','C'])assert.ok(flame.includes(c));
     const coal=TORCH_ICON_GRADE.slice(6,10).join('');
-    for(const c of ['K','E','H','T','B'])assert.ok(coal.includes(c));
+    for(const c of ['K','Q','E','H','T','B'])assert.ok(coal.includes(c));
     assert.deepEqual(P.E,[232,93,26]);assert.deepEqual(P.H,[255,140,36]);
     assert.ok(lum(P.K)<lum(P.T)&&lum(P.T)<lum(P.B));
-    for(const y of [7,9])assert.ok(TORCH_ICON_GRADE[y].includes('T')&&TORCH_ICON_GRADE[y].includes('B'));
+    // Faixa oblíqua sobe à direita; faixa inferior cruza toda a frente.
+    assert.equal(TORCH_ICON_GRADE[7][8],'B');
+    assert.equal(TORCH_ICON_GRADE[8][6],'B');
+    assert.match(TORCH_ICON_GRADE[9],/^\.{4}[TB]{7}K\.{4}$/);
+    assert.ok(lum(P.Q)>lum(P.K));
+    assert.ok(TORCH_ICON_GRADE[7].startsWith('....F')&&TORCH_ICON_GRADE[8].endsWith('F....'));
 });
 test('haste das tábuas, volume claro à esquerda e contorno tingido',()=>{
     for(const key of ['a','b','c','d'])assert.equal(P[key],CABO_PALETA[key]);
     assert.ok(lum(P.O)<lum(P.a)&&lum(P.a)<lum(P.b)&&lum(P.b)<lum(P.c)&&lum(P.c)<lum(P.d));
-    for(const y of [10,11,12]){
-        assert.equal(TORCH_ICON_GRADE[y][6],'O');assert.equal(TORCH_ICON_GRADE[y][7],'d');
-        assert.equal(TORCH_ICON_GRADE[y][9],'a');
+    for(const y of [12,13]){
+        assert.equal(TORCH_ICON_GRADE[y][7],'d');assert.equal(TORCH_ICON_GRADE[y][9],'a');
     }
+    assert.equal(TORCH_ICON_GRADE[11][7],'O');
+    assert.equal(TORCH_ICON_GRADE[14][9],'O');
+    assert.equal(silhueta(TORCH_ICON_GRADE)[12],3);
+    assert.ok(silhueta(TORCH_ICON_GRADE)[9]>=2*silhueta(TORCH_ICON_GRADE)[12]);
     assert.ok(P.O[0]>P.O[1]&&P.O[1]>P.O[2]&&P.O[2]>0);
 });
 test('fonte única de sprite, atlas 2× exato com alpha real, extração CSS e receita',t=>{
