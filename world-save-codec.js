@@ -18,10 +18,16 @@ export function createWorldSaveCodec({ version = WORLD_SAVE_VERSION } = {}) {
         ? { id: stack.id, count: stack.count, damage: stack.damage || 0 }
         : null;
 
-    function build(state) {
+    function build(state, { deferEdits = false } = {}) {
         const edits = [];
         for (const [key, chunkEdits] of state.world.edits) {
             let flat = state.world.editCache.get(key);
+            if (deferEdits) {
+                // Map copiado para o fallback poder usar o MESMO snapshot mesmo
+                // depois que o jogo continuar. Buffers de cache são imutáveis.
+                edits.push([key, flat ?? new Map(chunkEdits)]);
+                continue;
+            }
             if (!flat) {
                 flat = new Uint16Array(chunkEdits.size * 2);
                 let cursor = 0;
@@ -41,7 +47,7 @@ export function createWorldSaveCodec({ version = WORLD_SAVE_VERSION } = {}) {
             time: Date.now(),
             worldTime: state.worldTime,
             blockFacings: state.world.blockFacings.serialize(WORLD_HEIGHT),
-            player: state.player,
+            player: { ...state.player },
             selectedSlot: state.selectedSlot,
             inventory: state.inventory.map(packStack),
             armor: ARMOR_SLOTS.map((_,i) => packStack(state.armor?.[i])),
@@ -59,7 +65,7 @@ export function createWorldSaveCodec({ version = WORLD_SAVE_VERSION } = {}) {
             edits,
             // Célula da cama em que o jogador dormiu por último (o ponto de
             // renascimento). Sem cama, o campo vai nulo.
-            bedSpawn: state.bedSpawn ?? null,
+            bedSpawn: state.bedSpawn ? { ...state.bedSpawn } : null,
         };
     }
 
@@ -200,4 +206,28 @@ export function createWorldSaveCodec({ version = WORLD_SAVE_VERSION } = {}) {
     }
 
     return { build, validate };
+}
+
+/** Compacta somente deltas ainda não codificados. O esquema persistido é v1. */
+export function encodeSaveSnapshot(snapshot) {
+    const edits = snapshot.edits.map(([key, source]) => {
+        if (source instanceof Uint16Array) return [key, source];
+        const flat = new Uint16Array(source.size * 2);
+        let i = 0;
+        for (const [index, type] of source) { flat[i++] = index; flat[i++] = type; }
+        return [key, flat];
+    });
+    return { ...snapshot, edits };
+}
+
+/** Nunca transfere o buffer de um chunk vivo ou do cache do mundo. */
+export function transferableSaveSnapshot(snapshot) {
+    const transfer = [];
+    const edits = snapshot.edits.map(([key, source]) => {
+        if (!(source instanceof Uint16Array)) return [key, source];
+        const copy = source.slice();
+        transfer.push(copy.buffer);
+        return [key, copy];
+    });
+    return { snapshot: { ...snapshot, edits }, transfer };
 }

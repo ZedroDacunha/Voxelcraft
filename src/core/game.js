@@ -62,6 +62,8 @@ import { createWorldClouds, WORLD_CLOUD_CONFIG } from '../../world-clouds.js';
 import { createWorldSkySystem } from '../../world-sky.js';
 import { createWorldGraphicsQuality } from '../../world-graphics-quality.js';
 import { createWorldFXAA } from '../world/world-fxaa.js';
+import { precompileWorldShaders } from '../../world-shader-precompile.js';
+import { createZombieModel } from '../../world-zombie-model.js';
 import { createFrameSamples } from '../../world-performance-samples.js';
 import { raycastVoxels } from '../../world-raycast.js';
 import { createBreakParticleSystem } from '../../world-break-particles.js';
@@ -4496,7 +4498,7 @@ function updateGait(dt, inWater) {
 const SAVE_KEY = ACTIVE_WORLD.saveKey;
 const saveCodec = createWorldSaveCodec({ version: WORLD_SAVE_VERSION });
 
-function buildSave() {
+function buildSave(deferEdits = false) {
     // Assenta os dois tipos granulares antes de serializar as edições.
     if (world.gravity) world.gravity.settleForSave(world);
     return saveCodec.build({
@@ -4512,7 +4514,7 @@ function buildSave() {
         chests,
         furnaces,
         bedSpawn: bedSpawn.valid ? { x: bedSpawn.x, y: bedSpawn.y, z: bedSpawn.z } : null,
-    });
+    }, { deferEdits });
 }
 
 const saveManager = createWorldSaveManager({
@@ -4523,13 +4525,15 @@ const saveManager = createWorldSaveManager({
     seed: SEED,
     codec: saveCodec,
     buildSave,
+    buildSnapshot: () => buildSave(true),
+    worldId: ACTIVE_WORLD.id,
     hasWorld: () => Boolean(world) && !onlineGuest,
     onToast: showToast,
     onSaveState: setSaveIndicator,
     onBuildDuration: duration => { perf.buildMs = duration; },
     // Mantém a data do último save nos metadados do mundo: a lista do menu passa
     // a mostrá-la sem abrir o save inteiro.
-    onSaved: data => markWorldSaved(ACTIVE_WORLD.id, data?.time)
+    onSaved: (data, metadataWritten) => metadataWritten ? undefined : markWorldSaved(ACTIVE_WORLD.id, data?.time)
         .catch(error => console.warn('Falha ao atualizar a data do save nos metadados:', error)),
     onError: error => console.warn('Falha ao salvar:', error),
 });
@@ -5095,6 +5099,35 @@ async function init() {
 
     initGameplayAssets();
     updateSky();
+    document.getElementById('world-loading-title').textContent = 'Compilando shaders...';
+    document.getElementById('world-loading-detail').textContent = 'Preparando os materiais da GPU.';
+    // Objetos reais, inclusive os pools invisíveis, e amostras de factories
+    // preguiçosas. Não inserimos criaturas ou luzes na cena de jogo.
+    const warmMofim = creatureSystem.createModel().group;
+    const warmSheep = sheepSystem.createModel().group;
+    const warmZombie = online ? null : createZombieModel(THREE).root;
+    for(const root of [warmMofim,warmSheep,warmZombie]) if(root)
+        updateCreatureVoxelLighting(THREE,root,{sky:1,block:0});
+    const warmTorch = createHeldTorch(THREE).group;
+    const warmObjects = [warmMofim,warmSheep,warmZombie,warmTorch].filter(Boolean);
+    const commonMaterials = [world.material,world.itemCutoutMaterial,spriteMaterial,tallGrassMaterial,
+        ...breakParticles.warmupMaterials()];
+    const extras = [...warmObjects,...commonMaterials,world.chunkMaterial,world.cutoutMaterial,world.water.surfaceMaterial,
+        ...tallGrassMaterials.map(material=>({material,isInstancedMesh:true}))];
+    refreshHeldItem();
+    const passes = [{scene,camera,extras,target:fxaa.renderTarget},
+        {scene:handScene,camera:handCamera,extras:[warmTorch,...commonMaterials],target:fxaa.renderTarget}];
+    // Bypass pode trocar tone mapping/color space, então aquece também o canvas.
+    if(fxaa.enabled)passes.push({scene,camera,extras},{scene:handScene,camera:handCamera,extras:[warmTorch,...commonMaterials]});
+    try {
+        await precompileWorldShaders(THREE,renderer,{passes,onProgress:count=>{
+            document.getElementById('world-loading-detail').textContent = `Preparando materiais da GPU: ${count}`;
+        }});
+        fxaa.warmup();
+    } catch(error) {
+        console.warn('Pré-compilação indisponível; o renderer compilará quando necessário.',error);
+    }
+    prevTime=performance.now();
 
     document.addEventListener('mousemove', onLookMove, true);
     controls = new PointerLockControls(camera, document.body);

@@ -7,6 +7,7 @@ export function createWorldSaveLock({
     tabId,
     ttl = 30000,
     heartbeatMs = 5000,
+    borrowed = false,
     onLost = () => {},
     onError = () => {},
 }) {
@@ -64,7 +65,7 @@ export function createWorldSaveLock({
         try {
             const refreshed = await transact((store, lease) => {
                 if (lease?.id !== tabId) return false;
-                store.put({ id: tabId, heartbeat: Date.now() }, lockKey);
+                store.put({ ...lease, id: tabId, heartbeat: Date.now() }, lockKey);
                 return true;
             });
             if (!refreshed) loseOwnership();
@@ -105,18 +106,33 @@ export function createWorldSaveLock({
         return owned;
     }
 
-    async function write(data, { preservePrevious = false, deleteKey } = {}) {
-        if (!owned) return false;
+    async function write(data, { preservePrevious = false, deleteKey, metaKey, saveToken } = {}) {
+        // O worker não adquire lease nem inicia heartbeat: só usa a posse
+        // conferida na mesma transação que grava. Token evita duplicar backup
+        // se a transação terminou mas a confirmação do worker se perdeu.
+        if (!owned && !borrowed) return false;
         return transact((store, lease, fail) => {
             if (lease?.id !== tabId) return false;
+            if (saveToken && lease.saveToken === saveToken) return true;
+            const writePrimary = () => {
+                store.put(data, saveKey);
+                if (deleteKey) store.delete(deleteKey);
+                store.put({ id: tabId, heartbeat: Date.now(), ...(saveToken ? { saveToken } : {}) }, lockKey);
+                if (metaKey) {
+                    const meta = store.get(metaKey);
+                    meta.onsuccess = () => {
+                        try {
+                            if (meta.result) store.put({ ...meta.result, lastSavedAt: data.time }, metaKey);
+                        } catch (error) { fail(error); }
+                    };
+                }
+            };
             if (preservePrevious && backupKey) {
                 const previous = store.get(saveKey);
                 previous.onsuccess = () => {
                     try {
                         if (previous.result !== undefined) store.put(previous.result, backupKey);
-                        store.put(data, saveKey);
-                        if (deleteKey) store.delete(deleteKey);
-                        store.put({ id: tabId, heartbeat: Date.now() }, lockKey);
+                        writePrimary();
                     } catch (error) {
                         // Sem isso a exceção sairia do handler, a transação commitaria
                         // sem gravar e o manager registraria o save como concluído.
@@ -125,9 +141,7 @@ export function createWorldSaveLock({
                 };
                 return true;
             }
-            store.put(data, saveKey);
-            if (deleteKey) store.delete(deleteKey);
-            store.put({ id: tabId, heartbeat: Date.now() }, lockKey);
+            writePrimary();
             return true;
         }).then(wrote => {
             if (!wrote) loseOwnership();

@@ -171,8 +171,14 @@ export function createWorldFXAA(THREE, renderer) {
         finally { renderer.autoClear=autoClear; }
         return true;
     }
+    function warmup() {
+        if (!target || active) return false;
+        const previous=renderer.getRenderTarget?.() ?? null;
+        try { begin(); renderer.clear(); end(); return true; }
+        finally { active=false; renderer.setRenderTarget(previous); }
+    }
     function dispose() { requested=false; release(); }
-    return { setEnabled,resize,begin,end,dispose,
+    return { setEnabled,resize,begin,end,dispose,warmup,
         get enabled(){return Boolean(target);},
         get renderTarget(){return target;},
     };

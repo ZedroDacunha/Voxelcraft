@@ -1,4 +1,7 @@
 import { createWorldSaveLock } from './world-save-lock.js';
+import { encodeSaveSnapshot } from './world-save-codec.js';
+import { createSaveWorkerClient } from './world-save-worker-client.js';
+import { META_PREFIX } from './world-list-store.js';
 import {
     importedSaveKeyFor, preserveRejectedSave, rejectedSaveKeyFor, saveBackupKeyFor,
 } from './world-save-recovery.js';
@@ -16,6 +19,9 @@ export function createWorldSaveManager({
     seed,
     codec,
     buildSave,
+    buildSnapshot,
+    worldId,
+    workerFactory,
     hasWorld,
     onToast = () => {},
     onSaveState = () => {},
@@ -49,6 +55,8 @@ export function createWorldSaveManager({
     let releaseLockAfterSave = false;
     let lastSaveResult = false;
     let saveFailureActive = false;
+    let criticalSave = false, pageLeaving = false, saveSequence = 0;
+    const worker = buildSnapshot ? createSaveWorkerClient({ workerFactory, onStarted: () => onSaveState('saving', 'Salvando mundo…') }) : null;
 
     function saveFailureMessage(error) {
         if (error?.name === 'QuotaExceededError' || error?.code === 22 || error?.code === 1014) {
@@ -62,9 +70,9 @@ export function createWorldSaveManager({
 
     // Avisa quem cuida dos metadados do mundo (data do último save) que o save
     // foi gravado. Falha aqui não pode derrubar o salvamento em si.
-    function notifySaved(data) {
+    function notifySaved(data, metadataWritten = false) {
         try {
-            const pending = onSaved(data);
+            const pending = onSaved(data, metadataWritten);
             if (pending && typeof pending.catch === 'function') pending.catch(onError);
         } catch (error) {
             onError(error);
@@ -224,13 +232,34 @@ export function createWorldSaveManager({
         let retryError = null;
         try {
             const startedAt = performance.now();
-            const data = buildSave();
+            const snapshot = buildSnapshot ? buildSnapshot() : null;
+            let data = snapshot ?? buildSave();
             onBuildDuration(performance.now() - startedAt);
-            const wrote = await lock.write(data, { preservePrevious: primarySaveKnownGood });
+            const saveToken = snapshot ? tabId + ':' + (++saveSequence) : undefined;
+            const options = { preservePrevious: primarySaveKnownGood, saveToken,
+                metaKey: snapshot && worldId ? META_PREFIX + worldId : undefined };
+            let wrote;
+            if (snapshot && worker?.available && !pageLeaving) {
+                try {
+                    const result = await worker.save({ saveKey, backupKey, tabId, worldId,
+                        preservePrevious: primarySaveKnownGood, saveToken }, snapshot, criticalSave);
+                    wrote = result.wrote;
+                    data = { time: result.time };
+                } catch {
+                    // Cliente termina o worker ANTES de fallback. A transação
+                    // IndexedDB serializa com qualquer gravação já iniciada,
+                    // e o token torna a repetição idempotente.
+                    if (saveWriteBlocked || !lock.isOwned) wrote = false;
+                    else { data = encodeSaveSnapshot(snapshot); wrote = await lock.write(data, options); }
+                }
+            } else {
+                if (snapshot) data = encodeSaveSnapshot(snapshot);
+                wrote = await lock.write(data, options);
+            }
             if (!wrote) saveWriteBlocked = true;
             else {
                 primarySaveKnownGood = true;
-                notifySaved(data);
+                notifySaved(data, Boolean(snapshot && worldId));
                 const recovered = saveFailureActive;
                 saveFailureActive = false;
                 clearSaveRetry(true);
@@ -268,15 +297,20 @@ export function createWorldSaveManager({
     async function flushAndRelease(quiet = true) {
         clearSaveTimer();
         clearSaveRetry();
+        criticalSave = true;
+        worker?.expedite();
         if (saving) {
             savePending = true;
             while (saving || savePending) await new Promise(resolve => setTimeout(resolve, 25));
+            criticalSave = false;
             if (!lastSaveResult) return false;
             await lock.release();
+            worker?.close();
             return true;
         }
         const saved = await performSave(quiet);
-        if (saved) await lock.release();
+        criticalSave = false;
+        if (saved) { await lock.release(); worker?.close(); }
         return saved;
     }
 
@@ -287,22 +321,27 @@ export function createWorldSaveManager({
             void lock.release();
             return;
         }
+        pageLeaving = true;
+        criticalSave = true;
         releaseLockAfterSave = true;
+        // pagehide não pode aguardar uma Promise; inicia fallback imediatamente
+        // se o trabalho ainda estiver no worker, e mantém o lease até terminar.
         if (saving) {
             savePending = true;
+            worker?.close();
             return;
         }
         void performSave(true);
     }
 
-    window.addEventListener('pagehide', flushAndReleaseOnPageHide);
+    globalThis.window?.addEventListener('pagehide', flushAndReleaseOnPageHide);
 
     return {
         load,
         requestSave,
         saveNow: performSave,
         flushAndRelease,
-        release: () => { clearSaveRetry(true); return lock.release(); },
+        release: () => { clearSaveRetry(true); worker?.close(); return lock.release(); },
         get isSaving() { return saving; },
     };
 }
