@@ -40,7 +40,7 @@ import { createHaptics } from '../audio/haptics.js';
 import { createCreatureSystem } from '../entities/creature-entity.js';
 import { createSheepSystem } from '../entities/sheep-entity.js';
 import { createZombieVisibilitySystem, createZombiePopulationSystem, updateZombiePopulation } from '../entities/zombie-entity.js';
-import { createMesher, sandConnectionMaskAt, configureSandConnection, extractChunkMeshSnapshot, buildChunkMeshBuffers, createChunkMeshQueue, markChunkDirty, compareMeshPriority, MAX_MESH_UPLOADS_PER_FRAME, MESH_UPLOAD_BUDGET_MS } from '../world/world-mesher.js';
+import { createMesher, sandConnectionMaskAt, configureSandConnection, extractChunkMeshSnapshot, buildChunkMeshBuffers, createChunkMeshQueue, markChunkDirty, createDirtyMeshSelector, createMeshFrameBudget, MAX_MESH_UPLOADS_PER_FRAME, MESH_UPLOAD_BUDGET_MS } from '../world/world-mesher.js';
 import { rebuildSkyLightColumn, sampleVoxelLight, samplePlayerLightingAt, smoothPlayerLighting, daylightForObjects } from '../world/world-lighting.js';
 import { createPlayerLighting } from '../player/player-lighting.js';
 import { createFallingBlocksSystem } from '../world/world-falling-blocks.js';
@@ -323,6 +323,7 @@ class World {
         this.generator = new TerrainGenerator(seed, TERRAIN_CONFIG);
         this.chunks = new Map();
         this.lastChunk = null;
+        this.chunkLookup = new Array(4).fill(null);
         this.sightRevision = 0;
         // Arrays reaproveitados entre malhas de chunks (ver world-mesh-buffers.js).
         this.meshScratch = {};
@@ -330,10 +331,14 @@ class World {
         this.edits = new Map();
         this.blockFacings = new BlockFacingStore();
         this.dirty = new Set();
+        this.urgentMesh = null;
+        this.meshBudget = createMeshFrameBudget();
+        this.meshVisible = chunkVisibleForMeshing;
+        this.meshSelector = createDirtyMeshSelector(this.dirty,(c,x,z)=>this.meshEligible(c,x,z),this.meshVisible);
         this.granularMeshHandoffs=new Map();
         this.meshQueue=createChunkMeshQueue({
             current:c=>this.getChunk(c.cx,c.cz)===c,
-            redirty:c=>{if(c.appliedMeshRevision!==(c.revision??0)){this.dirty.add(c);this.blockedDirtySize=-1;}},
+            redirty:c=>{if(c.appliedMeshRevision!==(c.revision??0)){this.dirty.add(c);this.blockedDirtySize=-1;this.meshSelector?.invalidate();}},
             apply:(c,result)=>this.applyChunkMesh(c,result),
         });
         this.blockedDirtySize = -1;
@@ -649,8 +654,10 @@ class World {
     getChunk(cx, cz) {
         const last = this.lastChunk;
         if (last && last.cx === cx && last.cz === cz) return last;
+        const slot=(cx&1)+((cz&1)<<1),cached=this.chunkLookup?.[slot];
+        if(cached&&cached.cx===cx&&cached.cz===cz){this.lastChunk=cached;return cached;}
         const chunk = this.chunks.get(chunkKey(cx, cz));
-        if (chunk) this.lastChunk = chunk;
+        if (chunk) {this.lastChunk = chunk;if(this.chunkLookup)this.chunkLookup[slot]=chunk;}
         return chunk;
     }
 
@@ -816,7 +823,7 @@ class World {
         if(!c?.mesh)return false;
         if(c.appliedMeshRevision===(c.revision??0))return false;
         c.meshPriority=Math.max(c.meshPriority??0,1);
-        this.dirty.add(c);this.blockedDirtySize=-1;
+        this.dirty.add(c);this.blockedDirtySize=-1;this.meshSelector?.invalidate();
         let pending=this.granularMeshHandoffs.get(c);
         if(!pending){pending=[];this.granularMeshHandoffs.set(c,pending);}
         pending.push({revision:c.revision??0,done});
@@ -914,6 +921,7 @@ class World {
         }
         this.blockedDirtySize = -1;
         this.chunks.set(key, chunk);
+        if(this.chunkLookup)this.chunkLookup[(chunk.cx&1)+((chunk.cz&1)<<1)]=chunk;
         // Apenas edições persistidas, nunca voxels naturais gerados pelo worker.
         if (this.gravity && ed && !onlineGuest) for (const [i, t] of ed) {
             const y = Math.floor(i / (CHUNK_SIZE * CHUNK_SIZE));
@@ -932,28 +940,33 @@ class World {
         }
     }
 
-    snapshotChunk(chunk) {
-        return extractChunkMeshSnapshot(chunk,(cx,cz)=>this.getChunk(cx,cz),{
+    snapshotChunk(chunk, scratch=null) {
+        this.snapshotGetChunk??=((cx,cz)=>this.getChunk(cx,cz));
+        const options=this.snapshotOptions??={
             getFacing:(x,y,z)=>this.getBlockFacing(x,y,z),
             isBurning:(x,y,z)=>furnaces.get(`${x},${y},${z}`)?.burn>0,
-            isChestOpen:(x,y,z)=>openChests.has(`${x},${y},${z}`),
-        });
+            isChestOpen:(x,y,z)=>openChests.has(`${x},${y},${z}`),scratch:null,
+        };
+        options.scratch=scratch;
+        return extractChunkMeshSnapshot(chunk,this.snapshotGetChunk,options);
     }
 
     markChunkDirty(chunk,priority=0) {
         markChunkDirty(this.dirty,chunk,priority);
+        this.blockedDirtySize=-1;this.meshSelector?.invalidate();
     }
 
     prioritizePlayerMesh(x,z) {
         const c=this.getChunk(floorDiv(x,CHUNK_SIZE),floorDiv(z,CHUNK_SIZE));
-        if(c)this.markChunkDirty(c,2);
+        if(c){this.markChunkDirty(c,2);this.urgentMesh=c;}
     }
 
     meshChunk(chunk) {
         this.blockedDirtySize=-1;
         this.dirty.delete(chunk);
         this.refreshChunkDecorations(chunk);
-        const result=buildChunkMeshBuffers(this.snapshotChunk(chunk),this.meshScratch);
+        const scratch=this.meshScratch??={};
+        const result=buildChunkMeshBuffers(this.snapshotChunk(chunk,scratch.snapshot??={}),scratch,true);
         this.applyChunkMesh(chunk,result);
         // Decorações podem corrigir voxels durante o build. O snapshot já
         // inclui essas correções; não repetir a mesma revisão.
@@ -1070,6 +1083,9 @@ class World {
                 this.lightDirty.delete(c);
                 this.lightSourceChunks.delete(key);
                 if (this.lastChunk === c) this.lastChunk = null;
+                if(this.chunkLookup?.[(c.cx&1)+((c.cz&1)<<1)]===c)this.chunkLookup[(c.cx&1)+((c.cz&1)<<1)]=null;
+                if(this.urgentMesh===c)this.urgentMesh=null;
+                this.meshSelector?.invalidate();
                 this.chunks.delete(key);
                 this.rain?.ceilings.invalidateChunk(c.cx, c.cz);
                 this.sightRevision++;
@@ -1090,19 +1106,24 @@ class World {
                this.getChunk(c.cx, c.cz + 1) && this.getChunk(c.cx, c.cz - 1);
     }
 
-    update(px, pz, budgets = {}, dt = 0) {
+    meshEligible(c,pcx,pcz) {
+        const distance=Math.max(Math.abs(c.cx-pcx),Math.abs(c.cz-pcz));
+        const existingPriority=c.meshPriority>=1&&c.mesh;
+        return (distance<=RENDER_DISTANCE||existingPriority)&&(existingPriority||this.hasAllNeighbors(c));
+    }
+    update(px, pz, budgets, dt = 0) {
         if (this.gravity && !onlineGuest) this.gravity.update(this, dt);
-        const unlimited = budgets.gen === Infinity;
+        const unlimited = budgets?.gen === Infinity;
         const t0 = performance.now();
         const genDeadline = t0 + FRAME_BUDGET_MS * 0.45;
-        const meshDeadline = t0 + FRAME_BUDGET_MS;
         const torchTime = t0 * 0.001;
-        updateWorldLightingEffects(null, [this.chunkMaterial, this.cutoutMaterial, this.itemCutoutMaterial], torchTime);
+        const flickerMaterials=this.flickerMaterials??=[this.chunkMaterial,this.cutoutMaterial,this.itemCutoutMaterial];
+        updateWorldLightingEffects(null, flickerMaterials, torchTime);
         const pcx = floorDiv(px, CHUNK_SIZE), pcz = floorDiv(pz, CHUNK_SIZE);
 
         if (pcx !== this.lastPcx || pcz !== this.lastPcz) {
             this.lastPcx = pcx; this.lastPcz = pcz;
-            this.blockedDirtySize = -1;
+            this.blockedDirtySize = -1;this.meshSelector?.invalidate();
             this.rebuildGenQueue(pcx, pcz);
             this.unloadFar(pcx, pcz);
         }
@@ -1133,46 +1154,38 @@ class World {
             if (++lightCount >= 1 && !unlimited) break;
         }
 
-        this.lastMeshMs=0;
-        const uploadStart=performance.now();
-        // Prioridade de edição direta: no próximo quadro usa o núcleo puro
-        // local, sem aguardar um job distante. Conta no mesmo teto de uploads.
-        if(this.meshQueue){
-            let urgent=null;
-            for(const c of this.dirty)if(c.meshPriority>=2&&(!urgent||compareMeshPriority(c,urgent,pcx,pcz)<0))urgent=c;
-            if(urgent){this.meshChunk(urgent);this.frameMesh++;}
-            this.frameMesh+=this.meshQueue.drain(pcx,pcz,MAX_MESH_UPLOADS_PER_FRAME-this.frameMesh,
-                Math.max(0,MESH_UPLOAD_BUDGET_MS-(performance.now()-uploadStart)));
+        const meshStart=performance.now();
+        const budget=this.meshBudget??=createMeshFrameBudget();
+        budget.begin(unlimited);
+        const urgent=this.urgentMesh;
+        this.urgentMesh=null;
+        // Uma interação direta pode começar mesmo fora do teto; nunca duas.
+        if(urgent&&this.dirty.has(urgent)&&budget.takeUrgent()){
+            this.meshChunk(urgent);this.frameMesh++;
+            this.meshSelector?.invalidate();
         }
-
-        this.lastMeshMs+=performance.now()-uploadStart;
-        // Só dorme quando a busca completa não encontrou trabalho. Inserções
-        // aumentam o tamanho; remoções, troca de centro e geração invalidam.
-        if (this.dirty.size && this.dirty.size !== this.blockedDirtySize && (!this.meshQueue?.available||this.meshQueue.canDispatch)) {
-            const cand = [];
-            for (const c of this.dirty) {
-                const d = Math.max(Math.abs(c.cx - pcx), Math.abs(c.cz - pcz));
-                if ((d > RENDER_DISTANCE && !(c.meshPriority>=1&&c.mesh)) || (!this.hasAllNeighbors(c)&&!(c.meshPriority>=1&&c.mesh))) continue;
-                cand.push({ c, d: (c.cx - pcx) ** 2 + (c.cz - pcz) ** 2 });
-            }
-            this.blockedDirtySize = cand.length ? -1 : this.dirty.size;
-            if (cand.length > 1) cand.sort((a, b) => (b.c.meshPriority??0)-(a.c.meshPriority??0)||a.d-b.d);
-            let n = 0;
-            for (; n < cand.length && (unlimited || performance.now() < meshDeadline); n++) {
-                const meshStart=performance.now(),c=cand[n].c;
+        if(this.meshQueue&&budget.canStart()){
+            const uploaded=this.meshQueue.drain(pcx,pcz,Math.min(MAX_MESH_UPLOADS_PER_FRAME,budget.slots),
+                Math.min(MESH_UPLOAD_BUDGET_MS,budget.remaining),this.meshVisible);
+            this.frameMesh+=uploaded;budget.consume(uploaded);
+        }
+        if(this.dirty.size&&this.dirty.size!==this.blockedDirtySize&&(!this.meshQueue?.available||this.meshQueue.canDispatch)){
+            const selector=this.meshSelector??=createDirtyMeshSelector(this.dirty,(c,x,z)=>this.meshEligible(c,x,z),this.meshVisible);
+            while(this.dirty.size&&budget.canStart()){
+                if(this.meshQueue?.available&&!this.meshQueue.canDispatch)break;
+                const c=selector.next(pcx,pcz,budget.deadline);
+                if(!c){if(selector.exhausted)this.blockedDirtySize=this.dirty.size;break;}
+                if(!budget.canStart())break;
                 if(this.meshQueue?.available){
-                    if(!this.meshQueue.canDispatch)break;
-                    this.refreshChunkDecorations(c);
-                    this.dirty.delete(c);
-                    if(!this.meshQueue.dispatch(c,this.snapshotChunk(c))){this.dirty.add(c);break;}
+                    this.refreshChunkDecorations(c);this.dirty.delete(c);
+                    if(!this.meshQueue.dispatch(c,this.snapshotChunk(c))){this.dirty.add(c);selector.invalidate();break;}
                     this.blockedDirtySize=-1;
-                }else{
-                    if(this.meshQueue&&(this.frameMesh>=MAX_MESH_UPLOADS_PER_FRAME||performance.now()-uploadStart>=MESH_UPLOAD_BUDGET_MS))break;
-                    this.meshChunk(c);this.frameMesh++;
-                }
-                this.lastMeshMs+=performance.now()-meshStart;
+                }else{this.meshChunk(c);this.frameMesh++;}
+                selector.invalidate();budget.consume();
             }
         }
+        this.lastMeshMs=performance.now()-meshStart;
+        this.meshPending=this.dirty.size+(this.meshQueue?.pending??0);
     }
 }
 
@@ -3202,6 +3215,12 @@ const WORLD_RAYCAST_ACCESS = {
     getBlock: (x, y, z) => world.getBlock(x, y, z),
     isIgnoredBlock: type => WaterSystem.isBlock(type),
 };
+const meshFrustum=new THREE.Frustum(),meshViewProjection=new THREE.Matrix4(),meshChunkBox=new THREE.Box3();
+function chunkVisibleForMeshing(chunk){
+    const x=chunk.cx*CHUNK_SIZE,z=chunk.cz*CHUNK_SIZE;
+    meshChunkBox.min.set(x,0,z);meshChunkBox.max.set(x+CHUNK_SIZE,(chunk.maxY??WORLD_HEIGHT-1)+1,z+CHUNK_SIZE);
+    return meshFrustum.intersectsBox(meshChunkBox);
+}
 const selectionCenter = new THREE.Vector3(0, -2, 0);
 let currentHit = null;
 const tmpDir = new THREE.Vector3();
@@ -5967,7 +5986,10 @@ function animate() {
         hurtFlash = Math.max(0, hurtFlash - dt * 2);
         hurtEl.style.opacity = GAME_SETTINGS.hurtFlash === 'off' ? '0' : String(hurtFlash);
     }
-    world.update(player.pos.x, player.pos.z, {}, dt);
+    const meshCamera=cameraView==='first'||sleep.active?camera:thirdCamera;
+    meshCamera.updateMatrixWorld();
+    meshFrustum.setFromProjectionMatrix(meshViewProjection.multiplyMatrices(meshCamera.projectionMatrix,meshCamera.matrixWorldInverse));
+    world.update(player.pos.x, player.pos.z, undefined, dt);
     world.placedTorches.update(now);
     // Cama que perdeu o chão (o jogador cavou embaixo dela) desaba: as duas
     // metades somem, cai o item e o renascimento que ela guardava se perde.

@@ -13,6 +13,7 @@
 
 const VERTEX_KEYS = ['positions', 'normals', 'uvs', 'colors', 'torchInfluence', 'furnaceFlame', 'sandConnection'];
 const INDEX_KEYS = ['indices', 'cutoutIndices', 'waterIndices'];
+const SCRATCH_KEYS = [...VERTEX_KEYS, ...INDEX_KEYS];
 
 /** Quantos floats cada buffer de vértice ocupa para `capacity` vértices. */
 export function meshVertexBufferLength(key, capacity) {
@@ -57,7 +58,7 @@ export function acquireMeshScratch(scratch, vertexCapacity, indexCapacity) {
  */
 export function storeMeshScratch(scratch, arrays) {
     if (!arrays) return scratch;
-    for (const key of [...VERTEX_KEYS, ...INDEX_KEYS]) {
+    for (const key of SCRATCH_KEYS) {
         const next = arrays[key];
         if (!next) continue;
         if (!scratch[key] || next.length >= scratch[key].length) scratch[key] = next;
@@ -82,32 +83,42 @@ const GEOMETRY_ATTRIBUTES=Object.freeze([
     ['position','positions',3],['normal','normals',3],['uv','uvs',2],['color','colors',3],
     ['torchInfluence','torchInfluence',1],['furnaceFlame','furnaceFlame',1],['sandConnection','sandConnection',1],
 ]);
+function allocateGeometryBuffer(source,old){
+    let capacity=old&&old.constructor===source.constructor?old.length:source.length;
+    if(capacity<source.length){capacity=Math.max(1,capacity);while(capacity<source.length)capacity*=2;}
+    // A geometria nunca retém view do scratch que será sobrescrito.
+    const array=new source.constructor(capacity);array.set(source);return array;
+}
 /** Mantém atributos e VAO quando a capacidade é suficiente. A cauda não
  * desenhada é excluída dos limites, sem percorrer posições obsoletas. */
 export function updateChunkGeometry(THREE,geometry,result){
     const count=result.indices.length;
-    const reusable=geometry&&GEOMETRY_ATTRIBUTES.every(([name,key])=>{
+    let reusable=Boolean(geometry&&geometry.index&&geometry.index.array.constructor===result.indices.constructor&&geometry.index.array.length>=count);
+    if(reusable)for(const [name,key] of GEOMETRY_ATTRIBUTES){
         const a=geometry.getAttribute(name);
-        return a&&a.array.constructor===result[key].constructor&&a.array.length>=result[key].length;
-    })&&geometry.index&&geometry.index.array.constructor===result.indices.constructor&&geometry.index.array.length>=count;
+        if(!a||a.array.constructor!==result[key].constructor||a.array.length<result[key].length){reusable=false;break;}
+    }
     if(!reusable){
-        geometry?.dispose();geometry=new THREE.BufferGeometry();
+        const previous=geometry;geometry=new THREE.BufferGeometry();
         for(const [name,key,size] of GEOMETRY_ATTRIBUTES){
-            geometry.setAttribute(name,new THREE.BufferAttribute(result[key],size).setUsage(THREE.DynamicDrawUsage));
+            const source=result[key],old=previous?.getAttribute(name)?.array;
+            const attr=new THREE.BufferAttribute(allocateGeometryBuffer(source,old),size).setUsage(THREE.DynamicDrawUsage);
+            attr.count=source.length/size;geometry.setAttribute(name,attr);
         }
-        geometry.setIndex(new THREE.BufferAttribute(result.indices,1).setUsage(THREE.DynamicDrawUsage));
+        const index=new THREE.BufferAttribute(allocateGeometryBuffer(result.indices,previous?.index?.array),1).setUsage(THREE.DynamicDrawUsage);
+        index.count=count;geometry.setIndex(index);previous?.dispose();
     }else{
-        for(const [name,key] of GEOMETRY_ATTRIBUTES){
-            const attr=geometry.getAttribute(name);attr.array.set(result[key]);
-            attr.clearUpdateRanges();attr.addUpdateRange(0,result[key].length);attr.needsUpdate=true;
+        for(const [name,key,size] of GEOMETRY_ATTRIBUTES){
+            const attr=geometry.getAttribute(name),source=result[key];attr.array.set(source);attr.count=source.length/size;
+            attr.clearUpdateRanges();attr.addUpdateRange(0,source.length);attr.needsUpdate=true;
         }
-        geometry.index.array.set(result.indices);
+        geometry.index.array.set(result.indices);geometry.index.count=count;
         geometry.index.clearUpdateRanges();geometry.index.addUpdateRange(0,count);geometry.index.needsUpdate=true;
     }
     geometry.clearGroups();let offset=0;
-    for(const [n,material] of [[result.indexCount,0],[result.cutoutIndexCount,1],[result.waterIndexCount,2]]){
-        if(n){geometry.addGroup(offset,n,material);offset+=n;}
-    }
+    if(result.indexCount){geometry.addGroup(offset,result.indexCount,0);offset+=result.indexCount;}
+    if(result.cutoutIndexCount){geometry.addGroup(offset,result.cutoutIndexCount,1);offset+=result.cutoutIndexCount;}
+    if(result.waterIndexCount)geometry.addGroup(offset,result.waterIndexCount,2);
     geometry.setDrawRange(0,count);
     // Bounding sphere calculada apenas com vértices válidos, mesmo com folga.
     const p=result.positions,box=geometry.boundingBox??=new THREE.Box3(),sphere=geometry.boundingSphere??=new THREE.Sphere();
