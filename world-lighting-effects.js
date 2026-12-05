@@ -1,6 +1,6 @@
 // Temperatura em RGB linear (núcleo #ffcf87, meio #f2994a, borda #a85520).
 // A curva usa o nível interpolado, sem alterar propagação, malhas ou draw calls.
-const WARM_LIGHT_GLSL = `
+export const WARM_LIGHT_GLSL = `
 vec3 voxelWarmLight(float level) {
     float t = clamp(level, 0.0, 1.0);
     vec3 amber = mix(vec3(0.392, 0.091, 0.014), vec3(0.888, 0.319, 0.068), smoothstep(0.0, 0.5, t));

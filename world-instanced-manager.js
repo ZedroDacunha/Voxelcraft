@@ -46,7 +46,7 @@ export class InstancedBlockManager {
         return mesh;
     }
 
-    addInstance(type, position, rotation = null, scale = 1) {
+    addInstance(type, position, rotation = null, scale = 1, color = null) {
         const state = this.#getType(type);
         if (state.count === state.capacity) this.#grow(state);
 
@@ -54,6 +54,14 @@ export class InstancedBlockManager {
         const slot = state.count;
         const matrix = this.#composeMatrix(position, rotation, scale);
         state.mesh.setMatrixAt(slot, matrix);
+        if(color&&!state.mesh.instanceColor){
+            state.mesh.instanceColor=new this.THREE.InstancedBufferAttribute(new Float32Array(state.capacity*3).fill(1),3)
+                .setUsage(this.THREE.DynamicDrawUsage);
+        }
+        if(state.mesh.instanceColor){
+            state.mesh.instanceColor.setXYZ(slot,color?.[0]??1,color?.[1]??1,color?.[2]??1);
+            state.mesh.instanceColor.needsUpdate=true;
+        }
         state.slotInstanceIds[slot] = id;
         state.instanceSlots.set(id, slot);
         state.count++;
@@ -73,6 +81,11 @@ export class InstancedBlockManager {
             const movedMatrix = new this.THREE.Matrix4();
             state.mesh.getMatrixAt(lastSlot, movedMatrix);
             state.mesh.setMatrixAt(slot, movedMatrix);
+            const colors=state.mesh.instanceColor;
+            if(colors){
+                colors.setXYZ(slot,colors.getX(lastSlot),colors.getY(lastSlot),colors.getZ(lastSlot));
+                colors.needsUpdate=true;
+            }
             state.slotInstanceIds[slot] = movedId;
             state.instanceSlots.set(movedId, slot);
         }
@@ -165,6 +178,12 @@ export class InstancedBlockManager {
             nextMesh.setMatrixAt(slot, matrix);
         }
         nextMesh.instanceMatrix.needsUpdate = true;
+        if(oldMesh.instanceColor){
+            nextMesh.instanceColor=new this.THREE.InstancedBufferAttribute(new Float32Array(nextCapacity*3).fill(1),3)
+                .setUsage(this.THREE.DynamicDrawUsage);
+            nextMesh.instanceColor.array.set(oldMesh.instanceColor.array);
+            nextMesh.instanceColor.needsUpdate=true;
+        }
 
         this.scene.remove(oldMesh);
         this.scene.add(nextMesh);

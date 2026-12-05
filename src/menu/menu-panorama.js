@@ -1,4 +1,5 @@
 import { FACES } from '../../world-faces.js';
+import { voxelOcclusionWeight } from '../world/world-lighting.js';
 import { TreeShapes } from '../../world-tree-shapes.js';
 import { ATLAS_UV_PAD_PX, BLOCKS, ID, TILE, atlasUV } from '../../world-catalog.js';
 import { hash2 } from '../../world-math.js';
@@ -118,11 +119,8 @@ const renderOf = entry => (entry ? KINDS[entry.kind].render : null);
  * Peso de oclusão de um vizinho — a mesma escala do jogo: bloco cheio fecha o
  * canto inteiro, folha (recortada) fecha um terço e água/ar não fecham nada.
  */
-const occlusionWeight = entry => {
-    const render = renderOf(entry);
-    if (!entry || render === 'liquid' || render === 'torch') return 0;
-    return render === 'cutout' || render === 'door' ? 0.35 : 1;
-};
+// Panorama não gera capim alto, mas usa exatamente a regra de AO do mundo.
+const occlusionWeight = entry => voxelOcclusionWeight(entry && (KINDS[entry.kind]??(entry.kind==='tallGrass'?BLOCKS[ID.TALL_GRASS]:undefined)));
 
 /**
  * Sombra de um canto de face: 3 vizinhos (dois lados e a quina) encostados

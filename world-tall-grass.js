@@ -25,6 +25,10 @@
  */
 
 import { ASSET_VERSIONS } from './asset-versions.js';
+import { WARM_LIGHT_GLSL } from './world-lighting-effects.js';
+
+// RGB linear: verde vivo sem saturar as folhas mais claras do PNG.
+export const TALL_GRASS_TINT=Object.freeze([0.34,0.65,0.17]);
 
 /**
  * As três alturas de tufo, com a proporção do arquivo (`largura / altura`).
@@ -81,7 +85,12 @@ export function createTallGrassGeometry({ THREE, variant = DEFAULT_VARIANT } = {
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geometry.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
-    geometry.computeVertexNormals();
+    const normals=[],colors=[];
+    for(let vertex=0;vertex<8;vertex++){
+        normals.push(0,1,0);colors.push(...TALL_GRASS_TINT);
+    }
+    geometry.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
+    geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
     return geometry;
 }
 
@@ -115,6 +124,53 @@ export function configureTallGrassTexture(THREE, texture, { maxAnisotropy, mipma
 export function createTallGrassMaterial(THREE, texture, { maxAnisotropy, mipmaps } = {}) {
     configureTallGrassTexture(THREE, texture, { maxAnisotropy, mipmaps });
     return new THREE.MeshLambertMaterial({
-        map: texture, alphaTest: 0.3, transparent: false, depthWrite: true, side: THREE.DoubleSide,
+        map: texture, alphaTest: 0.3, transparent: false, depthWrite: true, side: THREE.DoubleSide, vertexColors:true,
     });
+}
+
+/** O RGB da geometria é a tint; instanceColor transporta céu e bloco em R/G.
+ * Luz por tufo, sem duplicar geometria, materiais ou adicionar draw calls.
+ * O Lambert do Three r160 inverte a normal na face traseira: desfazemos
+ * essa inversão só para vegetação, mantendo a normal vertical dos dois lados.
+ * Deve ser instalado após o vento e antes da seleção. */
+export function configureTallGrassLighting(material) {
+    const compile=material.onBeforeCompile,key=material.customProgramCacheKey();
+    material.customProgramCacheKey=()=>key+'-grass-voxel-light-v1';
+    material.onBeforeCompile=function(shader,renderer){
+        compile.call(this,shader,renderer);
+        shader.uniforms.uGrassTorchTime={value:0};
+        shader.vertexShader=shader.vertexShader.replace('#include <common>',
+            '#include <common>\nvarying float vGrassBlock;\nvarying vec3 vGrassTint;')
+            .replace('#include <color_vertex>',`#include <color_vertex>
+                vGrassBlock=0.0;
+                vGrassTint=color;
+                #ifdef USE_INSTANCING_COLOR
+                    // Não multiplica a tint por canais empacotados de luz.
+                    vColor.rgb=color*(0.18+0.82*instanceColor.r);
+                    vGrassBlock=instanceColor.g;
+                #endif`);
+        shader.fragmentShader=shader.fragmentShader.replace('#include <common>',
+            '#include <common>\nvarying float vGrassBlock;\nvarying vec3 vGrassTint;\nuniform float uGrassTorchTime;\n'+WARM_LIGHT_GLSL)
+            .replace('#include <color_fragment>',`
+                // Conserva detalhe luminoso da arte, inclusive PNG neutro,
+                // e aplica a tint uma vez, em espaço linear.
+                float grassValue=max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b));
+                diffuseColor.rgb=vec3(grassValue);
+                vec3 grassAlbedo=diffuseColor.rgb*vGrassTint;
+                #include <color_fragment>`)
+            .replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>
+                #ifdef DOUBLE_SIDED
+                    normal *= faceDirection;
+                #endif`)
+            .replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+                float grassFlicker=1.0+0.035*sin(uGrassTorchTime*8.7)+0.02*sin(uGrassTorchTime*13.1+1.2);
+                totalEmissiveRadiance += grassAlbedo * (0.86*voxelWarmLight(vGrassBlock*grassFlicker));`);
+        material.userData.grassLightingShader=shader;
+    };
+}
+export function updateTallGrassLighting(materials,time){
+    for(const material of materials){
+        const shader=material.userData.grassLightingShader;
+        if(shader)shader.uniforms.uGrassTorchTime.value=time;
+    }
 }

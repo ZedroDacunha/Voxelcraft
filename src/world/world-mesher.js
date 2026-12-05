@@ -7,7 +7,7 @@ import { FACES,faceNaBordaDaCelula } from '../../world-faces.js';
 import { DEFAULT_BLOCK_FACING,isFrontFace,tileForBlockFace } from '../../world-block-orientation.js';
 import { bedShapes,bedPart,bedColor } from '../../world-bed.js';
 import { NO_SHAPES,doorPartShape,variantTile } from './world-geometry.js';
-import { averageCornerLight } from './world-lighting.js';
+import { averageCornerLight, voxelOcclusionWeight } from './world-lighting.js';
 import { createWaterSystemClass } from '../../world-water.js';
 import { acquireMeshScratch,storeMeshScratch,exactMeshBuffer } from '../../world-mesh-buffers.js';
 
@@ -203,11 +203,7 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
         return nType !== 0 && BLOCKS[nType]?.opaque !== false;
     };
 
-    const ambientOcclusionWeight = type => {
-        if (type === 0 || BLOCKS[type]?.render === 'liquid' || BLOCKS[type]?.render === 'torch') return 0;
-        const render = BLOCKS[type]?.render;
-        return render === 'cutout' || render === 'door' || render === 'bed' ? 0.35 : 1;
-    };
+    const ambientOcclusionWeight = type => type===0?0:voxelOcclusionWeight(BLOCKS[type]);
     const shade = scratch.shade ??= new Float32Array(4);
     const ambientOcclusionAt = (lx, y, lz, face, corner, includeAO = true) => {
         let axisA, axisB;

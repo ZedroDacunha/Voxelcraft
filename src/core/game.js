@@ -168,7 +168,7 @@ import {
     tileForBlockFace,
 } from '../../world-block-orientation.js';
 import {
-    TALL_GRASS_VARIANTS, createTallGrassGeometry, createTallGrassMaterial, tallGrassTextureUrl,
+    TALL_GRASS_VARIANTS, createTallGrassGeometry, createTallGrassMaterial, tallGrassTextureUrl, configureTallGrassLighting, updateTallGrassLighting,
 } from '../../world-tall-grass.js';
 import { gammaForBrightness, installBrightnessToneMapping } from '../../world-brightness.js';
 
@@ -1047,6 +1047,7 @@ class World {
                     }
                     const id = this.decorations.addInstance(
                         type, [wx + 0.5, y, wz + 0.5], [0, rotation, 0], scale,
+                        [(chunk.skyLight?.[idx(lx,y,lz)]??0)/15,(chunk.blockLight?.[idx(lx,y,lz)]??0)/15,1],
                     );
                     instanceIds.push({ type, id });
                 }
@@ -3170,6 +3171,7 @@ function updateGrassWind(dt) {
     windState.time += dt;
     windState.level = windStep(windState.level, windTargetFor(soundEngine.getAmbientLevels()), dt);
     updateWindSway(tallGrassMaterials, windState.time, windState.level);
+    updateTallGrassLighting(tallGrassMaterials,windState.time);
 }
 
 // =====================================================================
@@ -5050,7 +5052,8 @@ async function init() {
     tallGrassMaterial = tallGrassMaterials[1].clone();
     for (const material of tallGrassMaterials) {
         configureWindSway(material, { direction: windDirection });
-        configureBlockSelection(material, selectionCenter);
+        configureTallGrassLighting(material);
+        configureBlockSelection(material, selectionCenter, false, true);
     }
     const grassGeometries = TALL_GRASS_VARIANTS.map((_, variant) => createTallGrassGeometry({ THREE, variant }));
     window.testInstancedMesh = () => testInstancedMesh(THREE, renderer);
@@ -5193,7 +5196,7 @@ async function init() {
         ...breakParticles.warmupMaterials()];
     const heldWarmMaterials=playerLighting.warmupMaterials(commonMaterials);
     const extras = [...warmObjects,...commonMaterials,...heldWarmMaterials,world.chunkMaterial,world.cutoutMaterial,world.water.surfaceMaterial,
-        ...tallGrassMaterials.map(material=>({material,isInstancedMesh:true}))];
+        ...tallGrassMaterials.map((material,i)=>({material,geometry:grassGeometries[i],isInstancedMesh:true,instanceColor:true}))];
     refreshHeldItem();
     const warmItem=ITEMS[heldId];
     playerHeldItem.update(heldId,heldMesh,heldFlameMesh,
