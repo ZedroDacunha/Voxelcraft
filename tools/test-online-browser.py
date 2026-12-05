@@ -118,6 +118,16 @@ async def main():
         assert light["neighbor"] == light["cleared"] == light["baseline"], light
         for base, selected in zip(light["baseline"][:3], light["selected"][:3]):
             assert abs(selected - (base + (255 - base) * 0.10)) <= 1, light
+        grass_light = await host.evaluate("""async () => {
+            const { testGrassLightingRender } = await import("/tools/test-grass-lighting-render.mjs");
+            return await testGrassLightingRender();
+        }""")
+        print("Iluminação do capim:", grass_light)
+        assert grass_light["day"][1] >= 18 and grass_light["day"][1] > grass_light["day"][0] > 0 and grass_light["day"][1] > grass_light["day"][2], grass_light
+        assert grass_light["back"][1] > 0 and abs(grass_light["day"][1] - grass_light["back"][1]) < 5, grass_light
+        assert grass_light["selected"][1] > grass_light["selected"][0] and grass_light["selected"][1] > grass_light["selected"][2], grass_light
+        assert grass_light["dark"][1] < grass_light["day"][1] and grass_light["night"][1] < grass_light["day"][1], grass_light
+        assert grass_light["torch"][0] > grass_light["dark"][0] + 5 and grass_light["torch"][0]/grass_light["torch"][1] > grass_light["day"][0]/grass_light["day"][1], grass_light
         player_light = await host.evaluate("""async () => {
             const { testPlayerTorchRender } = await import('/tools/test-player-torch-render.mjs');
             return testPlayerTorchRender();

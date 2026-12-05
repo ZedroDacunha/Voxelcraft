@@ -16,15 +16,16 @@ function setup() {
         queuedSand: new Set(), sandQueue: [], decorationGeometries: [], decorationMaterials: [],
         decorations: {
             hasType: t => types.has(t), registerType: t => types.add(t),
-            addInstance(type, pos, rot, scale) {
-                active.set(++nextId, { type, pos, rot, scale });
+            addInstance(type, pos, rot, scale, light) {
+                active.set(++nextId, { type, pos, rot, scale, light });
                 return nextId;
             },
             removeInstance(type, id) { assert.equal(active.get(id).type, type); active.delete(id); },
             computeBounds: t => bounds.push(t),
         },
     });
-    const chunk = { cx: 0, cz: 0, data: new Uint8Array(16 * 16 * 64), maxY: 6 };
+    const chunk = { cx: 0, cz: 0, data: new Uint8Array(16 * 16 * 64), maxY: 6,
+        skyLight:new Uint8Array(16*16*64),blockLight:new Uint8Array(16*16*64) };
     return { world, chunk, active, bounds };
 }
 
@@ -54,10 +55,11 @@ test('geração, edição, correção de capim suspenso e remoção da última i
     world.setBlock(3, 2, 2, ID.TALL_GRASS);
     assert.equal(world.sightRevision, revision);
     assert.equal(chunk.tallGrassCount, 1);
+    chunk.skyLight[idx(3,2,2)]=15;chunk.blockLight[idx(3,2,2)]=9;
     world.refreshChunkDecorations(chunk);
     const type = `tall-grass-${Math.min(2, Math.floor(hash2(3, 2, 941) * 3))}@0,0`;
     assert.deepEqual([...active.values()], [{ type, pos: [3.5, 2, 2.5],
-        rot: [0, hash2(2, 3, 919) * Math.PI * 2, 0], scale: 0.45 + hash2(3, 2, 931) * 0.85 }]);
+        rot: [0, hash2(2, 3, 919) * Math.PI * 2, 0], scale: 0.45 + hash2(3, 2, 931) * 0.85, light:[1,.6,1] }]);
     world.setBlock(3, 2, 2, 0);
     assert.equal(world.sightRevision, revision + 1);
     assert.equal(chunk.tallGrassCount, 0);

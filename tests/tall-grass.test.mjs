@@ -157,7 +157,8 @@ test('geometria fechada: 8 vértices, 8 triângulos e nenhum índice solto', () 
     for (const index of geometry.index) {
         assert.ok(index >= 0 && index < 8, 'índice dentro dos vértices');
     }
-    assert.ok(geometry.normalsComputed, 'normais calculadas (material é iluminado)');
+    assert.deepEqual(geometry.attributes.normal.array,Array.from({length:8},()=>[0,1,0]).flat(),'normais verticais em ambas as placas');
+    assert.equal(geometry.attributes.color.count,8);
 });
 
 test('variante fora da lista cai no tufo médio (é o que fica na mão)', () => {
