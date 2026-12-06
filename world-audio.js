@@ -163,7 +163,7 @@ export const SOUND_RECIPES = Object.freeze({
     // discreto, e o de "chegou perto", mais agudo e curto — dois sons diferentes
     // para as duas situações.
     'zombie-groan': Object.freeze({
-        wave:'sawtooth',from:96,to:56,attack:.055,duration:.42,gain:.095,
+        wave:'sawtooth',from:112,to:80,attack:.055,duration:.42,gain:.095,
     }),
     'sheep-bleat': Object.freeze({
         wave: 'sawtooth', from: 320, to: 248, attack: 0.02, duration: 0.18, gain: 0.13,
