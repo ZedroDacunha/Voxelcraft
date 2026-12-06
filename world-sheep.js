@@ -36,6 +36,10 @@ import { getSheepFaceTexture } from './src/textures/sheep-face-textures.js';
 import { getSheepLegTexture } from './src/textures/sheep-leg-textures.js';
 import { groundDustKind } from './world-creature-dust.js';
 import { ID as CATALOG_ID } from './world-catalog.js';
+import { createSheepAI, rememberGrazed, localFootY, safeHeading,
+    coveredAt, findResource, nearestPredator, predatorAlert, advancePredator,
+    nearestAdult, electLeader, separatedHeading, AI_SCAN_MIN, AI_SCAN_MAX,
+    AI_NIGHT, AI_RAIN } from './src/entities/sheep-ai.js';
 
 /** Quantas ovelhas cabem no mundo ao mesmo tempo. */
 export const SHEEP_LIMIT = 6;
@@ -1089,6 +1093,7 @@ export function createSheepSystemClass({
     class SheepSystem extends CreatureBase {
         constructor(world) {
             super(world);
+            this.aiChunkSize = CHUNK_SIZE;
             this.nextSpawnAt = 0;
             this.spawnAttempt = 0;
             this.nextHerd = 1;
@@ -1186,6 +1191,10 @@ export function createSheepSystemClass({
             if(this.entities.includes(entity)) {
                 for(const mat of entity.faceMaterials?.all??[]) mat.dispose();
                 entity.woolMaterial?.dispose();
+            }
+            if(entity.leader && !entity.dying) {
+                const successor=nearestAdult(this.entities,entity);
+                if(successor) successor.leader=true;
             }
             super.removeEntity(entity);
         }
@@ -1346,6 +1355,8 @@ export function createSheepSystemClass({
                 this.world.setBlock(cell.x, gy + 1, cell.z, 0);
             }
             this.queueRegrow(cell.x, gy, cell.z, at);
+            for(const other of this.entities)if(other.herd===entity.herd&&other.ai)
+                rememberGrazed(other.ai,cell.x,gy,cell.z);
             // Tosquiada, cada pastagem adianta o crescimento da lã.
             if (entity.sheared) entity.woolAt -= SHEEP_WOOL_GRAZE_BONUS;
             // Só uma mordida que realmente alterou grama em terra arma o ciclo.
@@ -1489,6 +1500,7 @@ export function createSheepSystemClass({
             const id = this.nextId++;
             this.entities.push({
                 id,
+                ai: createSheepAI(id,at),
                 // O ritmo dela: cada uma anda um pouco mais devagar ou mais rápido.
                 walkSpeed: walkSpeedFor(id),
                 x: spot.x, y, z: spot.z,
@@ -1575,15 +1587,64 @@ export function createSheepSystemClass({
         }
 
         herdLeaderOf(entity) {
-            // Quem está caindo não manda mais no bando.
-            const bando = this.entities.filter(other => other.herd === entity.herd && !other.dying);
-            const achada = bando.find(other => other.leader);
-            if (achada) return achada === entity ? null : achada;
-            bando.sort((a, b) => Number(Boolean(a.isBaby))-Number(Boolean(b.isBaby)) || a.id - b.id);
-            const nova = bando[0];
-            if (!nova) return null;
-            nova.leader = true;
-            return nova === entity ? null : nova;
+            return electLeader(this,entity);
+        }
+
+        // Conserva os relógios de pulo e planeio do kit.
+        moveTo(e,nx,nz) {
+            const ny=localFootY(this,nx,nz,e.y,BLOCKS,Boolean(e.ai?.panic));
+            if(ny===null)return false;
+            if(ny>e.y){e.hopFrom=e.visualY;e.hopTo=ny;e.hopT=0;}
+            else if(ny<e.y){e.glideFrom=e.visualY;e.glideT=0;}
+            e.x=nx;e.z=nz;e.y=ny;return true;
+        }
+
+        scanSheep(e,at,day,rainIntensity,zombies,skyLight,distanceToPlayer) {
+            const ai=e.ai;
+            if(!ai)return;
+            advancePredator(e,at,SHEEP_FLEE_TIME);
+            if(at>=e.fleeUntil)ai.panic=false;
+            if(at<ai.nextScan)return;
+            ai.nextScan=at+AI_SCAN_MIN+hash2(e.id,Math.floor(at*10),913)*(AI_SCAN_MAX-AI_SCAN_MIN);
+            const predator=nearestPredator(e,zombies,SHEEP_VIEW_MIN_DOT);
+            if(predator&&predatorAlert(this,e,at,predator,SHEEP_SCARE_SPREAD,
+                SHEEP_CONTAGION_DELAY_MIN,SHEEP_CONTAGION_DELAY_MAX,hash2)) {
+                cancelSheepInterest(e);
+                e.lastBleatAt=at;
+                onBleat?.({reason:'alert',distance:distanceToPlayer,entity:e});
+            }
+            const leader=this.herdLeaderOf(e);
+            ai.night=day<AI_NIGHT;ai.rain=rainIntensity>AI_RAIN;
+            if(at<e.fleeUntil||at<e.alertUntil||e.curious||e.grazeT!==null)return;
+            if(ai.mode==='shelter'&&!ai.rain){ai.mode='';e.turnAt=at;}
+            if(ai.mode==='forage'&&(at>=ai.deadline||Math.hypot(e.x-ai.goalX,e.z-ai.goalZ)<.45)){
+                ai.mode='';e.grazeAt=Math.min(e.grazeAt,at);
+            }
+            if(e.isBaby)return;
+            if(leader) {
+                if(ai.rain&&leader.ai?.mode==='shelter') {
+                    if(ai.mode!=='follow')e.turnAt=Math.min(e.turnAt,at+(e.id%5)*.09);
+                    ai.mode='follow';
+                } else if(ai.mode==='follow'){ai.mode='';e.turnAt=at;}
+                return;
+            }
+            if(ai.rain) {
+                if(coveredAt(this,e.x,e.y,e.z,BLOCKS,ID)) {
+                    ai.mode='shelter';e.targetX=e.x;e.targetZ=e.z;e.turnAt=at+1;
+                    return;
+                }
+                if(findResource(this,e,'shelter',BLOCKS,ID,skyLight)) {
+                    ai.mode='shelter';e.targetX=ai.goalX;e.targetZ=ai.goalZ;e.turnAt=at+1;
+                    return;
+                }
+            }
+            if(ai.mode==='forage'||ai.mode==='shelter'||!Number.isFinite(e.grazeAt)||e.grazeAt-at>(e.sheared?4:2))return;
+            const reach=SHEEP_GRAZE_REACH*(e.sizeScale??1);
+            const gx=Math.floor(e.x+Math.sin(e.heading)*reach),gz=Math.floor(e.z+Math.cos(e.heading)*reach);
+            if(this.world.getBlock(gx,Math.floor(e.y)-1,gz)===ID.GRASS)return;
+            if(findResource(this,e,'forage',BLOCKS,ID,skyLight)) {
+                ai.mode='forage';ai.deadline=at+16;e.targetX=ai.goalX;e.targetZ=ai.goalZ;e.turnAt=ai.deadline;
+            }
         }
 
         /**
@@ -1594,10 +1655,14 @@ export function createSheepSystemClass({
          * parecer um rebanho em vez de quatro ovelhas por acaso no mesmo campo.
          */
         pickTarget(entity, at) {
-            const leader = entity.leader ? null : this.herdLeaderOf(entity);
+            const leader = this.herdLeaderOf(entity);
+            const ai=entity.ai;
+            if(ai?.mode==='shelter'||ai?.mode==='forage') {
+                entity.turnAt=at+1;return;
+            }
             if (leader) {
                 const distanceToLeader = Math.hypot(leader.x - entity.x, leader.z - entity.z);
-                if (distanceToLeader > SHEEP_FOLLOW_GAP) {
+                if (distanceToLeader > (ai?.night?3:SHEEP_FOLLOW_GAP)||ai?.mode==='follow') {
                     // Ficou para trás: vai para o **seu** lugar em volta da líder
                     // (não para o ponto exato dela, senão o bando vira um monte).
                     const lugar = herdSlotSpot(leader.x, leader.z, entity.id);
@@ -1611,9 +1676,10 @@ export function createSheepSystemClass({
             const target = wanderTargetFor({
                 x: center.x, z: center.z, seed: this.world.seed, id: entity.id, at, hash2,
             });
-            entity.targetX = target.x;
-            entity.targetZ = target.z;
-            entity.turnAt = at + target.duration;
+            const radius=ai?.night ? .35 : 1;
+            entity.targetX = center.x+(target.x-center.x)*radius;
+            entity.targetZ = center.z+(target.z-center.z)*radius;
+            entity.turnAt = at + target.duration*(ai?.night?2.5:1);
         }
 
         /**
@@ -1733,7 +1799,7 @@ export function createSheepSystemClass({
             return { entity: golpe.entity, herd: target.herd, killed: golpe.killed, drops: golpe.drops };
         }
 
-        update(dt, player, active, { day = 1, heldItemId = player?.heldItemId } = {}) {
+        update(dt, player, active, { day = 1, heldItemId = player?.heldItemId, rainIntensity=0, zombies=null, skyLight=null } = {}) {
             if (!active) return;
             const at = now();
             const stepDustQuality=onFootstep?Math.max(0,Number(dustQuality())||0):0;
@@ -1774,6 +1840,7 @@ export function createSheepSystemClass({
                 }
 
                 if(e.isBaby)this.growLamb(e,dt);
+                this.scanSheep(e,at,dayNow,rainIntensity,zombies,skyLight,distanceToPlayer);
                 const mother=e.isBaby?this.adultFor(e):null;
                 // Susto: chegou perto correndo (ou andando rápido) e não está
                 // agachado → ela para, ergue a cabeça e encara. O bando encara
@@ -1846,7 +1913,7 @@ export function createSheepSystemClass({
                         e.grazeT = null;
                         e.grazeAt = at + grazeDelayFor(hash2(e.id, Math.round(at), 733), false);
                     }
-                } else if (!e.curious && at >= e.grazeAt) {
+                } else if (!e.curious && at >= e.grazeAt && e.ai?.mode!=='forage' && e.ai?.mode!=='shelter' && e.ai?.mode!=='follow') {
                     e.grazeT = 0;
                     e.grazeFor = SHEEP_GRAZE_TIME_MIN
                         + hash2(e.id, Math.round(at), 811) * (SHEEP_GRAZE_TIME_MAX - SHEEP_GRAZE_TIME_MIN);
@@ -1913,8 +1980,22 @@ export function createSheepSystemClass({
                     const dx = e.targetX - e.x, dz = e.targetZ - e.z;
                     if (Math.hypot(dx, dz) > SHEEP_ARRIVE) {
                         rumoX = dx; rumoZ = dz;
-                    pressa = e.walkSpeed ?? SHEEP_WANDER_SPEED;
+                    pressa = (e.walkSpeed ?? SHEEP_WANDER_SPEED)*(e.ai?.night ? .55 : 1);
                     }
+                }
+
+                // Sondagem escalonada; a última barreira é moveTo.
+                if(e.ai&&pressa>0&&!e.curious&&!followingMother) {
+                    const wanted=Math.atan2(rumoX,rumoZ);
+                    if(at>=e.ai.steerUntil) {
+                        const separated=fugindo?wanted:separatedHeading(this,e,wanted);
+                        const distance=fugindo?2.5:Math.min(2.5,Math.hypot(e.targetX-e.x,e.targetZ-e.z));
+                        e.ai.steer=safeHeading(this,e,separated,distance,BLOCKS,e.ai.panic);
+                        e.ai.steerUntil=at+AI_SCAN_MIN+(e.id%7)*.02;
+                        if((!Number.isFinite(e.ai.steer)||Math.abs(e.ai.steer-separated)>.01)&&!fugindo)e.turnAt=at;
+                    }
+                    if(Number.isFinite(e.ai.steer)) {rumoX=Math.sin(e.ai.steer);rumoZ=Math.cos(e.ai.steer);}
+                    else pressa=0;
                 }
 
                 // Arranque e freio em rampa, e o passo é dado **no rumo do
@@ -1935,7 +2016,8 @@ export function createSheepSystemClass({
                         // Barrada (água, encosta, buraco): a fuga acaba ali e o
                         // pasto sorteia outro alvo, em vez de empurrar a parede.
                         if (!andou) {
-                            if (fugindo) e.fleeUntil = 0;
+                            if (fugindo && !e.ai?.panic) e.fleeUntil = 0;
+                            else if(e.ai?.panic)e.ai.steerUntil=at;
                             else if (!e.curious) e.turnAt = at;
                         }
                     }
@@ -2014,7 +2096,8 @@ export function createSheepSystemClass({
                     e.ears[orelha].rotation.z = repouso
                         // No golpe, as duas orelhas deitam de vez.
                         - lado * HURT_EAR_FLAT * trancada
-                        + (orelha === vida.earSide ? vida.ear : 0) + lado * chewEar;
+                        + (orelha === vida.earSide ? vida.ear : 0) + lado * chewEar
+                        + (e.ai?.alarmUntil>at&&encarando?lado*.25:0);
                 }
 
                 // Cabeça: balanço curto junto com a passada e, no pasto, o

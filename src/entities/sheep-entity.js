@@ -41,10 +41,11 @@ export function createSheepSystem({
         onBleat: ({ reason, distance, entity }) => {
             const falloff = clamp01(1 - distance / SHEEP_BLEAT_RANGE);
             if (falloff < 0.08) return;
-            const near = reason === 'near';
+            const alert = reason === 'alert';
+            const near = reason === 'near' || alert;
             audio.play(near ? 'sheep-bleat-near' : 'sheep-bleat', {
                 gainScale: falloff * (near ? 0.9 : 0.6),
-                rate: near ? 1.12 : 1,
+                rate: alert ? 1.4 : near ? 1.12 : 1,
                 pitchScale:lambPitchScale(entity),
             });
         },
