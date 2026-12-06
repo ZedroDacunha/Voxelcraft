@@ -5924,7 +5924,8 @@ function updateOnlinePlay(now, dt) {
     body.rotation.y = peerPose.yaw + Math.PI;
 }
 
-const mobFramePlayer={pos:null,vel:null,crouching:false},mofimFrame={night:0},sheepFrame={day:0,heldItemId:0};
+function sheepSkyLight(x,y,z){return readObjectLight(x,y,z)?.sky??0;}
+const mobFramePlayer={pos:null,vel:null,crouching:false},mofimFrame={night:0},sheepFrame={day:0,heldItemId:0,rainIntensity:0,zombies:null,skyLight:sheepSkyLight};
 const zombieFrame={zombiePopulation:null,eyeTarget:null,canSee:null,player:null,now:0,sightRevision:0,dead:false,creative:false,PLAYER_RADIUS};
 const swimFrame={dt:0,feetInWater:false,headInWater:false,onGround:false,gaitAmplitude:0};
 const leavesFrame={player:null,camera:null,wind:0,quality:0,light:0};
@@ -5956,6 +5957,8 @@ function animate() {
         // de 1). Mansa, mas desconfiada: o jogador chegando rápido (e não
         // agachado) faz o bando parar e encarar.
         sheepFrame.day=worldSky.day;sheepFrame.heldItemId=inventory.slots[selectedSlot]?.id??0;
+        sheepFrame.rainIntensity=world.rain?.weather.intensity??0;
+        sheepFrame.zombies=zombiePopulation?.entities??null;
         sheepSystem.update(dt,mobFramePlayer,true,sheepFrame);
         if (zombiePopulation) {
             // A visão, a mira e o passo de cada zumbi concentram-se em
