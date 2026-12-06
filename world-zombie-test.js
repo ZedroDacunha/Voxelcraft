@@ -10,6 +10,7 @@ import { zombiePursuitStep } from './world-zombie-pursuit.js';
 import { zombieFindPath } from './world-zombie-navigation.js';
 import { dyingPoseFor, KNOCK_TIME } from './world-creature-base.js';
 import { KNOCKBACK_DISTANCE } from './world-mob-hit.js';
+import { zombieNavigationYaw, zombieSteering } from './src/entities/zombie-ai.js';
 import { planZombieStep, planZombieDescent, zombieStepPosition, zombieStepVisualY, zombieLandingDip, ZOMBIE_LANDING_TIME } from './world-zombie-step.js';
 
 // Orientação e passada são independentes do relógio de animação e da colisão.
@@ -30,12 +31,36 @@ export function zombieTurnSpeedScale(delta) {
 }
 
 // A busca é plana; subida e descida locais de um bloco exigem espaço e apoio.
-export function createZombieTest({ model, position, canStand, canOccupy = () => false, speed = 0.55, chaseSpeed = 1, onHit = () => {}, onDeathComplete = () => {} }) {
+export function createZombieTest({ model, position, canStand, canOccupy = () => false, speed = 0.55, chaseSpeed = 1, onHit = () => {}, onDeathComplete = () => {}, onHurt = null }) {
     const state = { x: position.x, y: position.y, z: position.z, heading: Math.PI, time: 0, turnTime: 4, attention: 0, noticing: false, attackTime: -1, attackCooldown: 0, hitDone: false, health: 20, dying: false, bodyOffset: 0.9, hurtTime: 0, dieTime: 0, removed: false, jump: null, knock: null, chaseTime: 0,
         targetYaw: PI, patrolYaw: PI, headYaw: 0, headPitch: 0, turnRate: 0, bank: 0, twist: 0,
         moveSpeed: 0, gaitPhase: 0, gaitAmplitude: 0, visualY: position.y, visualStepOffsetY: 0,
         stepPitch: 0, stepImpulse: 0, landingTime: ZOMBIE_LANDING_TIME, landingDip: 0 };
     let route = [], routeGoal = null, retry = 0;
+    const hitBox={min:{x:0,y:0,z:0},max:{x:0,y:0,z:0}};
+    const stepPoint={x:0,y:0,z:0};
+    const notice={distance:0,hasLineOfSight:false,creative:false,dead:false};
+    function tacticalWalk(ai,dt,targetX,targetZ,pace) {
+        const dx=targetX-state.x,dz=targetZ-state.z,dist=Math.hypot(dx,dz);
+        if(dist<.10){state.moveSpeed=0;return false;}
+        const direct=Math.atan2(dx,dz);
+        // Antes de contornar, preserve a subida/descida legítima de um bloco.
+        const probeX=state.x+Math.sin(direct)*.8,probeZ=state.z+Math.cos(direct)*.8;
+        if(!canStand(probeX,state.y,probeZ)&&retry===0) {
+            ai.direction.x=dx;ai.direction.z=dz;
+            const jump=planZombieStep(state,ai.direction,canOccupy,canStand,ai.jumpPlan)||
+                planZombieDescent(state,ai.direction,canOccupy,canStand,ai.jumpPlan);
+            if(jump){state.jump=jump;ai.routeLength=0;retry=.75;return false;}
+        }
+        const yaw=zombieNavigationYaw(ai,state,targetX,targetZ,canStand);
+        if(!Number.isFinite(yaw)){state.moveSpeed=0;return false;}
+        const wanted=pace*zombieTurnSpeedScale(yaw-state.heading);
+        state.moveSpeed=damp(state.moveSpeed,wanted,wanted>state.moveSpeed?7:14,dt);
+        const d=Math.min(dist,state.moveSpeed*dt);
+        const nx=state.x+Math.sin(yaw)*d,nz=state.z+Math.cos(yaw)*d;
+        if(!canStand(nx,state.y,nz)){state.moveSpeed=0;ai.steerUntil=0;return false;}
+        state.x=nx;state.z=nz;return d>1e-6;
+    }
     const pose = { phase: 0, amplitude: 0, bank: 0, twist: 0, headPitch: 0, stepPitch: 0, stepImpulse: 0, landingDip: 0, hurt: 0 };
     function orient(dt, desired, look, pitch, chase, turnBody = true) {
         const previous = state.heading;
@@ -67,7 +92,8 @@ export function createZombieTest({ model, position, canStand, canOccupy = () => 
         pose.bank = state.bank; pose.twist = state.twist; pose.headPitch = state.headPitch;
         pose.stepPitch = state.stepPitch; pose.stepImpulse = state.stepImpulse;
         pose.landingDip = state.landingDip; pose.hurt = clamp(state.hurtTime / .22, 0, 1);
-        model.animate(state.time, walking, state.attention, state.headYaw, state.attackTime, state.chaseTime, pose);
+        const attackPose=state.attackTime>=0?state.attackTime:state.doorAttackTime??-1;
+        model.animate(state.time, walking, state.attention, state.headYaw, attackPose, state.chaseTime, pose);
     }
     model.root.position.set(state.x, state.y, state.z);
     model.root.rotation.y = state.heading;
@@ -85,6 +111,7 @@ export function createZombieTest({ model, position, canStand, canOccupy = () => 
                 if (distance > 1e-6) state.knock = { x: dx / distance, z: dz / distance, elapsed: 0 };
             }
             model.setHurt?.(true);
+            if(!state.dying&&from)onHurt?.(state,from);
             return { entity: state, killed: state.dying };
         },
         update(dt, player = null) {
@@ -119,7 +146,7 @@ export function createZombieTest({ model, position, canStand, canOccupy = () => 
             }
             if (state.jump) {
                 const jump = state.jump, nextTime = Math.min(.65, jump.time + dt);
-                const next = zombieStepPosition(jump, nextTime / .65);
+                const next = zombieStepPosition(jump, nextTime / .65, stepPoint);
                 if (!canOccupy(next.x, next.y, next.z) || (nextTime >= .65 && !canStand(next.x, next.y, next.z))) {
                     // Se o cenário mudou, só volta quando a origem ainda é segura.
                     if (canStand(jump.from.x, jump.from.y, jump.from.z)) {
@@ -149,15 +176,18 @@ export function createZombieTest({ model, position, canStand, canOccupy = () => 
             const dx = validTarget ? player.x - state.x : 0;
             const dz = validTarget ? player.z - state.z : 0;
             const distance = validTarget ? Math.hypot(dx, player.y - (state.y + 1.55), dz) : Infinity;
-            state.noticing = !!validTarget && zombieNoticesPlayer({ distance, hasLineOfSight: player.hasLineOfSight,
-                creative: player.creative, dead: player.dead });
+            const tactical=player?.tactical;
+            state.doorAttackTime=tactical?.knocking&&tactical.doorPhase>=0?.25+tactical.doorPhase*2.5:-1;
+            notice.distance=distance;notice.hasLineOfSight=player?.hasLineOfSight;
+            notice.creative=player?.creative;notice.dead=player?.dead;
+            state.noticing=!!validTarget&&zombieNoticesPlayer(notice);
             state.attention = Math.max(0, Math.min(1, state.attention + dt * (state.noticing ? 1 : -1) / 1.5));
-            const bounds = (x, y, z, radius, height) => ({ min: { x: x - radius, y, z: z - radius }, max: { x: x + radius, y: y + height, z: z + radius } });
-            const inReach = state.noticing && player.box && zombieAttackInReach(
-                bounds(state.x, state.y, state.z, .3, 1.8), player.box, player.hasLineOfSight);
+            hitBox.min.x=state.x-.3;hitBox.min.y=state.y;hitBox.min.z=state.z-.3;
+            hitBox.max.x=state.x+.3;hitBox.max.y=state.y+1.8;hitBox.max.z=state.z+.3;
+            const inReach=state.noticing&&player.box&&zombieAttackInReach(hitBox,player.box,player.hasLineOfSight);
             let walking = false, desiredYaw = state.patrolYaw, lookYaw = state.patrolYaw, lookPitch = 0, speedTarget = 0;
             retry = Math.max(0, retry - dt);
-            if (!state.noticing) { state.attackTime = -1; route = []; routeGoal = null; }
+            if (!state.noticing) { state.attackTime = -1; route.length=0; routeGoal = null; }
             if (state.noticing) {
                 desiredYaw = lookYaw = Math.atan2(dx, dz);
                 lookPitch = -Math.atan2(player.y - (state.visualY + 1.55), Math.max(.1, Math.hypot(dx, dz)));
@@ -173,6 +203,9 @@ export function createZombieTest({ model, position, canStand, canOccupy = () => 
                     } else if (inReach && state.attackCooldown <= 0) {
                         state.attackTime = 0; state.hitDone = false;
                         state.attackCooldown = ZOMBIE_ATTACK_INTERVAL;
+                    } else if (!inReach && tactical) {
+                        if(!tactical.knocking)walking=tacticalWalk(tactical,dt,tactical.flankX,tactical.flankZ,chaseSpeed);
+                        if(walking)desiredYaw=Math.atan2(state.x-oldX,state.z-oldZ);
                     } else if (!inReach) {
                         const goalKey = `${Math.floor(player.x)},${Math.floor(player.z)}`;
                         if (routeGoal && routeGoal !== goalKey) { route = []; routeGoal = null; }
@@ -219,11 +252,27 @@ export function createZombieTest({ model, position, canStand, canOccupy = () => 
                         }
                     }
                 }
+            } else if(tactical?.knocking) {
+                desiredYaw=lookYaw=Math.atan2(tactical.door.x+.5-state.x,tactical.door.z+.5-state.z);
+            } else if(tactical?.mode==='searching') {
+                desiredYaw=tactical.heading;lookYaw=desiredYaw+Math.sin((tactical.searchUntil-state.time)*3)*.8;
+            } else if(tactical?.mode==='seekingShade'&&!tactical.move) {
+                desiredYaw=state.heading;lookYaw=state.heading+Math.sin(state.time*.9)*.35;
+            } else if(tactical?.move) {
+                desiredYaw=lookYaw=Math.atan2(tactical.goalX-state.x,tactical.goalZ-state.z);
+                walking=tacticalWalk(tactical,dt,tactical.goalX,tactical.goalZ,
+                    tactical.mode==='hunting'?chaseSpeed:speed*.9);
+                if(walking)desiredYaw=Math.atan2(state.x-oldX,state.z-oldZ);
             } else if (state.attention === 0) {
                 state.turnTime -= dt;
                 if (state.turnTime <= 0) {
                     state.patrolYaw = zombieWrapAngle(state.patrolYaw + PI / 2);
                     state.turnTime = 4;
+                }
+                if(tactical&&state.time>=tactical.steerUntil) {
+                    tactical.steerUntil=state.time+.35+(tactical.id%5)*.02;
+                    const safe=zombieSteering(state,state.patrolYaw,1.5,canStand,tactical.id);
+                    if(Number.isFinite(safe))state.patrolYaw=safe;
                 }
                 desiredYaw = lookYaw = state.patrolYaw;
                 speedTarget = speed * zombieTurnSpeedScale(desiredYaw - state.heading);
