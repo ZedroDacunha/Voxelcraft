@@ -38,3 +38,7 @@ A ovelha já tinha comportamento social, pastagem, percepção visual e fuga. O 
 ## Validação
 
 A versão isolada do pacote passou nos cinco testes unitários. A publicação na branch de feature foi autorizada antes da validação integrada. Executar `npm run stamp`, `npm run check` e `npm test` na raiz; compatibilidade com a suíte anterior e medição de FPS em WebGL permanecem pendentes. Não mesclar à main antes de validar.
+
+### Primeira execução da CI e correção
+
+A CI inicial do PR #280 passou no teste multiplayer em dois navegadores e em 1665/1667 testes Node. Duas regressões em `sheep.test.mjs`: um alvo bloqueado permitia deslocamento lateral imediato e o cache de direção social interferia no alerta ao jogador. A correção invalida o cache quando muda o destino ou o estado de fuga, verifica o rumo original antes da repulsão, interrompe o passo ao rejeitar um alvo e adia o desvio para a próxima decisão. O atraso de reação conserva o rumo original. Os testes existentes permanecem inalterados; nova execução da CI necessária.

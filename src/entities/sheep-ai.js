@@ -10,7 +10,8 @@ export function createSheepAI(id, at) {
     return { nextScan: at + (id % 11) * .037, mode: '', goalX: 0, goalZ: 0,
         deadline: 0, fleeAt: Infinity, threat: { x: 0, z: 0 }, alarmUntil: 0,
         recentlyGrazedCoords: new Int32Array(18), memoryCount: 0, memoryNext: 0,
-        steer: 0, steerUntil: 0, night: false, rain: false, panic: false };
+        steer: 0, steerUntil: 0, steerTargetX: NaN, steerTargetZ: NaN,
+        steerFleeing: false, detourHeading: NaN, night: false, rain: false, panic: false };
 }
 export function rememberGrazed(ai, x, y, z) {
     const i=ai.memoryNext*3, a=ai.recentlyGrazedCoords;

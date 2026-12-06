@@ -36,7 +36,7 @@ import { getSheepFaceTexture } from './src/textures/sheep-face-textures.js';
 import { getSheepLegTexture } from './src/textures/sheep-leg-textures.js';
 import { groundDustKind } from './world-creature-dust.js';
 import { ID as CATALOG_ID } from './world-catalog.js';
-import { createSheepAI, rememberGrazed, localFootY, safeHeading,
+import { createSheepAI, rememberGrazed, localFootY, safeDirection, safeHeading,
     coveredAt, findResource, nearestPredator, predatorAlert, advancePredator,
     nearestAdult, electLeader, separatedHeading, AI_SCAN_MIN, AI_SCAN_MAX,
     AI_NIGHT, AI_RAIN } from './src/entities/sheep-ai.js';
@@ -1657,6 +1657,17 @@ export function createSheepSystemClass({
         pickTarget(entity, at) {
             const leader = this.herdLeaderOf(entity);
             const ai=entity.ai;
+            // O desvio é escolhido no quadro anterior, mas só começa a
+            // valer no próximo: abortar o destino inseguro não desloca o corpo.
+            if(ai && Number.isFinite(ai.detourHeading)) {
+                const heading=ai.detourHeading;
+                ai.detourHeading=NaN;
+                entity.targetX=entity.x+Math.sin(heading)*2.5;
+                entity.targetZ=entity.z+Math.cos(heading)*2.5;
+                entity.turnAt=at+2;
+                ai.steerUntil=at;
+                return;
+            }
             if(ai?.mode==='shelter'||ai?.mode==='forage') {
                 entity.turnAt=at+1;return;
             }
@@ -1984,18 +1995,39 @@ export function createSheepSystemClass({
                     }
                 }
 
-                // Sondagem escalonada; a última barreira é moveTo.
+                // Alerta tem prioridade sobre a navegação social. Durante o
+                // atraso da reação, mantenha o rumo original (sem repulsão).
+                // Um novo alvo invalida o cache, mesmo dentro do intervalo.
                 if(e.ai&&pressa>0&&!e.curious&&!followingMother) {
+                    const ai=e.ai;
                     const wanted=Math.atan2(rumoX,rumoZ);
-                    if(at>=e.ai.steerUntil) {
-                        const separated=fugindo?wanted:separatedHeading(this,e,wanted);
-                        const distance=fugindo?2.5:Math.min(2.5,Math.hypot(e.targetX-e.x,e.targetZ-e.z));
-                        e.ai.steer=safeHeading(this,e,separated,distance,BLOCKS,e.ai.panic);
-                        e.ai.steerUntil=at+AI_SCAN_MIN+(e.id%7)*.02;
-                        if((!Number.isFinite(e.ai.steer)||Math.abs(e.ai.steer-separated)>.01)&&!fugindo)e.turnAt=at;
+                    if(!fugindo && at<e.alertUntil) {
+                        ai.steerUntil=at;ai.detourHeading=NaN;
+                    } else {
+                        if(at>=ai.steerUntil||ai.steerTargetX!==e.targetX||
+                            ai.steerTargetZ!==e.targetZ||ai.steerFleeing!==fugindo) {
+                            const distance=fugindo?2.5:Math.min(2.5,Math.hypot(e.targetX-e.x,e.targetZ-e.z));
+                            ai.steerTargetX=e.targetX;ai.steerTargetZ=e.targetZ;ai.steerFleeing=fugindo;
+                            ai.steerUntil=at+AI_SCAN_MIN+(e.id%7)*.02;
+                            // Teste o destino real antes da separação. Repulsão
+                            // não pode mascarar um caminho que já está bloqueado.
+                            if(!fugindo&&!safeDirection(this,e,wanted,distance,BLOCKS)) {
+                                ai.detourHeading=safeHeading(this,e,wanted,2.5,BLOCKS);
+                                ai.steer=NaN;ai.mode='';e.turnAt=at;
+                            } else {
+                                const separated=fugindo?wanted:separatedHeading(this,e,wanted);
+                                ai.steer=safeHeading(this,e,separated,distance,BLOCKS,ai.panic);
+                                if(!Number.isFinite(ai.steer)&&!fugindo)e.turnAt=at;
+                            }
+                        }
+                        if(Number.isFinite(ai.steer)) {
+                            rumoX=Math.sin(ai.steer);rumoZ=Math.cos(ai.steer);
+                        } else {
+                            // Freio de segurança: não deslizar na direção antiga
+                            // após rejeitar um destino (nem em quadros longos).
+                            pressa=0;e.speed=0;
+                        }
                     }
-                    if(Number.isFinite(e.ai.steer)) {rumoX=Math.sin(e.ai.steer);rumoZ=Math.cos(e.ai.steer);}
-                    else pressa=0;
                 }
 
                 // Arranque e freio em rampa, e o passo é dado **no rumo do
