@@ -222,14 +222,14 @@ export function movePlayerAxis(world, pos, axis, amount, height, radius = PLAYER
     for (let i = 0; i < steps; i++) {
         const from = pos[axis],ox=pos.x,oy=pos.y,oz=pos.z;
         pos[axis] = from + step;
-        const blocked=collidesInWorld(world,pos.x,pos.y,pos.z,height,radius);
+        const destinationBlocked=collidesInWorld(world,pos.x,pos.y,pos.z,height,radius);
         const descending=axis==='y'&&step<0;
         if(descending&&collidesInWorld(world,ox,oy,oz,height,radius)){
             pos[axis]=from;return true;
         }
-        if(blocked&&canEscapeOverlap(world,ox,oy,oz,pos.x,pos.y,pos.z,height,radius,radius,axis)&&
+        if(destinationBlocked&&canEscapeOverlap(world,ox,oy,oz,pos.x,pos.y,pos.z,height,radius,radius,axis)&&
             (!guard||hasGroundSupport(world,pos,height,radius)))continue;
-        if (!blocked) {
+        if (!destinationBlocked) {
             if (!guard || hasGroundSupport(world, pos, height, radius)) continue;
             // Andou para fora do chão: volta até a última posição apoiada.
             let safe = from, beyond = pos[axis];
