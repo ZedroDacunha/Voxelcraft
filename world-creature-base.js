@@ -219,7 +219,16 @@ export function createCreatureBaseClass({
             // Sem interseção de cabeça nem pouso recente, conserva o
             // planejador de degraus/voo da espécie.
             const head=this.headBuried(e,b);
-            if(!e.granularAffected&&!head){e.suffocationTimer=0;return false;}
+            if(!e.granularAffected){
+                // O rig antigo antecipa a cabeça na direção do passo. Tocar
+                // o topo de um degrau caminhável não é soterramento: o
+                // planejador da espécie ainda vai executar o arco de subida.
+                const surface=head?this.surfaceAt(b.x+Math.sin(e.heading??0)*b.forward,
+                    b.z+Math.cos(e.heading??0)*b.forward):null;
+                if(!head||(surface!==null&&Math.abs(surface-e.y)<=CREATURE_STEP_UP)){
+                    e.suffocationTimer=0;return false;
+                }
+            }
             if(!collidesAABB(this.world,b.x,b.y,b.z,b.height,b.hx,b.hz)){
                 e.suffocationTimer=0;return false;
             }
@@ -248,7 +257,10 @@ export function createCreatureBaseClass({
             if(dz&&canSweepAABB(this.world,b.x,b.y,b.z,'z',dz,b.height,b.hx,b.hz)){
                 b.z=nz;moved=true;
             }
-            if(moved){e.granularAffected=true;this.applyGranularBody(e,b);}
+            if(moved){
+                if(e.granularAffected)this.applyGranularBody(e,b);
+                else {e.x=b.x;e.z=b.z;}
+            }
             return moved;
         }
 
