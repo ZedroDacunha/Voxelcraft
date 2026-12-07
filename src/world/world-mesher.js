@@ -94,12 +94,13 @@ export function extractChunkMeshSnapshot(chunk,getChunk,{getFacing=()=>DEFAULT_B
 const SNAPSHOT_KEYS=['voxels','sky','light','states'];
 const RESULT_KEYS=['positions','normals','uvs','colors','torchInfluence','furnaceFlame','sandConnection','indices'];
 function transferBuffers(packet,keys){
-    const list=[];
+    const transferSet=new Set();
     for(const key of keys){
         const buffer=packet?.[key]?.buffer;
-        if(buffer instanceof ArrayBuffer&&buffer.byteLength>0&&!list.includes(buffer))list.push(buffer);
+        // SharedArrayBuffer não é transferível; vazio/destacado não entra.
+        if(buffer instanceof ArrayBuffer&&buffer.byteLength>0)transferSet.add(buffer);
     }
-    return list;
+    return [...transferSet];
 }
 export function meshSnapshotTransfers(snapshot){return transferBuffers(snapshot,SNAPSHOT_KEYS);}
 export function meshResultTransfers(result){return transferBuffers(result,RESULT_KEYS);}

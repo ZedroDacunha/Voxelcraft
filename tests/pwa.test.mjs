@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 
 import {
     PWA_MANIFEST_PATH,
@@ -301,4 +302,23 @@ test('pool e worker do mesher entram na casca e no importmap',()=>{
         assert.ok(worker.includes("'./"+file+"'"));
         assert.ok(html.includes('./'+file+'?v='));
     }
+});
+
+test('todo worker e seus imports transitivos têm pré-cache explícito sem query', () => {
+    const start = worker.indexOf('const MINIMUM_SHELL = [');
+    const listed = new Set([...worker.slice(start, worker.indexOf('];', start)).matchAll(/'([^']+)'/g)]
+        .map(match => match[1]));
+    const workers = localModules().filter(file => file.endsWith('-worker.js'));
+    assert.ok(workers.length >= 3);
+    const visited = new Set();
+    function visit(file) {
+        if (visited.has(file)) return;
+        visited.add(file);
+        assert.ok(listed.has('./' + file), file + ': falta URL explícita na casca offline');
+        // Os workers de módulo não recebem o importmap da página.
+        for (const match of read(file).matchAll(/(?:from\s+|import\s*(?:\(\s*)?)['"](\.[^'"]+)['"]/g)) {
+            visit(path.posix.normalize(path.posix.join(path.posix.dirname(file), match[1])));
+        }
+    }
+    for (const file of workers) visit(file);
 });
