@@ -39,7 +39,7 @@ import { createSoundEngine } from '../audio/sound-engine.js';
 import { createHaptics } from '../audio/haptics.js';
 import { createCreatureSystem } from '../entities/creature-entity.js';
 import { createSheepSystem } from '../entities/sheep-entity.js';
-import { createZombieVisibilitySystem, createZombiePopulationSystem, updateZombiePopulation } from '../entities/zombie-entity.js';
+import { createZombieVisibilitySystem, createZombiePopulationSystem, updateZombiePopulation, alertZombieBySound } from '../entities/zombie-entity.js';
 import { createMesher, configureSandConnection } from '../world/world-mesher-render.js';
 import { createMesherPool } from '../world/world-mesher-pool.js';
 import { sandConnectionMaskAt, extractChunkMeshSnapshot, buildChunkMeshBuffers, markChunkDirty, createDirtyMeshSelector, createMeshFrameBudget, MAX_MESH_UPLOADS_PER_FRAME, MESH_UPLOAD_BUDGET_MS } from '../world/world-mesher.js';
@@ -1429,6 +1429,7 @@ function toggleWoodDoor(hit) {
     }
     // Só chega aqui se a porta realmente mudou de estado (as recusas saem antes).
     audio.play(open ? 'door-open' : 'door-close', { rate: stepPitch() });
+    if(!isCreative())alertZombieBySound(zombiePopulation,hit.x+.5,hit.y+.5,hit.z+.5,'door');
     startPunch(handAnim);
     return true;
 }
@@ -1774,6 +1775,7 @@ function breakBlock(x, y, z) {
     // iguais seguidos soam como um clique repetido.
     const breakSound = materialSoundName(type, 'break');
     if (breakSound) audio.play(breakSound, { rate: stepPitch() });
+    if(!isCreative())alertZombieBySound(zombiePopulation,x+.5,y+.5,z+.5,'break');
     haptic('break');
 }
 
@@ -5163,6 +5165,14 @@ async function init() {
         zombiePopulation = createZombiePopulationSystem({
             THREE, scene, world, ID, BLOCKS, CHUNK_SIZE, WORLD_HEIGHT,
             floorDiv, idx, WaterSystem, collidesInWorld, takeDamage,
+            onGroan:(s,kind)=>{
+                const gain=Math.max(0,1-Math.hypot(s.x-player.pos.x,s.y-player.pos.y,s.z-player.pos.z)/18);
+                if(gain>.05)audio.play('zombie-groan',{gainScale:gain*(kind==='horde'?1:.55),rate:kind==='horde'?.92:.75});
+            },
+            onDoorKnock:(x,y,z)=>{
+                const gain=Math.max(0,1-Math.hypot(x-player.pos.x,y-player.pos.y,z-player.pos.z)/16);
+                if(gain>.05)audio.play('hit-wood',{gainScale:gain,rate:.86});
+            },
         });
         // URL especial continua permitindo um exemplar perto para inspeção.
         if (urlParams.get('zumbiTeste') === '1') {
@@ -5490,6 +5500,7 @@ async function init() {
             startPunch(handAnim);
             const placeSound = materialSoundName(placedType, 'place');
             if (placeSound) audio.play(placeSound, { rate: stepPitch() });
+            if(!isCreative())alertZombieBySound(zombiePopulation,px+.5,py+.5,pz+.5,'place');
             haptic('place');
         } else if (placedType === ID.WOOD_DOOR_BOTTOM) {
             showToast('A porta precisa de apoio sólido e de dois blocos livres');
@@ -5926,7 +5937,7 @@ function updateOnlinePlay(now, dt) {
 
 function sheepSkyLight(x,y,z){return readObjectLight(x,y,z)?.sky??0;}
 const mobFramePlayer={pos:null,vel:null,crouching:false},mofimFrame={night:0},sheepFrame={day:0,heldItemId:0,rainIntensity:0,zombies:null,skyLight:sheepSkyLight};
-const zombieFrame={zombiePopulation:null,eyeTarget:null,canSee:null,player:null,now:0,sightRevision:0,dead:false,creative:false,PLAYER_RADIUS};
+const zombieFrame={zombiePopulation:null,eyeTarget:null,canSee:null,player:null,now:0,sightRevision:0,dead:false,creative:false,PLAYER_RADIUS,crouching:false,running:false,torch:false,light:15,sheep:null};
 const swimFrame={dt:0,feetInWater:false,headInWater:false,onGround:false,gaitAmplitude:0};
 const leavesFrame={player:null,camera:null,wind:0,quality:0,light:0};
 const adaptFrame={lockScale:false};
@@ -5966,6 +5977,12 @@ function animate() {
             zombieFrame.zombiePopulation=zombiePopulation;zombieFrame.eyeTarget=zombieVisibility.eyeTarget;
             zombieFrame.canSee=zombieVisibility.canSee;zombieFrame.player=player;zombieFrame.now=now;
             zombieFrame.sightRevision=world.sightRevision;zombieFrame.dead=dead;zombieFrame.creative=isCreative();
+            zombieFrame.crouching=isCrouching;
+            zombieFrame.running=isSprinting&&!isCrouching&&player.onGround&&Math.hypot(player.vel.x,player.vel.z)>2.2;
+            zombieFrame.torch=inventory.slots[selectedSlot]?.id===ID.TORCH;
+            const light=readObjectLight(Math.floor(player.pos.x),Math.floor(player.pos.y+player.eye),Math.floor(player.pos.z));
+            zombieFrame.light=Math.max(light?.block??0,(light?.sky??0)*worldSky.day);
+            zombieFrame.sheep=sheepSystem.entities;
             updateZombiePopulation(zombieFrame,dt,worldSky.day,spawnZombies);
         }
         updateCreatureLightsFromVoxels();

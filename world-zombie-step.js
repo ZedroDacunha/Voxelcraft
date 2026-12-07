@@ -1,45 +1,56 @@
 // Planeja uma subida vertical e depois horizontal de até um bloco. As amostras
 // incluem o corpo inteiro; canOccupy e canStand são fornecidos pelo mundo.
-export function planZombieStep(position, direction, canOccupy, canStand) {
+function writeStep(out,position,x,y,z,descending) {
+    const step=out??{from:{},to:{}};
+    step.from.x=position.x;step.from.y=position.y;step.from.z=position.z;
+    step.to.x=x;step.to.y=y;step.to.z=z;step.time=0;
+    if(descending||out)step.descending=descending;
+    return step;
+}
+export function planZombieStep(position, direction, canOccupy, canStand, out=null) {
     if (!position || !direction || typeof canOccupy !== 'function' || typeof canStand !== 'function' ||
-        ![position.x, position.y, position.z, direction.x, direction.z].every(Number.isFinite)) return null;
+        !Number.isFinite(position.x)||!Number.isFinite(position.y)||!Number.isFinite(position.z)||
+        !Number.isFinite(direction.x)||!Number.isFinite(direction.z)) return null;
     const length = Math.hypot(direction.x, direction.z);
     if (length < 1e-6) return null;
     const dx = direction.x / length, dz = direction.z / length;
-    const target = { x: position.x + dx * .8, y: position.y + 1, z: position.z + dz * .8 };
-    if (!canStand(target.x, target.y, target.z)) return null;
+    const tx=position.x+dx*.8,ty=position.y+1,tz=position.z+dz*.8;
+    if(!canStand(tx,ty,tz))return null;
     // Subida primeiro, sem subir através de teto; depois move sobre a borda.
     for (let i = 1; i <= 8; i++) {
         if (!canOccupy(position.x, position.y + i / 8, position.z)) return null;
-        if (!canOccupy(position.x + dx * .8 * i / 8, target.y, position.z + dz * .8 * i / 8)) return null;
+        if (!canOccupy(position.x + dx * .8 * i / 8, ty, position.z + dz * .8 * i / 8)) return null;
     }
-    return { from: { x: position.x, y: position.y, z: position.z }, to: target, time: 0 };
+    return writeStep(out,position,tx,ty,tz,false);
 }
 
 // Sai da borda na altura atual e só então desce até apoio um bloco abaixo.
-export function planZombieDescent(position, direction, canOccupy, canStand) {
+export function planZombieDescent(position, direction, canOccupy, canStand, out=null) {
     if (!position || !direction || typeof canOccupy !== 'function' || typeof canStand !== 'function' ||
-        ![position.x, position.y, position.z, direction.x, direction.z].every(Number.isFinite)) return null;
+        !Number.isFinite(position.x)||!Number.isFinite(position.y)||!Number.isFinite(position.z)||
+        !Number.isFinite(direction.x)||!Number.isFinite(direction.z)) return null;
     const length = Math.hypot(direction.x, direction.z);
     if (length < 1e-6) return null;
     const dx = direction.x / length, dz = direction.z / length;
-    const target = { x: position.x + dx * .8, y: position.y - 1, z: position.z + dz * .8 };
-    if (!canStand(target.x, target.y, target.z)) return null;
+    const tx=position.x+dx*.8,ty=position.y-1,tz=position.z+dz*.8;
+    if(!canStand(tx,ty,tz))return null;
     for (let i = 1; i <= 8; i++) {
         if (!canOccupy(position.x + dx * .8 * i / 8, position.y, position.z + dz * .8 * i / 8)) return null;
-        if (!canOccupy(target.x, position.y - i / 8, target.z)) return null;
+        if (!canOccupy(tx, position.y - i / 8, tz)) return null;
     }
-    return { from: { x: position.x, y: position.y, z: position.z }, to: target, time: 0, descending: true };
+    return writeStep(out,position,tx,ty,tz,true);
 }
 
-export function zombieStepPosition(step, progress) {
+export function zombieStepPosition(step, progress, out=null) {
     const p = Math.max(0, Math.min(1, progress));
-    if (p === 1) return { ...step.to };
+    const result=out??{};
+    if(p===1){result.x=step.to.x;result.y=step.to.y;result.z=step.to.z;return result;}
     const vertical = step.descending ? Math.max(0, (p - .55) / .45) : Math.min(1, p / .45);
     const forward = step.descending ? Math.min(1, p / .55) : Math.max(0, (p - .45) / .55);
-    return { x: step.from.x + (step.to.x - step.from.x) * forward,
-        y: step.from.y + (step.to.y - step.from.y) * vertical,
-        z: step.from.z + (step.to.z - step.from.z) * forward };
+    result.x=step.from.x+(step.to.x-step.from.x)*forward;
+    result.y=step.from.y+(step.to.y-step.from.y)*vertical;
+    result.z=step.from.z+(step.to.z-step.from.z)*forward;
+    return result;
 }
 
 // Curvas visuais não modificam o trajeto físico validado pelo planejador.

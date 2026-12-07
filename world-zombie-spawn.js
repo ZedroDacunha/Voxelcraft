@@ -42,7 +42,8 @@ export function createZombiePopulation({ spawnCandidate, createZombie, removeZom
         },
         update(dt, player, day, { spawn = true } = {}) {
             if (!Number.isFinite(dt) || dt <= 0) return;
-            for (const entity of [...entities]) {
+            for(let i=entities.length-1;i>=0;i--) {
+                const entity=entities[i];
                 if (!entity.state.dying && Math.hypot(entity.state.x - player.x, entity.state.y - player.y, entity.state.z - player.z) > ZOMBIE_DESPAWN_DISTANCE) this.remove(entity);
             }
             if (!spawn || entities.length >= limit) return;
