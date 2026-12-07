@@ -51,3 +51,19 @@ export class Inventory {
         return true;
     }
 }
+
+/** Projeção do cursor e da grade de craft no formato de save já existente.
+ * Não modifica nenhuma pilha viva. O que não cabe volta como drop recuperável. */
+export function snapshotInventoryWithTransientStacks(slots, extras, drops, pos, ttl) {
+    if (!extras.some(Boolean)) return { inventory: slots, drops };
+    const copy = new Inventory(slots.length);
+    copy.slots = slots.map(stack => stack ? { ...stack } : null);
+    const overflow = [];
+    for (const stack of extras) {
+        if (!stack) continue;
+        const count = copy.add(stack.id, stack.count, 0, copy.slots.length, stack.damage || 0);
+        if (count > 0) overflow.push({ id: stack.id, count, damage: stack.damage || 0,
+            pos: { x: pos.x, y: pos.y, z: pos.z }, age: 0, ttl });
+    }
+    return { inventory: copy.slots, drops: overflow.length ? [...drops, ...overflow] : drops };
+}

@@ -26,6 +26,7 @@ A limpeza de input dependia de alguns caminhos de UI e do unlock indireto, sem l
 - Revisões sujas e confirmadas distinguem mudanças de gravações já concluídas. Flush cancela debounce/retry, usa o build que assenta areia/cascalho e mantém lease até commit; hidden antecipa a escrita, pagehide força fallback local quando necessário. BFCache mantém a sessão. Listeners são removidos no encerramento.
 - Cota: escrita protegida por lease tenta uma vez após excluir exclusivamente o backup rotativo do próprio mundo quando o principal é conhecido como válido; nunca exclui principal, importação, rejeitado ou outro mundo. Se persistir, alerta recomenda exportar ou apagar mundos antigos.
 - O fechamento abrupto do processo do navegador não pode garantir a conclusão de IndexedDB; o flush é best effort e começa em hidden, antes do pagehide.
+- O snapshot também devolve itens do cursor e da grade de craft para o inventário serializado, convertendo excedentes em drops recuperáveis sem modificar a sessão viva. Antes de concluir o carregamento, o lifecycle não grava um mundo parcialmente inicializado.
 - Cache v57 e regressões automatizadas.
 
 ## Regra de Evolução para a IA

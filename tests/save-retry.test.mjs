@@ -444,3 +444,20 @@ test('cota persistente Firefox faz só duas tentativas e preserva estado sujo e 
         assert.equal(state.saves, 2);
     } finally { await manager.release(); }
 });
+
+test('pagehide BFCache mantém o lease e permite continuar salvando ao voltar', async () => {
+    const { data, db, state } = createFlakyDatabase();
+    const { manager } = createManager({ db });
+    const win = new EventTarget(), doc = new EventTarget();
+    try {
+        await manager.load(); manager.bindPageLifecycle(win, doc);
+        manager.markDirty();
+        const event = new Event('pagehide');
+        Object.defineProperty(event, 'persisted', { value: true });
+        win.dispatchEvent(event); await settle();
+        assert.equal(state.saves, 1); assert.ok(data.has(LOCK_KEY));
+        manager.markDirty(); doc.visibilityState = 'hidden';
+        doc.dispatchEvent(new Event('visibilitychange')); await settle();
+        assert.equal(state.saves, 2);
+    } finally { await manager.release(); }
+});
