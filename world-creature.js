@@ -539,6 +539,10 @@ export function createCreatureSystemClass({
             }
         }
 
+        suffocationHit(e,at,damage) {
+            return this.takeHit(e,{at,damage,knockback:0,onDeath:morte=>onDeath(morte.entity)});
+        }
+
         /** Faz o Mofim se assustar: foge do ponto `from` pelos próximos segundos. */
         scare(entity, at, from) {
             entity.scaredUntil = at + SCARE_DURATION;
@@ -820,6 +824,11 @@ export function createCreatureSystemClass({
                     continue;
                 }
 
+                if(this.escapeBuried(e,dt,at)){
+                    const flash=hurtFlashFor(e.hurtUntil,at);
+                    e.bodyMaterial.emissive.setRGB(flash*.85,flash*.45,flash*.12);
+                    continue;
+                }
                 if (shouldFlee({ distance: distanceToPlayer, playerSpeed, crouching })) {
                     this.scare(e, at, playerPos);
                 }

@@ -1593,6 +1593,10 @@ export function createSheepSystemClass({
         // Conserva os relógios de pulo e planeio do kit.
         moveTo(e,nx,nz) {
             const ny=localFootY(this,nx,nz,e.y,BLOCKS,Boolean(e.ai?.panic));
+            if(e.granularAffected||ny===null){
+                const escaped=this.moveBuried(e,nx,nz);
+                if(escaped!==null)return escaped;
+            }
             if(ny===null)return false;
             if(ny>e.y){e.hopFrom=e.visualY;e.hopTo=ny;e.hopT=0;}
             else if(ny<e.y){e.glideFrom=e.visualY;e.glideT=0;}
@@ -1782,6 +1786,13 @@ export function createSheepSystemClass({
             } });
         }
 
+        suffocationHit(e,at,damage) {
+            return this.takeHit(e,{at,damage,flash:SHEEP_HURT_FLASH,cooldown:SHEEP_HIT_COOLDOWN,knockback:0,
+                dropsFor:entity=>sheepDropsFor({coat:entity.coat,sheared:entity.sheared,isBaby:entity.isBaby,
+                    woolRoll:hash2(entity.id,419),meatRoll:hash2(entity.id,421)}),
+                onDeath:morte=>onDeath?.({...morte,herd:e.herd})});
+        }
+
         hitAt(origin, direction, options = {}) {
             const target = creatureInReach(this.entities, origin, direction, options);
             if (!target) return null;
@@ -1851,6 +1862,12 @@ export function createSheepSystemClass({
                 }
 
                 if(e.isBaby)this.growLamb(e,dt);
+                if(this.escapeBuried(e,dt,at)){
+                    const flash=hurtFlashFor(e.hurtUntil,at,SHEEP_HURT_FLASH);
+                    applySheepFaceFlash(e,flash);
+                    applySheepFacePose(e,at,dt,0,true,-1,flash,1);
+                    continue;
+                }
                 this.scanSheep(e,at,dayNow,rainIntensity,zombies,skyLight,distanceToPlayer);
                 const mother=e.isBaby?this.adultFor(e):null;
                 // Susto: chegou perto correndo (ou andando rápido) e não está

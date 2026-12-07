@@ -9,6 +9,7 @@
 
 import { boxOverlapsXZ, woodDoorPart } from '../../world-door.js';
 import { bedCollisionBox, bedPart } from '../../world-bed.js';
+import { BLOCKS } from '../../world-catalog.js';
 
 /** Raio horizontal do corpo do jogador (o voxel tem lado 1). */
 export const PLAYER_RADIUS = 0.3;
@@ -41,18 +42,27 @@ export const UNSTICK_OFFSETS = [
  * tratado antes do teste de solidez.
  */
 export function collidesInWorld(world, x, y, z, height, radius = PLAYER_RADIUS) {
+    return collidesAABB(world, x, y, z, height, radius, radius);
+}
+
+export function isPhysicsCellSolid(world, x, y, z, type = world.getBlock(x, y, z)) {
+    if (world.isSolidForPhysics) return world.isSolidForPhysics(x, y, z, type);
+    return y < 0 || (type !== 0 && Boolean(type) && (BLOCKS[type]?.solid ?? true));
+}
+
+export function collidesAABB(world, x, y, z, height, halfX, halfZ) {
     const e = COLLISION_EPSILON;
-    const x0 = Math.floor(x - radius + e), x1 = Math.floor(x + radius - e);
+    const x0 = Math.floor(x - halfX + e), x1 = Math.floor(x + halfX - e);
     const y0 = Math.floor(y + e),          y1 = Math.floor(y + height - e);
-    const z0 = Math.floor(z - radius + e), z1 = Math.floor(z + radius - e);
-    const pMinX = x - radius, pMaxX = x + radius;
-    const pMinZ = z - radius, pMaxZ = z + radius;
+    const z0 = Math.floor(z - halfZ + e), z1 = Math.floor(z + halfZ - e);
+    const pMinX = x - halfX, pMaxX = x + halfX;
+    const pMinZ = z - halfZ, pMaxZ = z + halfZ;
     for (let bx = x0; bx <= x1; bx++)
         for (let by = y0; by <= y1; by++)
             for (let bz = z0; bz <= z1; bz++) {
                 const type = world.getBlock(bx, by, bz);
                 if (woodDoorPart(type)) {
-                    const box = world.doorCollisionBox(bx, by, bz, type);
+                    const box = world.doorCollisionBox?.(bx, by, bz, type);
                     if (box && boxOverlapsXZ(box, pMinX, pMaxX, pMinZ, pMaxZ)) return true;
                     continue;
                 }
@@ -67,10 +77,115 @@ export function collidesInWorld(world, x, y, z, height, radius = PLAYER_RADIUS) 
                     if (overlaps && y < by + box.maxY - e && y + height > by + e) return true;
                     continue;
                 }
-                if (!world.isSolidForPhysics(bx, by, bz, type)) continue;
+                if (!isPhysicsCellSolid(world, bx, by, bz, type)) continue;
                 return true;
             }
     return false;
+}
+
+
+/** Interseção estrita; contato com a face não é penetração. */
+export function intersectsVoxel(x,y,z,height,hx,hz,bx,by,bz) {
+    const e=COLLISION_EPSILON;
+    return x+hx>bx+e&&x-hx<bx+1-e&&y+height>by+e&&y<by+1-e&&z+hz>bz+e&&z-hz<bz+1-e;
+}
+
+function axisDepth(axis,x,y,z,height,hx,hz,bx,by,bz) {
+    // Distância mínima até separar a AABB neste eixo, não volume de
+    // interseção (volume fica constante quando o corpo cabe dentro do voxel).
+    if(axis==='x')return Math.min(x+hx-bx,bx+1-x+hx);
+    if(axis==='z')return Math.min(z+hz-bz,bz+1-z+hz);
+    return Math.min(y+height-by,by+1-y);
+}
+
+/** Exceção monotônica para corpo que JÁ começou sobreposto. Nenhuma célula
+ * nova pode ser invadida, nenhuma sobreposição pode aumentar e pelo menos
+ * uma deve diminuir. Nunca libera descida de dentro de um sólido. */
+export function canEscapeOverlap(world,x,y,z,nx,ny,nz,height,hx,hz,axis) {
+    if(ny<y||!collidesAABB(world,x,y,z,height,hx,hz))return false;
+    if(!collidesAABB(world,nx,ny,nz,height,hx,hz))return true;
+    const e=COLLISION_EPSILON;
+    let reduced=false;
+    for(let bx=Math.floor(Math.min(x,nx)-hx+e);bx<=Math.floor(Math.max(x,nx)+hx-e);bx++)
+        for(let by=Math.floor(Math.min(y,ny)+e);by<=Math.floor(Math.max(y,ny)+height-e);by++)
+            for(let bz=Math.floor(Math.min(z,nz)-hz+e);bz<=Math.floor(Math.max(z,nz)+hz-e);bz++){
+                const type=world.getBlock(bx,by,bz);
+                const special=woodDoorPart(type)||bedPart(type);
+                if(!special&&!isPhysicsCellSolid(world,bx,by,bz,type))continue;
+                const before=intersectsVoxel(x,y,z,height,hx,hz,bx,by,bz);
+                const after=intersectsVoxel(nx,ny,nz,height,hx,hz,bx,by,bz);
+                if(!after){if(before&&!special)reduced=true;continue;}
+                // Painéis/camas são formas especiais: nunca use a exceção
+                // de cubo inteiro para entrar neles. O caminho normal vale.
+                if(special||!before)return false;
+                const oldDepth=axisDepth(axis,x,y,z,height,hx,hz,bx,by,bz);
+                const newDepth=axisDepth(axis,nx,ny,nz,height,hx,hz,bx,by,bz);
+                if(newDepth>oldDepth+1e-9)return false;
+                if(newDepth<oldDepth-1e-9)reduced=true;
+            }
+    return reduced;
+}
+
+/** Verifica todo o vetor de translação por subpassos, inclusive quando a
+ * posição final seria livre atrás de uma parede intermediária. */
+export function canSweepAABB(world,x,y,z,axis,amount,height,hx,hz) {
+    if(amount===0)return true;
+    const steps=Math.max(1,Math.ceil(Math.abs(amount)/MAX_MOVE_STEP)),step=amount/steps;
+    for(let i=0;i<steps;i++){
+        const nx=x+(axis==='x'?step:0),ny=y+(axis==='y'?step:0),nz=z+(axis==='z'?step:0);
+        if(collidesAABB(world,nx,ny,nz,height,hx,hz)&&
+            !canEscapeOverlap(world,x,y,z,nx,ny,nz,height,hx,hz,axis))return false;
+        if(ny<y&&collidesAABB(world,x,y,z,height,hx,hz))return false;
+        x=nx;y=ny;z=nz;
+    }
+    return true;
+}
+
+/** Apoio de qualquer ponto da base, sem vetores temporários. */
+export function hasAABBSupport(world,x,y,z,hx,hz) {
+    const e=COLLISION_EPSILON,by=Math.floor(y-SUPPORT_PROBE);
+    for(let bx=Math.floor(x-hx+e);bx<=Math.floor(x+hx-e);bx++)
+        for(let bz=Math.floor(z-hz+e);bz<=Math.floor(z+hz-e);bz++)
+            if(isPhysicsCellSolid(world,bx,by,bz))return true;
+    return false;
+}
+
+/** Criaturas sem teclado escolhem uma direção cardinal determinística.
+ * Nunca saltam para uma célula distante nem entram em nova parede. */
+export function stepOutOfOverlap(world,pos,height,hx,hz,amount) {
+    const step=Math.min(MAX_MOVE_STEP,Math.max(0,amount));
+    if(!step||!collidesAABB(world,pos.x,pos.y,pos.z,height,hx,hz))return false;
+    const supported=hasAABBSupport(world,pos.x,pos.y,pos.z,hx,hz);
+    for(let i=0;i<4;i++){
+        const nx=pos.x+(i===0?step:i===1?-step:0);
+        const nz=pos.z+(i===2?step:i===3?-step:0);
+        if(supported&&!hasAABBSupport(world,nx,pos.y,nz,hx,hz))continue;
+        if(canEscapeOverlap(world,pos.x,pos.y,pos.z,nx,pos.y,nz,height,hx,hz,i<2?'x':'z')){
+            pos.x=nx;pos.z=nz;return true;
+        }
+    }
+    return false;
+}
+
+export const SUFFOCATION_INTERVAL=0.85;
+export const SUFFOCATION_DAMAGE=1;
+
+/** Cabeça/olhos dentro de voxel opaco completo, não água, folhas ou cama. */
+export function isHeadSuffocating(world,x,y,z) {
+    const bx=Math.floor(x),by=Math.floor(y),bz=Math.floor(z);
+    const type=world.getBlock(bx,by,bz),block=BLOCKS[type];
+    return Boolean(block&&type!==0&&block.solid!==false&&
+        (block.render==null||block.render==='opaque')&&isPhysicsCellSolid(world,bx,by,bz,type));
+}
+
+/** Timer por entidade; um quadro longo jamais causa uma rajada de dano. */
+export function advanceSuffocation(entity,dt,inside) {
+    if(!inside){entity.suffocationTimer=0;return 0;}
+    if(!(dt>0)||!Number.isFinite(dt))return 0;
+    const elapsed=(entity.suffocationTimer||0)+dt;
+    if(elapsed+1e-9<SUFFOCATION_INTERVAL){entity.suffocationTimer=elapsed;return 0;}
+    entity.suffocationTimer=Math.max(0,elapsed-SUFFOCATION_INTERVAL)%SUFFOCATION_INTERVAL;
+    return SUFFOCATION_DAMAGE;
 }
 
 /**
@@ -105,9 +220,16 @@ export function movePlayerAxis(world, pos, axis, amount, height, radius = PLAYER
     const steps = Math.max(1, Math.ceil(Math.abs(amount) / MAX_MOVE_STEP));
     const step = amount / steps;
     for (let i = 0; i < steps; i++) {
-        const from = pos[axis];
+        const from = pos[axis],ox=pos.x,oy=pos.y,oz=pos.z;
         pos[axis] = from + step;
-        if (!collidesInWorld(world, pos.x, pos.y, pos.z, height, radius)) {
+        const blocked=collidesInWorld(world,pos.x,pos.y,pos.z,height,radius);
+        const descending=axis==='y'&&step<0;
+        if(descending&&collidesInWorld(world,ox,oy,oz,height,radius)){
+            pos[axis]=from;return true;
+        }
+        if(blocked&&canEscapeOverlap(world,ox,oy,oz,pos.x,pos.y,pos.z,height,radius,radius,axis)&&
+            (!guard||hasGroundSupport(world,pos,height,radius)))continue;
+        if (!blocked) {
             if (!guard || hasGroundSupport(world, pos, height, radius)) continue;
             // Andou para fora do chão: volta até a última posição apoiada.
             let safe = from, beyond = pos[axis];
@@ -128,7 +250,9 @@ export function movePlayerAxis(world, pos, axis, amount, height, radius = PLAYER
         for (let k = 0; k < MOVE_REFINE_STEPS; k++) {
             const mid = (free + blocked) / 2;
             pos[axis] = mid;
-            if (collidesInWorld(world, pos.x, pos.y, pos.z, height, radius)) blocked = mid;
+            if (collidesInWorld(world, pos.x, pos.y, pos.z, height, radius)&&
+                !canEscapeOverlap(world,ox,oy,oz,pos.x,pos.y,pos.z,height,radius,radius,axis)) blocked = mid;
+            else if(guard&&!hasGroundSupport(world,pos,height,radius))blocked=mid;
             else free = mid;
         }
         pos[axis] = free;

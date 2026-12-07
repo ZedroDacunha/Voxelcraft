@@ -31,7 +31,7 @@ export function zombieTurnSpeedScale(delta) {
 }
 
 // A busca é plana; subida e descida locais de um bloco exigem espaço e apoio.
-export function createZombieTest({ model, position, canStand, canOccupy = () => false, speed = 0.55, chaseSpeed = 1, onHit = () => {}, onDeathComplete = () => {}, onHurt = null }) {
+export function createZombieTest({ model, position, canStand, canOccupy = () => false, speed = 0.55, chaseSpeed = 1, onHit = () => {}, onDeathComplete = () => {}, onHurt = null, handleBurial = null }) {
     const state = { x: position.x, y: position.y, z: position.z, heading: Math.PI, time: 0, turnTime: 4, attention: 0, noticing: false, attackTime: -1, attackCooldown: 0, hitDone: false, health: 20, dying: false, bodyOffset: 0.9, hurtTime: 0, dieTime: 0, removed: false, jump: null, knock: null, chaseTime: 0,
         targetYaw: PI, patrolYaw: PI, headYaw: 0, headPitch: 0, turnRate: 0, bank: 0, twist: 0,
         moveSpeed: 0, gaitPhase: 0, gaitAmplitude: 0, visualY: position.y, visualStepOffsetY: 0,
@@ -131,6 +131,14 @@ export function createZombieTest({ model, position, canStand, canOccupy = () => 
             state.time += dt;
             state.attackCooldown = Math.max(0, state.attackCooldown - dt);
             const oldX = state.x, oldZ = state.z;
+            const burial=handleBurial?.(state,dt)??0;
+            if(burial){
+                state.jump=null;state.knock=null;state.attackTime=-1;state.moveSpeed=0;
+                state.visualStepOffsetY=0;route.length=0;routeGoal=null;
+                if(burial&2)this.hit(1);
+                present(dt,Math.hypot(state.x-oldX,state.z-oldZ),state.x!==oldX||state.z!==oldZ);
+                return;
+            }
             if (state.knock) {
                 const knock = state.knock, part = Math.min(dt, KNOCK_TIME - knock.elapsed);
                 const start = knock.elapsed / KNOCK_TIME, end = (knock.elapsed + part) / KNOCK_TIME;

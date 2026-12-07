@@ -1,3 +1,5 @@
+import { collidesAABB, canSweepAABB, stepOutOfOverlap, isHeadSuffocating, advanceSuffocation } from './src/player/player-physics.js';
+import { resolveFallingBlockEntityOverlap, LANDING_CLEAR } from './src/world/world-falling-blocks.js';
 import { configureVoxelObjectLighting, setVoxelObjectLight, voxelObjectMaterial, syncVoxelMaterialMap } from './world-lighting-effects.js';
 
 /**
@@ -127,6 +129,7 @@ export function createCreatureBaseClass({
             this.world = world;
             this.entities = [];
             this.nextId = 1;
+            this.granularBody = {x:0,y:0,z:0,hx:0,hz:0,height:0,eye:0,forward:0};
             // Uma caixa só serve de molde para todos os pedaços de todos os bichos.
             this.cube = new THREE.BoxGeometry(1, 1, 1);
         }
@@ -169,6 +172,84 @@ export function createCreatureBaseClass({
             if (!this.world.getChunk(floorDiv(bx, CHUNK_SIZE), floorDiv(bz, CHUNK_SIZE))) return 0;
             if (this.surfaceAt(x, z) === null) return 0;
             return this.world.getBlock(bx, this.world.generator.heightAt(bx, bz), bz);
+        }
+
+        // Envelope físico independente de asas/lã animadas. Ovelhas
+        // usam dimensões próprias e a projeção da rotação no plano.
+        granularBounds(e) {
+            const b=this.granularBody;
+            const scale=e.sizeScale??1,young=1-(e.growthProgress??1);
+            const sheep=e.sizeScale!==undefined;
+            const hx=sheep?(.46+.06*young)*scale:.28;
+            const hz=sheep?(.79+.09*young)*scale:.30;
+            const c=Math.abs(Math.cos(e.heading??0)),s=Math.abs(Math.sin(e.heading??0));
+            b.hx=hx*c+hz*s;b.hz=hx*s+hz*c;
+            b.height=sheep?(1.08+.10*young)*scale:.65;
+            b.eye=sheep?.82*scale:.47;b.forward=sheep?.53*scale:.20;
+            b.x=e.x;b.y=e.flight&&Number.isFinite(e.visualY)?e.visualY:e.y;b.z=e.z;
+            return b;
+        }
+
+        applyGranularBody(e,b) {
+            e.x=b.x;e.y=b.y;e.z=b.z;e.visualY=b.y;
+            e.hopFrom=e.hopTo=e.glideFrom=b.y;e.hopT=e.glideT=Infinity;
+            e.flight=null;e.knockFor=0;
+            e.group?.position.set(e.x,e.y,e.z);
+        }
+
+        resolveFallingBlock(x,y,z) {
+            for(const e of this.entities){
+                if(e.dying||e.leaving||Math.abs(e.x-x-.5)>2||Math.abs(e.z-z-.5)>2)continue;
+                const b=this.granularBounds(e);
+                const result=resolveFallingBlockEntityOverlap(this.world,x,y,z,b,b.height,b.hx,b.hz);
+                if(result===LANDING_CLEAR)continue;
+                e.granularAffected=true;
+                this.applyGranularBody(e,b);
+            }
+        }
+
+        headBuried(e,b) {
+            return isHeadSuffocating(this.world,b.x+Math.sin(e.heading??0)*b.forward,b.y+b.eye,
+                b.z+Math.cos(e.heading??0)*b.forward);
+        }
+
+        /** Retorna true enquanto a IA precisa ceder o quadro à saída segura. */
+        escapeBuried(e,dt,at) {
+            const b=this.granularBounds(e);
+            // Sem interseção de cabeça nem pouso recente, conserva o
+            // planejador de degraus/voo da espécie.
+            const head=this.headBuried(e,b);
+            if(!e.granularAffected&&!head){e.suffocationTimer=0;return false;}
+            if(!collidesAABB(this.world,b.x,b.y,b.z,b.height,b.hx,b.hz)){
+                e.suffocationTimer=0;return false;
+            }
+            e.granularAffected=true;
+            stepOutOfOverlap(this.world,b,b.height,b.hx,b.hz,dt*1.5);
+            this.applyGranularBody(e,b);
+            const damage=advanceSuffocation(e,dt,this.headBuried(e,b));
+            if(damage)this.suffocationHit(e,at,damage);
+            return true;
+        }
+
+        suffocationHit(e,at,damage) {
+            return this.takeHit(e,{at,damage,knockback:0});
+        }
+
+        // A saída manual (passo/knockback) também aceita redução de
+        // sobreposição, inclusive se o destino ainda não estiver livre.
+        moveBuried(e,nx,nz) {
+            const b=this.granularBounds(e);
+            if(!collidesAABB(this.world,b.x,b.y,b.z,b.height,b.hx,b.hz))return null;
+            const dx=nx-b.x,dz=nz-b.z;
+            let moved=false;
+            if(dx&&canSweepAABB(this.world,b.x,b.y,b.z,'x',dx,b.height,b.hx,b.hz)){
+                b.x=nx;moved=true;
+            }
+            if(dz&&canSweepAABB(this.world,b.x,b.y,b.z,'z',dz,b.height,b.hx,b.hz)){
+                b.z=nz;moved=true;
+            }
+            if(moved){e.granularAffected=true;this.applyGranularBody(e,b);}
+            return moved;
         }
 
         addPart(group, material, x, y, z, sx, sy, sz) {
@@ -350,7 +431,23 @@ export function createCreatureBaseClass({
          * conta que o `stepToward` e o `stepHeading` têm em comum.
          */
         moveTo(e, nx, nz) {
-            const ny = this.surfaceAt(nx, nz);
+            let ny = this.surfaceAt(nx, nz);
+            if(e.granularAffected||ny===null||Math.abs(ny-e.y)>CREATURE_STEP_UP){
+                const escaped=this.moveBuried(e,nx,nz);
+                if(escaped!==null)return escaped;
+            }
+            if(e.granularAffected){
+                // O gerador não conhece a coluna granular editada. Procura
+                // apoio local no mesmo nível e um degrau para cima/baixo.
+                const b=this.granularBounds(e),bx=Math.floor(nx),bz=Math.floor(nz);
+                ny=null;
+                for(let i=0;i<3;i++){
+                    const candidate=Math.floor(e.y)+(i===1?1:i===2?-1:0);
+                    if(this.isGround(this.world.getBlock(bx,candidate-1,bz))&&
+                        this.isClear(this.world.getBlock(bx,candidate,bz))&&
+                        !collidesAABB(this.world,nx,candidate,nz,b.height,b.hx,b.hz)){ny=candidate;break;}
+                }
+            }
             if (ny === null || Math.abs(ny - e.y) > CREATURE_STEP_UP) return false;
             if (ny > e.y) {
                 e.hopFrom = e.visualY;

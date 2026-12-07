@@ -1,3 +1,4 @@
+import { collidesAABB, stepOutOfOverlap, isHeadSuffocating, advanceSuffocation } from '../player/player-physics.js';
 // Sistema de zumbis — integração com o jogo.
 //
 // A **lógica do zumbi** (modelo 3D, deteção/visão, perseguição, navegação,
@@ -129,6 +130,14 @@ export function createZombiePopulationSystem({
             let zombie;
             const ai=createZombieAI(nextId++);
             zombie=createZombieTest({model,position,canStand,canOccupy,
+                handleBurial:(s,dt)=>{
+                    const head=isHeadSuffocating(world,s.x,s.y+1.55,s.z);
+                    if(!s.granularAffected&&!head){s.suffocationTimer=0;return 0;}
+                    if(!collidesAABB(world,s.x,s.y,s.z,1.8,.3,.3)){s.suffocationTimer=0;return 0;}
+                    stepOutOfOverlap(world,s,1.8,.3,.3,dt*1.5);
+                    const damage=advanceSuffocation(s,dt,isHeadSuffocating(world,s.x,s.y+1.55,s.z));
+                    return damage?3:1;
+                },
                 onHit:damage=>takeDamage(damage,'mob'),
                 onHurt:(state,from)=>{
                     investigateDamage(zombie,from.x,from.y??state.y,from.z);

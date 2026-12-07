@@ -33,6 +33,7 @@ export const HUNGER_WARNINGS = {
 export const DEATH_CAUSES = {
     starve: 'Você morreu de fome',
     drown: 'Você morreu afogado',
+    suffocation: 'Você morreu sufocado',
     fall: 'Você morreu de queda',
     generic: 'Você morreu',
 };

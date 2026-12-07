@@ -1,3 +1,37 @@
+import { COLLISION_EPSILON, collidesAABB, intersectsVoxel, canSweepAABB, hasAABBSupport, isPhysicsCellSolid } from '../player/player-physics.js';
+
+export const LANDING_CLEAR=0, LANDING_STEP=1, LANDING_SIDE=2, LANDING_BURIED=3;
+
+/** Resolve somente a célula recém-solidificada. A mutação de pos é a única
+ * saída; sem THREE, relógio ou objetos temporários. Nunca altera Y para baixo. */
+export function resolveFallingBlockEntityOverlap(world,bx,by,bz,pos,height,hx,hz=hx) {
+    const x=pos.x,y=pos.y,z=pos.z;
+    if(!intersectsVoxel(x,y,z,height,hx,hz,bx,by,bz))return LANDING_CLEAR;
+    if(y>=by+.45&&
+        !isPhysicsCellSolid(world,Math.floor(x),by+1,Math.floor(z))&&
+        !isPhysicsCellSolid(world,Math.floor(x),by+2,Math.floor(z))&&
+        !collidesAABB(world,x,by+1,z,height,hx,hz)&&
+        canSweepAABB(world,x,y,z,'y',by+1-y,height,hx,hz)){
+        pos.y=by+1;return LANDING_STEP;
+    }
+    const dx=x-bx-.5,dz=z-bz-.5,e=COLLISION_EPSILON;
+    // Centro exato não escolhe um lado arbitrário: deixa o escape ao input/IA.
+    const tx=dx>e?bx+1+hx-x+e:dx<-e?bx-hx-x-e:0;
+    const tz=dz>e?bz+1+hz-z+e:dz<-e?bz-hz-z-e:0;
+    const xFirst=tx!==0&&(tz===0||Math.abs(tx)<=Math.abs(tz));
+    const supported=hasAABBSupport(world,x,y,z,hx,hz);
+    for(let i=0;i<2;i++){
+        const axis=(i===0?xFirst:!xFirst)?'x':'z',amount=axis==='x'?tx:tz;
+        if(!amount)continue;
+        const nx=x+(axis==='x'?amount:0),nz=z+(axis==='z'?amount:0);
+        if(supported&&!hasAABBSupport(world,nx,y,nz,hx,hz))continue;
+        if(collidesAABB(world,nx,y,nz,height,hx,hz)||
+            !canSweepAABB(world,x,y,z,axis,amount,height,hx,hz))continue;
+        pos.x=nx;pos.z=nz;return LANDING_SIDE;
+    }
+    return LANDING_BURIED;
+}
+
 // Física granular compartilhada: fila de desprendimento, queda varrida e assentamento.
 export const MAX_FALLING_BLOCKS = 96;
 export const FALLING_BLOCK_GRAVITY = 30;
