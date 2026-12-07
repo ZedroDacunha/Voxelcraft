@@ -57,7 +57,13 @@ export function createWorldSaveLock({
                 fail(request.error || new Error('Falha ao verificar o bloqueio do save.'));
             };
             tx.oncomplete = () => { db.close(); if (!failed) resolve(value); };
-            tx.onerror = tx.onabort = () => {
+            // O error do request sobe até a transação antes de tx.error
+            // necessariamente estar preenchido (quota, por exemplo). Não
+            // transforme o DOMException original em um erro genérico.
+            tx.onerror = event => {
+                fail(event?.target?.error || tx.error || new Error('Falha na transação do save.'));
+            };
+            tx.onabort = () => {
                 db.close();
                 if (!failed) reject(tx.error || new Error('Falha na transação do save.'));
             };

@@ -332,3 +332,43 @@ test('requestSave em modo silencioso espera o debounce antes de gravar', async t
         restoreWindow();
     }
 });
+
+test('erro de quota propagado pelo request preserva o DOMException antes de tx.error', async () => {
+    const { data, db } = createFakeDatabase({
+        'world-a': { geracao: 1 }, 'world-a-backup': { geracao: 0 },
+    });
+    const transaction = db.transaction.bind(db);
+    let attempts = 0;
+    db.transaction = (...args) => {
+        const tx = transaction(...args);
+        const objectStore = tx.objectStore.bind(tx);
+        tx.objectStore = (...names) => {
+            const store = objectStore(...names);
+            const put = store.put.bind(store);
+            store.put = (value, key) => {
+                if (key === 'world-a') {
+                    attempts++;
+                    if (attempts === 1) {
+                        // Evento error borbulha do request; tx.error ainda
+                        // é null. A transação precisa abortar com a causa real.
+                        const error = new DOMException('cheio', 'QuotaExceededError');
+                        const request = { error };
+                        tx.onerror?.({ target: request });
+                        return request;
+                    }
+                }
+                return put(value, key);
+            };
+            return store;
+        };
+        return tx;
+    };
+    const { lock } = createLock(db);
+    try {
+        await lock.acquire();
+        assert.equal(await lock.writeWithQuotaRecovery({ geracao: 2 }, { preservePrevious: true }), true);
+        assert.equal(attempts, 2);
+        assert.equal(data.has('world-a-backup'), false);
+        assert.deepEqual(data.get('world-a'), { geracao: 2 });
+    } finally { await lock.release(); }
+});
