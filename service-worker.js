@@ -25,7 +25,7 @@
 // versões antigas do cache.
 
 const CACHE_PREFIX = 'voxel-sandbox';
-const CACHE_VERSION = 'v55';
+const CACHE_VERSION = 'v56';
 const CACHE_NAME = `${CACHE_PREFIX}-${CACHE_VERSION}`;
 const OFFLINE_DOCUMENT = './index.html';
 const TOOLS_PATH = new URL('./tools/', self.location).pathname;
@@ -53,6 +53,35 @@ const MINIMUM_SHELL = [
     './src/world/world-mesher-render.js',
     './src/world/world-sand-bits.js',
     './world-save-worker.js',
+    './world-terrain-worker.js',
+    // Workers não herdam o importmap. Guarde os URLs sem query de todo
+    // o grafo de imports (inclusive o gerador do worker Blob de terreno).
+    './world-catalog.js',
+    './world-minerals.js',
+    './world-mineral-blocks.js',
+    './world-meats.js',
+    './world-save-settings.js',
+    './world-faces.js',
+    './world-block-orientation.js',
+    './world-bed.js',
+    './src/world/world-geometry.js',
+    './src/world/world-lighting.js',
+    './world-water.js',
+    './world-water-material.js',
+    './world-mesh-buffers.js',
+    './world-door.js',
+    './world-tree-shapes.js',
+    './world-math.js',
+    './world-ore-generation.js',
+    './world-terrain.js',
+    './world-save-codec.js',
+    './world-save-lock.js',
+    './world-storage.js',
+    './world-list-store.js',
+    './world-save-recovery.js',
+    './src/inventory/inventory-armor.js',
+    './world-creative.js',
+    './world-grid.js',
     './world-shader-precompile.js',
     './src/player/player-lighting.js',
 ];

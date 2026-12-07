@@ -13,8 +13,9 @@ export function createMesherWorkerHandler(post){
             const result=pool.pack(buildChunkMeshBuffers(snapshot,scratch,true));
             const meshingMs=performance.now()-start;
             const snapshotBuffers={voxels:snapshot.voxels,sky:snapshot.sky,light:snapshot.light,states:snapshot.states};
-            const transfers=[...meshResultTransfers(result),...meshSnapshotTransfers(snapshotBuffers)];
-            post({jobId:data.jobId,meshVersion,result,snapshotBuffers,pooled:true,poolReused:pool.stats.reused,meshingMs},[...new Set(transfers)]);
+            // Deduplica também entre o pacote de malha e o snapshot devolvido.
+            const transferSet=new Set([...meshResultTransfers(result),...meshSnapshotTransfers(snapshotBuffers)]);
+            post({jobId:data.jobId,meshVersion,result,snapshotBuffers,pooled:true,poolReused:pool.stats.reused,meshingMs},[...transferSet]);
         }catch(error){post({jobId:data?.jobId,error:String(error)},[]);}
     };
 }

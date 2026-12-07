@@ -340,3 +340,21 @@ test('o preview da areia tem sua própria cópia e preserva o jogo offline', asy
     const game = await worker.fire('fetch', { request: navigate('./index.html') });
     assert.equal(game.responded.body, HTML);
 });
+
+test('workers e dependências abrem offline mesmo sem importmap na instalação', async () => {
+    const worker = loadWorker({ body: url => url.endsWith('/index.html') || url === BASE
+        ? '<!DOCTYPE html><title>Sem importmap</title>' : 'conteúdo de ' + url });
+    await (await worker.fire('install')).waited;
+    const start = SOURCE.indexOf('const MINIMUM_SHELL = [');
+    const listed = [...SOURCE.slice(start, SOURCE.indexOf('];', start)).matchAll(/'([^']+)'/g)]
+        .map(match => match[1]).filter(url => url.endsWith('.js'));
+    for (const url of ['./src/world/world-mesher-worker.js', './world-terrain-worker.js', './world-save-worker.js']) {
+        assert.ok(listed.includes(url), url);
+    }
+    worker.setOffline(true);
+    for (const url of listed) {
+        const result = await worker.fire('fetch', { request: get(url) });
+        assert.equal(result.responded.status, 200, url);
+        assert.match(await result.responded.text(), /conteúdo de/);
+    }
+});

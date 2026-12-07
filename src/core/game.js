@@ -343,7 +343,7 @@ class World {
             size:Number(urlParams.get('mesherWorkers'))||undefined,
             eligible:(c,x,z)=>this.meshEligible(c,x,z),
             snapshot:(c,scratch)=>{this.refreshChunkDecorations(c);return this.snapshotChunk(c,scratch);},
-            current:c=>this.getChunk(c.cx,c.cz)===c,
+            current:c=>this.chunks.get(chunkKey(c.cx,c.cz))===c,
             redirty:c=>{if(c.appliedMeshRevision!==(c.revision??0)){this.dirty.add(c);this.blockedDirtySize=-1;this.meshSelector?.invalidate();}},
             apply:(c,result)=>this.applyChunkMesh(c,result),
         });
@@ -984,6 +984,9 @@ class World {
     }
 
     applyChunkMesh(chunk,result) {
+        // O mapa é a autoridade, não o cache de getChunk nem só a coordenada.
+        // Rejeita antes de alocar qualquer geometria/instância na GPU.
+        if(this.chunks.get(chunkKey(chunk.cx,chunk.cz))!==chunk)return false;
         chunk.meshPriority=0;
         chunk.appliedMeshRevision=result.revision;
         if(result.torchCells||chunk.torchModels)this.placedTorches.sync(chunk,result.torchCells);
@@ -1082,6 +1085,7 @@ class World {
                 if (c.mesh) {
                     this.scene.remove(c.mesh);
                     c.mesh.geometry.dispose();
+                    c.mesh=null;
                 }
                 for (const { type, id } of this.decorationsByChunk.get(key) ?? []) {
                     this.decorations?.removeInstance(type, id);
@@ -1098,7 +1102,7 @@ class World {
                 if(this.urgentMesh===c)this.urgentMesh=null;
                 this.meshSelector?.invalidate();
                 this.chunks.delete(key);
-                this.meshQueue?.invalidate(c);
+                this.meshQueue?.cancelChunk(c);
                 this.rain?.ceilings.invalidateChunk(c.cx, c.cz);
                 this.sightRevision++;
                 for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {

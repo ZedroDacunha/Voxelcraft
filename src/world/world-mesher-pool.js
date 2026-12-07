@@ -29,7 +29,7 @@ export function createMesherPool({
     function wake(){highSelector.invalidate();normalSelector.invalidate();}
     const readyCount=()=>highReady.size+normalReady.size;
     function workerCount(){let count=0;for(const slot of slots)if(slot.worker)count++;return count;}
-    const valid=job=>current(job.chunk)&&meshVersionOf(job.chunk)===job.version&&job.chunk.appliedMeshRevision!==job.version;
+    const valid=job=>!job.cancelled&&current(job.chunk)&&meshVersionOf(job.chunk)===job.version&&job.chunk.appliedMeshRevision!==job.version;
     function recycle(job){
         const worker=job.slot.worker;
         if(!worker||!job.pooled)return;
@@ -74,12 +74,21 @@ export function createMesherPool({
             if(!enqueue(chunk))redirty(chunk);
         }
     }
-    function invalidate(chunk){
-        if(current(chunk)){enqueue(chunk);return;}
+    // O chunk pode sair antes da resposta do worker. O slot continua ocupado
+    // até a resposta (ou timeout), mas o job nunca volta à fila nem à cena.
+    function cancelChunk(chunk){
+        const version=meshVersionOf(chunk)+1;
+        chunk.meshVersion=chunk.revision=version;
         high.delete(chunk);normal.delete(chunk);
+        const active=inFlight.get(chunk);
+        if(active)active.cancelled=true;
         const job=removeReady(chunk);
         if(job){stale++;recycle(job);}
         wake();
+    }
+    function invalidate(chunk){
+        if(current(chunk)){enqueue(chunk);return;}
+        cancelChunk(chunk);
     }
     function stopSlot(slot){
         const worker=slot.worker;slot.worker=null;
@@ -92,7 +101,7 @@ export function createMesherPool({
         if(!slot.worker)return;
         event?.preventDefault?.();failed++;
         const job=stopSlot(slot);
-        if(job)requeue(job.chunk);
+        if(job&&!job.cancelled)requeue(job.chunk);
         if(!workerCount()){
             for(const chunk of high)requeue(chunk);
             for(const chunk of normal)requeue(chunk);
@@ -108,9 +117,11 @@ export function createMesherPool({
         if(data.error||!data.result||(data.meshVersion??data.result.meshVersion??data.result.revision)!==job.version||
             (data.result.meshVersion??data.result.revision)!==job.version){fail(slot);return;}
         slot.job=null;inFlight.delete(job.chunk);completed++;
+        const scratchBuffers=new Set();
         for(const key of INPUT_KEYS){
-            const view=data.snapshotBuffers?.[key];
-            if(view?.buffer instanceof ArrayBuffer&&view.buffer.byteLength)slot.scratch[key]=new Uint8Array(view.buffer);
+            const buffer=data.snapshotBuffers?.[key]?.buffer;
+            if(!(buffer instanceof ArrayBuffer)||!buffer.byteLength||scratchBuffers.has(buffer))continue;
+            scratchBuffers.add(buffer);slot.scratch[key]=new Uint8Array(buffer);
         }
         if(Number.isFinite(data.poolReused)){poolReused+=Math.max(0,data.poolReused-slot.reused);slot.reused=data.poolReused;}
         if(Number.isFinite(data.meshingMs)&&data.meshingMs>=0){totalMs+=data.meshingMs;timed++;}
@@ -118,7 +129,7 @@ export function createMesherPool({
         if(valid(job)){
             high.delete(job.chunk);normal.delete(job.chunk);
             (job.chunk.meshPriority>=1?highReady:normalReady).set(job.chunk,job);
-        }else{stale++;recycle(job);requeue(job.chunk);}
+        }else{stale++;recycle(job);if(!job.cancelled)requeue(job.chunk);}
         wake();
     }
     for(let i=0;i<capacity;i++){
@@ -151,7 +162,7 @@ export function createMesherPool({
             const job={id:nextId++,chunk,version,slot,started:now()};
             slot.job=job;inFlight.set(chunk,job);
             try{
-                const transfer=[...new Set(meshSnapshotTransfers(packet))];
+                const transfer=meshSnapshotTransfers(packet); // Set no coletor compartilhado
                 slot.worker.postMessage({kind:'build',jobId:job.id,meshVersion:version,snapshot:packet,
                     poolBytes:Math.floor(MESH_POOL_RECYCLE_BYTES/capacity)},transfer);
                 slot.scratch={};sent++;
@@ -172,8 +183,8 @@ export function createMesherPool({
             const urgent=count===0&&highReady.size>0;
             if(!urgent&&now()-start>=budget)break;
             const job=pickReady(highReady,x,z,frustum)??pickReady(normalReady,x,z,frustum);
-            if(!valid(job)){stale++;recycle(job);requeue(job.chunk);continue;}
-            try{apply(job.chunk,job.result);count++;}
+            if(!valid(job)){stale++;recycle(job);if(!job.cancelled)requeue(job.chunk);continue;}
+            try{if(apply(job.chunk,job.result)!==false)count++;}
             finally{recycle(job);}
         }
         return count;
@@ -184,7 +195,7 @@ export function createMesherPool({
         for(const slot of slots)stopSlot(slot);
         high.clear();normal.clear();highReady.clear();normalReady.clear();inFlight.clear();wake();
     }
-    return {enqueue,invalidate,hasCurrent,pump,drain,dispose,terminate:dispose,
+    return {enqueue,invalidate,cancelChunk,hasCurrent,pump,drain,dispose,terminate:dispose,
         get available(){return !disposed&&workerCount()>0;},
         get pending(){return high.size+normal.size+inFlight.size+readyCount();},
         get stats(){return {available:this.available,workers:workerCount(),busy:inFlight.size,

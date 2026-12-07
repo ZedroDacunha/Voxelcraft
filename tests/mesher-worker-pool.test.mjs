@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
 import { ID } from '../world-catalog.js';
 import { CHUNK_SIZE as S,WORLD_HEIGHT as H } from '../world-save-settings.js';
-import { extractChunkMeshSnapshot,buildChunkMeshBuffers,markChunkDirty,meshSnapshotTransfers } from '../src/world/world-mesher.js';
+import { extractChunkMeshSnapshot,buildChunkMeshBuffers,markChunkDirty,meshSnapshotTransfers,meshResultTransfers } from '../src/world/world-mesher.js';
 import { createMesherWorkerHandler } from '../src/world/world-mesher-worker.js';
 import { createMesherPool,mesherPoolSize,MESH_POOL_RECYCLE_BYTES } from '../src/world/world-mesher-pool.js';
 import { updateChunkGeometry } from '../world-mesh-buffers.js';
@@ -156,4 +156,107 @@ test('World.update mantém fallback orçado quando todos os workers falham',()=>
     for(const dirty of a.redirtied)world.dirty.add(dirty);
     world.update(0,0,{gen:Infinity});
     assert.equal(world.frameMesh,1);assert.equal(c.appliedMeshRevision,c.meshVersion);a.clean();
+});
+
+test('cancelamento retira NORMAL/HIGH pendentes e não aloca malha',()=>{
+    const a=harness(1);
+    try{
+        const normal=a.add(0),high=a.add(1,2);
+        for(const c of [normal,high]){
+            a.live.delete(c);a.pool.cancelChunk(c);
+            assert.equal(c.meshVersion,1);assert.equal(c.revision,1);
+            assert.equal(a.pool.hasCurrent(c),false);
+        }
+        assert.equal(a.pool.pending,0);assert.equal(a.pool.pump(0,0),0);
+        assert.equal(a.pool.drain(0,0),0);assert.equal(a.snapshots,0);
+        assert.equal(a.applied.length,0);
+    }finally{a.clean();}
+});
+
+test('cancelamento em voo invalida mesmo antes de remover o chunk do mapa',()=>{
+    const a=harness(1);
+    try{
+        const old=a.add(0);a.pool.pump(0,0);
+        a.edit(old,2); // uma versão nova também está na HIGH
+        a.pool.cancelChunk(old);
+        assert.equal(a.pool.stats.high,0);
+        assert.equal(a.pool.hasCurrent(old),false);
+        assert.equal(a.pool.stats.busy,1,'slot aguarda a resposta, sem dois builds simultâneos');
+        a.workers[0].finish();
+        assert.equal(a.pool.stats.stale,1);assert.equal(a.pool.stats.recycled,1);
+        assert.equal(a.pool.pending,0);assert.equal(a.pool.drain(0,0),0);
+        assert.equal(a.redirtied.size,0);assert.equal(old.geometry,undefined);
+        a.live.delete(old);
+        const fresh=a.add(0);a.pool.pump(0,0);a.workers[0].finish();
+        assert.equal(a.pool.drain(0,0),1);assert.deepEqual(a.applied,[fresh]);
+    }finally{a.clean();}
+});
+
+test('cancelamento recicla imediatamente resultados HIGH e NORMAL prontos',()=>{
+    const a=harness(2);
+    try{
+        const high=a.add(0,2),normal=a.add(1);
+        a.pool.pump(0,0);for(const w of a.workers)w.finish();
+        assert.equal(a.pool.stats.highReady,1);assert.equal(a.pool.stats.normalReady,1);
+        for(const c of [high,normal]){a.live.delete(c);a.pool.cancelChunk(c);}
+        assert.equal(a.pool.pending,0);assert.equal(a.pool.stats.recycled,2);
+        assert.equal(a.pool.stats.stale,2);assert.equal(a.pool.drain(0,0),0);
+        assert.equal(a.applied.length,0);
+        assert.equal(high.geometry,undefined);assert.equal(normal.geometry,undefined);
+        assert.equal(a.redirtied.size,0);
+    }finally{a.clean();}
+});
+
+test('World.unloadFar cancela pool, libera geometria e upload rejeita chunk antigo',()=>{
+    const world=worldFixture({THREE});
+    const a=harness(1,{current:c=>world.chunks.get(`${c.cx},${c.cz}`)===c});
+    try{
+        const old=chunk(10,0);world.chunks.set('10,0',old);
+        a.pool.enqueue(old);a.pool.pump(0,0);a.workers[0].finish();
+        const mesh=new THREE.Mesh(new THREE.BufferGeometry());
+        const scene=new THREE.Scene();scene.add(mesh);
+        let disposals=0;mesh.geometry.addEventListener('dispose',()=>disposals++);
+        old.mesh=mesh;world.scene=scene;world.meshQueue=a.pool;
+        world.unloadFar(0,0);
+        assert.equal(disposals,1);assert.equal(old.mesh,null);
+        assert.equal(scene.children.length,0);assert.equal(a.pool.pending,0);
+        assert.equal(a.pool.stats.recycled,1);assert.equal(a.pool.drain(0,0),0);
+        const result=buildChunkMeshBuffers(extractChunkMeshSnapshot(old,()=>null));
+        assert.equal(world.applyChunkMesh(old,result),false);
+        world.chunks.set('10,0',chunk(10,0));
+        assert.equal(world.applyChunkMesh(old,result),false);
+        assert.equal(old.mesh,null);assert.equal(disposals,1);
+        assert.equal(scene.children.length,0);
+    }finally{a.clean();}
+});
+
+test('transferLists de snapshot e resultado deduplicam views e ignoram buffers não transferíveis',()=>{
+    const buffer=new ArrayBuffer(32);
+    const detached=new Uint8Array(8);
+    structuredClone(detached,{transfer:[detached.buffer]});
+    const shared=new Uint8Array(new SharedArrayBuffer(16));
+    const snapshot={voxels:new Uint8Array(buffer),sky:new Uint8Array(buffer,8),light:detached,states:shared};
+    assert.deepEqual(meshSnapshotTransfers(snapshot),[buffer]);
+    const result={positions:new Float32Array(buffer),normals:new Float32Array(buffer,4),uvs:new Float32Array(0),
+        colors:detached,indices:shared};
+    assert.deepEqual(meshResultTransfers(result),[buffer]);
+    const packet={positions:result.positions,normals:result.normals,uvs:result.uvs,indices:shared};
+    const cloned=structuredClone(packet,{transfer:meshResultTransfers(packet)});
+    assert.equal(cloned.positions.buffer,cloned.normals.buffer);
+    assert.equal(cloned.uvs.length,0);
+    assert.ok(cloned.indices.buffer instanceof SharedArrayBuffer);
+});
+
+test('pool e handler reais transferem snapshot com views aliased e malha vazia',()=>{
+    const a=harness(1,{snapshot(c,scratch){
+        const packet=extractChunkMeshSnapshot(c,()=>null,{scratch});
+        packet.light=packet.sky; // duas views do mesmo buffer no envio e no retorno
+        return packet;
+    }});
+    try{
+        const c=a.add(0);c.data.fill(0);
+        assert.equal(a.pool.pump(0,0),1);a.workers[0].finish();
+        assert.equal(a.pool.stats.failed,0);assert.equal(a.pool.stats.normalReady,1);
+        assert.equal(a.pool.drain(0,0),1);assert.equal(a.applied.length,1);
+    }finally{a.clean();}
 });
