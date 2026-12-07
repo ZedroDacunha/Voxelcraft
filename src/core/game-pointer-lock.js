@@ -67,3 +67,30 @@ export function createPointerLockRequester({
         });
     };
 }
+
+/** Reset de intenção de controle, sem DOM, independente do binding escolhido. */
+export function resetInputState(state) {
+    for (const key of ['moveForward', 'moveBackward', 'moveLeft', 'moveRight',
+        'jumpHeld', 'swimStrokeLocked', 'isSprinting', 'wantToCrouch', 'leftHeld', 'mouseLeftHeld']) {
+        state[key] = false;
+    }
+    state.pressedKeys?.clear();
+    if (state.mining) Object.assign(state.mining, { active: false, progress: 0, cooldown: 0 });
+    if (state.eat) Object.assign(state.eat, { active: false, progress: 0, lastStage: 0 });
+    return state;
+}
+
+/** O alvo do lock é o elemento realmente passado ao PointerLockControls.
+ * A perda de foco não depende de um keyup que talvez nunca chegue. */
+export function bindInputFocusReset({ win, doc, lockElement, reset }) {
+    const hidden = () => { if (doc.visibilityState === 'hidden') reset(); };
+    const unlocked = () => { if (doc.pointerLockElement !== lockElement) reset(); };
+    win.addEventListener('blur', reset);
+    doc.addEventListener('visibilitychange', hidden);
+    doc.addEventListener('pointerlockchange', unlocked);
+    return () => {
+        win.removeEventListener('blur', reset);
+        doc.removeEventListener('visibilitychange', hidden);
+        doc.removeEventListener('pointerlockchange', unlocked);
+    };
+}

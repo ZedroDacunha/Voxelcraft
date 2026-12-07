@@ -106,3 +106,40 @@ test('manager sem Worker usa codec e lease local preservando progresso',async()=
         assert.equal(createWorldSaveCodec().validate(data.get('world-a'),7).edits.get('0,0').get(5),ID.STONE);
     }finally{await manager.release();}
 });
+
+test('worker recupera cota uma vez sem apagar principal nem cópias especiais', async () => {
+    const old = encodeSaveSnapshot(snapshot()); old.time = 1;
+    const { data, db } = createFakeDatabase({ 'world-a': old, 'world-a-backup': { time: 0 },
+        'world-a-writer-lock': { id: 'tab', heartbeat: Date.now() },
+        'world-a-rejected': { time: -1 }, 'world-b-backup': { time: -2 } });
+    const transaction = db.transaction.bind(db);
+    let writes = 0, persistent = false;
+    db.transaction = (...args) => {
+        const tx = transaction(...args), objectStore = tx.objectStore.bind(tx);
+        tx.objectStore = (...names) => {
+            const store = objectStore(...names), put = store.put.bind(store);
+            store.put = (value, key) => {
+                if (key === 'world-a') {
+                    writes++;
+                    if (persistent || data.has('world-a-backup')) throw Object.assign(new Error('cheio'), { name: 'QuotaExceededError' });
+                }
+                return put(value, key);
+            };
+            return store;
+        };
+        return tx;
+    };
+    const messages = [], handler = createSaveWorkerHandler({ open: async () => db, post: msg => messages.push(msg) });
+    const packet = { type: 'SAVE', id: 1, snapshot: { ...snapshot(), time: 2 },
+        saveKey: 'world-a', backupKey: 'world-a-backup', tabId: 'tab', preservePrevious: true, saveToken: 'tab:1' };
+    await handler({ data: packet });
+    assert.equal(messages.at(-1).type, 'SAVE_SUCCESS');
+    assert.equal(writes, 2); assert.equal(data.get('world-a').time, 2);
+    assert.equal(data.has('world-a-backup'), false);
+    assert.ok(data.has('world-a-rejected')); assert.ok(data.has('world-b-backup'));
+    persistent = true;
+    await handler({ data: { ...packet, id: 2, saveToken: 'tab:2', snapshot: { ...snapshot(), time: 3 } } });
+    assert.equal(writes, 4); assert.equal(data.get('world-a').time, 2);
+    assert.equal(messages.at(-1).type, 'SAVE_ERROR');
+    assert.equal(messages.at(-1).error.name, 'QuotaExceededError');
+});

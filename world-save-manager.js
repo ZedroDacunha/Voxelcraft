@@ -1,4 +1,4 @@
-import { createWorldSaveLock } from './world-save-lock.js';
+import { createWorldSaveLock, isQuotaExceededError } from './world-save-lock.js';
 import { encodeSaveSnapshot } from './world-save-codec.js';
 import { createSaveWorkerClient } from './world-save-worker-client.js';
 import { META_PREFIX } from './world-list-store.js';
@@ -57,11 +57,16 @@ export function createWorldSaveManager({
     let lastSaveResult = false;
     let saveFailureActive = false;
     let criticalSave = false, pageLeaving = false, saveSequence = 0;
+    let dirtyRevision = 0, savedRevision = 0, activeRevision = 0;
+    let unbindLifecycle = () => {};
+
+    function markDirty() { if (hasWorld() && !pageLeaving) dirtyRevision++; }
+    function hasDirtyState() { return hasWorld() && dirtyRevision !== savedRevision; }
     const worker = buildSnapshot ? createSaveWorkerClient({ workerFactory, onStarted: () => onSaveState('saving', 'Salvando mundo…') }) : null;
 
     function saveFailureMessage(error) {
-        if (error?.name === 'QuotaExceededError' || error?.code === 22 || error?.code === 1014) {
-            return 'Armazenamento cheio; exporte uma cópia e libere espaço';
+        if (isQuotaExceededError(error)) {
+            return 'Armazenamento cheio; exporte uma cópia do mundo ou apague mundos antigos para liberar espaço';
         }
         if (error?.name === 'SecurityError' || error?.name === 'NotAllowedError') {
             return 'O navegador bloqueou o armazenamento local do jogo';
@@ -93,8 +98,7 @@ export function createWorldSaveManager({
     }
 
     function isPermanentSaveFailure(error) {
-        return error?.name === 'QuotaExceededError' || error?.code === 22 || error?.code === 1014 ||
-            error?.name === 'SecurityError' || error?.name === 'NotAllowedError';
+        return isQuotaExceededError(error) || error?.name === 'SecurityError' || error?.name === 'NotAllowedError';
     }
 
     function scheduleSaveRetry(error) {
@@ -204,6 +208,7 @@ export function createWorldSaveManager({
 
     function requestSave(quiet, immediate = false, critical = false) {
         if (!hasWorld()) return;
+        markDirty();
         clearSaveTimer();
         clearSaveRetry(true);
         if (critical) { criticalSave = true; worker?.expedite(); }
@@ -229,6 +234,8 @@ export function createWorldSaveManager({
         }
 
         saving = true;
+        if (!hasDirtyState() && !pageLeaving) markDirty();
+        activeRevision = dirtyRevision;
         onSaveState('saving', 'Salvando mundo…');
         let saved = false;
         let retryError = null;
@@ -236,6 +243,8 @@ export function createWorldSaveManager({
             const startedAt = performance.now();
             const snapshot = buildSnapshot ? buildSnapshot() : null;
             let data = snapshot ?? buildSave();
+            // O build assenta blocos cadentes; suas edições já estão no snapshot.
+            activeRevision = dirtyRevision;
             onBuildDuration(performance.now() - startedAt);
             const saveToken = snapshot ? tabId + ':' + (++saveSequence) : undefined;
             const options = { preservePrevious: primarySaveKnownGood, saveToken,
@@ -248,16 +257,19 @@ export function createWorldSaveManager({
                     wrote = result.wrote;
                     if (wrote) { try { onEncoded(snapshot, result.cacheEdits ?? []); } catch (error) { onError(error); } }
                     data = { time: result.time };
-                } catch {
+                } catch (error) {
+                    // O worker já executou a tentativa única de recuperação.
+                    // Não repita a limpeza/retry na thread principal por cota.
+                    if (isQuotaExceededError(error)) throw error;
                     // Cliente termina o worker ANTES de fallback. A transação
                     // IndexedDB serializa com qualquer gravação já iniciada,
                     // e o token torna a repetição idempotente.
                     if (saveWriteBlocked || !lock.isOwned) wrote = false;
-                    else { data = encodeSaveSnapshot(snapshot); wrote = await lock.write(data, options); }
+                    else { data = encodeSaveSnapshot(snapshot); wrote = await lock.writeWithQuotaRecovery(data, options); }
                 }
             } else {
                 if (snapshot) data = encodeSaveSnapshot(snapshot);
-                wrote = await lock.write(data, options);
+                wrote = await lock.writeWithQuotaRecovery(data, options);
             }
             if (wrote && snapshot && data.edits) {
                 try { onEncoded(snapshot, data.edits); } catch (error) { onError(error); }
@@ -265,6 +277,7 @@ export function createWorldSaveManager({
             if (!wrote) saveWriteBlocked = true;
             else {
                 primarySaveKnownGood = true;
+                savedRevision = activeRevision;
                 notifySaved(data, Boolean(snapshot && worldId));
                 const recovered = saveFailureActive;
                 saveFailureActive = false;
@@ -292,6 +305,7 @@ export function createWorldSaveManager({
                 } else requestSave(true, true);
             } else if (releaseLockAfterSave) {
                 releaseLockAfterSave = false;
+                worker?.close();
                 void lock.release();
             } else {
                 criticalSave = false;
@@ -299,6 +313,21 @@ export function createWorldSaveManager({
             }
         }
         return saved;
+    }
+
+    function flushPendingSave() {
+        const pending = saveTimer !== null || saveRetryTimer !== null;
+        if (!hasWorld() || (!pending && !hasDirtyState())) return Promise.resolve(true);
+        clearSaveTimer();
+        clearSaveRetry();
+        criticalSave = true;
+        worker?.expedite();
+        if (saving) {
+            // hidden e pagehide podem chegar para a mesma revisão.
+            if (pending || dirtyRevision !== activeRevision) savePending = true;
+            return Promise.resolve(false); // gravação ainda não confirmada
+        }
+        return performSave(true);
     }
 
     async function flushAndRelease(quiet = true) {
@@ -313,43 +342,65 @@ export function createWorldSaveManager({
             if (!lastSaveResult) return false;
             await lock.release();
             worker?.close();
+            unbindLifecycle();
             return true;
         }
         const saved = await performSave(quiet);
         criticalSave = false;
-        if (saved) { await lock.release(); worker?.close(); }
+        if (saved) { await lock.release(); worker?.close(); unbindLifecycle(); }
         return saved;
     }
 
     function flushAndReleaseOnPageHide(event) {
-        if (event?.persisted) { requestSave(true, true, true); return; }
-        clearSaveTimer();
-        clearSaveRetry();
+        if (event?.persisted) { void flushPendingSave(); return; }
+        unbindLifecycle();
         if (!hasWorld() || saveWriteBlocked || !lock.isOwned) {
+            clearSaveTimer();
+            clearSaveRetry();
+            worker?.close();
             void lock.release();
             return;
         }
         pageLeaving = true;
-        criticalSave = true;
         releaseLockAfterSave = true;
-        // pagehide não pode aguardar uma Promise; inicia fallback imediatamente
-        // se o trabalho ainda estiver no worker, e mantém o lease até terminar.
+        // pagehide é best effort: não pode esperar Promise nem garantir
+        // execução após encerramento do processo. Mantém o lease até o commit.
+        const pending = saveTimer !== null || saveRetryTimer !== null || hasDirtyState();
         if (saving) {
-            savePending = true;
+            void flushPendingSave();
+            worker?.close(); // fallback local com o mesmo token idempotente
+        } else if (pending) {
+            void flushPendingSave();
+        } else {
+            releaseLockAfterSave = false;
             worker?.close();
-            return;
+            void lock.release();
         }
-        void performSave(true);
     }
 
-    globalThis.window?.addEventListener('pagehide', flushAndReleaseOnPageHide);
+    function bindPageLifecycle(win, doc) {
+        unbindLifecycle();
+        const hidden = () => { if (doc.visibilityState === 'hidden') void flushPendingSave(); };
+        win.addEventListener('pagehide', flushAndReleaseOnPageHide);
+        doc.addEventListener('visibilitychange', hidden);
+        unbindLifecycle = () => {
+            win.removeEventListener('pagehide', flushAndReleaseOnPageHide);
+            doc.removeEventListener('visibilitychange', hidden);
+            unbindLifecycle = () => {};
+        };
+        return () => unbindLifecycle();
+    }
 
     return {
         load,
         requestSave,
+        markDirty,
+        hasDirtyState,
+        flushPendingSave,
+        bindPageLifecycle,
         saveNow: performSave,
         flushAndRelease,
-        release: () => { clearSaveRetry(true); worker?.close(); return lock.release(); },
+        release: () => { clearSaveTimer(); clearSaveRetry(true); unbindLifecycle(); worker?.close(); return lock.release(); },
         get isSaving() { return saving; },
     };
 }
