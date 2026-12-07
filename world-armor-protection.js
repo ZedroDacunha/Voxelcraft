@@ -11,7 +11,7 @@ export function armorPoints(slots = []) {
 }
 
 export function armorProtectsFrom(source) {
-    return !['fall', 'drown', 'starve', 'kill'].includes(source);
+    return !['fall', 'drown', 'starve', 'suffocation', 'kill'].includes(source);
 }
 
 // Dureza é somada apenas para peças equipadas no espaço correspondente.

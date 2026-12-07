@@ -45,7 +45,7 @@ import { createMesherPool } from '../world/world-mesher-pool.js';
 import { sandConnectionMaskAt, extractChunkMeshSnapshot, buildChunkMeshBuffers, markChunkDirty, createDirtyMeshSelector, createMeshFrameBudget, MAX_MESH_UPLOADS_PER_FRAME, MESH_UPLOAD_BUDGET_MS } from '../world/world-mesher.js';
 import { rebuildSkyLightColumn, sampleVoxelLight, samplePlayerLightingAt, smoothPlayerLighting, daylightForObjects } from '../world/world-lighting.js';
 import { createPlayerLighting } from '../player/player-lighting.js';
-import { createFallingBlocksSystem } from '../world/world-falling-blocks.js';
+import { createFallingBlocksSystem, resolveFallingBlockEntityOverlap, LANDING_CLEAR, LANDING_STEP } from '../world/world-falling-blocks.js';
 import { isGravityBlock } from '../world/world-catalog.js';
 import { itemRenderMode } from '../../world-block-icons.js';
 import { FACES } from '../../world-faces.js';
@@ -89,7 +89,7 @@ import {
     isBedBlock, isBedFoot, supportsBed,
 } from '../../world-bed.js';
 import { DAWN_TIME, bedRespawnPoint, canSleepAt, sleepPhaseAt } from '../../world-sleep.js';
-import { collidesInWorld, movePlayerAxis, playerIntersectsBlock, unstickInWorld } from '../player/player-physics.js';
+import { collidesInWorld, movePlayerAxis, playerIntersectsBlock, unstickInWorld, isHeadSuffocating, advanceSuffocation } from '../player/player-physics.js';
 import { canJumpFrom, createJumpState, updateJumpWindow } from '../player/player-jump.js';
 import { createFirstPersonArms } from '../player/player-first-person-arms.js';
 import { createPlayerModel } from '../player/player-model.js';
@@ -866,23 +866,22 @@ class World {
     }
 
     pushEntitiesOutOf(x, y, z) {
-        // Jogador dentro do voxel solidificado: sobe para o topo dele.
-        if (intersectsPlayer(x, y, z)) {
-            if (player.pos.y + player.height > y) {
-                unstickInWorld(this, player.pos, player.height, PLAYER_RADIUS);
-                player.vel.y = Math.max(player.vel.y, 0);
+        if (!dead) {
+            const result=resolveFallingBlockEntityOverlap(this,x,y,z,player.pos,player.height,PLAYER_RADIUS);
+            if(result===LANDING_STEP){
+                player.vel.y=Math.max(0,player.vel.y);player.fallDistance=0;player.onGround=true;
             }
         }
-        // Criaturas (mobofins): knockback horizontal + sobe se preciso.
-        for (const system of [creatureSystem, sheepSystem]) {
-            if (!system) continue;
-            for (const e of system.entities) {
-                const rx = e.x - (x + 0.5), rz = e.z - (z + 0.5);
-                if (Math.abs(rx) < 0.9 && Math.abs(rz) < 0.9 && e.y < y + 1 && e.y + 1.5 > y) {
-                    system.pushAway(e, rx || 0.1, rz, 0.6, 0.3);
-                    if (!this.isSolidForPhysics(x, y + 1, z)) e.y = Math.max(e.y, y + 1.01);
-                }
-            }
+        creatureSystem?.resolveFallingBlock(x,y,z);
+        sheepSystem?.resolveFallingBlock(x,y,z);
+        if(zombiePopulation)for(const zombie of zombiePopulation.entities){
+            const s=zombie.state;
+            if(s.dying||Math.abs(s.x-x-.5)>2||Math.abs(s.z-z-.5)>2)continue;
+            const result=resolveFallingBlockEntityOverlap(this,x,y,z,s,1.8,.3);
+            if(result===LANDING_CLEAR)continue;
+            s.granularAffected=true;s.jump=null;s.knock=null;
+            s.visualY=s.y;s.visualStepOffsetY=0;
+            zombie.model.root.position.set(s.x,s.y,s.z);
         }
     }
 
@@ -4049,6 +4048,7 @@ function addExhaustion(x) { if (!isCreative()) exhaustion += x; }
 function resetStats() {
     health = MAX_HEALTH; hunger = MAX_HUNGER; saturation = 5; exhaustion = 0;
     breath = MAX_BREATH; breathTimer = 0;
+    player.suffocationTimer=0;
     regenTimer = 0; starveTimer = 0; hurtFlash = 0;
     hungerStageShown = 'ok';
     updateSurvivalUI();
@@ -4056,7 +4056,7 @@ function resetStats() {
 
 function takeDamage(amount, source = 'generic') {
     if (dead || amount <= 0 || (isCreative() && source !== 'kill')) return;
-    if (invuln > 0 && source !== 'starve' && source !== 'drown') return;
+    if (invuln > 0 && source !== 'starve' && source !== 'drown' && source !== 'suffocation') return;
     // A peça que quebra ainda protege contra o golpe que a quebrou.
     const reducedDamage = damageAfterArmor(amount, armorPoints(armorSlots), source, armorToughness(armorSlots));
     const brokenArmor = damageEquippedArmor(armorSlots, amount, source);
@@ -4200,7 +4200,12 @@ function updateEating(dt) {
 
 function updateSurvival(dt) {
     invuln = Math.max(0, invuln - dt);
-    if (isCreative()) return;
+    if (isCreative() || dead) { player.suffocationTimer=0; return; }
+
+    const suffocation=advanceSuffocation(player,dt,
+        isHeadSuffocating(world,player.pos.x,player.pos.y+player.eye,player.pos.z));
+    if(suffocation)takeDamage(suffocation,'suffocation');
+    if(dead)return;
 
     // --- Lógica de Fôlego e Afogamento ---
     if (world.water.headInWater) {
