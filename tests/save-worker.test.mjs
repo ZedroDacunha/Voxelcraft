@@ -5,7 +5,8 @@ import { createSaveWorkerClient } from '../world-save-worker-client.js';
 import { createSaveWorkerHandler } from '../world-save-worker.js';
 import { BlockFacingStore } from '../world-block-orientation.js';
 import { PLAYER_INVENTORY_SIZE } from '../world-save-settings.js';
-import { ID } from '../world-catalog.js';
+import { ID, ITEMS } from '../world-catalog.js';
+import { snapshotInventoryWithTransientStacks } from '../src/inventory/inventory-model.js';
 import { createWorldSaveManager } from '../world-save-manager.js';
 import { createFakeDatabase, createStoreRequest } from './helpers/fake-indexeddb.mjs';
 
@@ -105,4 +106,104 @@ test('manager sem Worker usa codec e lease local preservando progresso',async()=
         await manager.load();assert.equal(await manager.saveNow(true),true);
         assert.equal(createWorldSaveCodec().validate(data.get('world-a'),7).edits.get('0,0').get(5),ID.STONE);
     }finally{await manager.release();}
+});
+
+test('worker recupera cota uma vez sem apagar principal nem cópias especiais', async () => {
+    const old = encodeSaveSnapshot(snapshot()); old.time = 1;
+    const { data, db } = createFakeDatabase({ 'world-a': old, 'world-a-backup': { time: 0 },
+        'world-a-writer-lock': { id: 'tab', heartbeat: Date.now() },
+        'world-a-rejected': { time: -1 }, 'world-b-backup': { time: -2 } });
+    const transaction = db.transaction.bind(db);
+    let writes = 0, persistent = false;
+    db.transaction = (...args) => {
+        const tx = transaction(...args), objectStore = tx.objectStore.bind(tx);
+        tx.objectStore = (...names) => {
+            const store = objectStore(...names), put = store.put.bind(store);
+            store.put = (value, key) => {
+                if (key === 'world-a') {
+                    writes++;
+                    if (persistent || data.has('world-a-backup')) throw Object.assign(new Error('cheio'), { name: 'QuotaExceededError' });
+                }
+                return put(value, key);
+            };
+            return store;
+        };
+        return tx;
+    };
+    const messages = [], handler = createSaveWorkerHandler({ open: async () => db, post: msg => messages.push(msg) });
+    const packet = { type: 'SAVE', id: 1, snapshot: { ...snapshot(), time: 2 },
+        saveKey: 'world-a', backupKey: 'world-a-backup', tabId: 'tab', preservePrevious: true, saveToken: 'tab:1' };
+    await handler({ data: packet });
+    assert.equal(messages.at(-1).type, 'SAVE_SUCCESS');
+    assert.equal(writes, 2); assert.equal(data.get('world-a').time, 2);
+    assert.equal(data.has('world-a-backup'), false);
+    assert.ok(data.has('world-a-rejected')); assert.ok(data.has('world-b-backup'));
+    persistent = true;
+    await handler({ data: { ...packet, id: 2, saveToken: 'tab:2', snapshot: { ...snapshot(), time: 3 } } });
+    assert.equal(writes, 4); assert.equal(data.get('world-a').time, 2);
+    assert.equal(messages.at(-1).type, 'SAVE_ERROR');
+    assert.equal(messages.at(-1).error.name, 'QuotaExceededError');
+});
+
+test('snapshot preserva cursor e craft sem mutar inventário; excedente vira drop', () => {
+    const max = ITEMS[ID.STONE].maxStack;
+    const slots = [{ id: ID.STONE, count: max - 1 }, null];
+    const extras = [{ id: ID.STONE, count: max }, { id: ID.STONE, count: 3 }];
+    const before = structuredClone({ slots, extras });
+    const pos = { x: 3, y: 4, z: 5 };
+    const saved = snapshotInventoryWithTransientStacks(slots, extras, [], pos, 600);
+    assert.deepEqual(saved.inventory, [{ id: ID.STONE, count: max }, { id: ID.STONE, count: max }]);
+    assert.deepEqual(saved.drops, [{ id: ID.STONE, count: 2, damage: 0, pos, age: 0, ttl: 600 }]);
+    assert.deepEqual({ slots, extras }, before);
+    assert.equal(snapshotInventoryWithTransientStacks(slots, [null], [], pos, 600).inventory, slots);
+});
+
+test('flush hidden durante worker em voo conserva edição mais recente e não duplica revisão', async () => {
+    const { data, db } = createFakeDatabase();
+    const packets = [];
+    const fake = { postMessage(packet) { packets.push(packet); }, terminate() {} };
+    const handler = createSaveWorkerHandler({ open: async () => db, post: message => fake.onmessage({ data: message }) });
+    let time = 1;
+    const manager = createWorldSaveManager({ openDatabase: async () => db, storeRequest: createStoreRequest(db),
+        saveKey: 'world-a', tabId: 'tab', seed: 7, codec: createWorldSaveCodec(),
+        buildSnapshot: () => ({ ...snapshot(), time }), hasWorld: () => true, workerFactory: () => fake });
+    const win = new EventTarget(), doc = new EventTarget();
+    try {
+        await manager.load(); manager.bindPageLifecycle(win, doc);
+        manager.markDirty();
+        const first = manager.flushPendingSave();
+        time = 2; manager.markDirty();
+        doc.visibilityState = 'hidden';
+        doc.dispatchEvent(new Event('visibilitychange'));
+        doc.dispatchEvent(new Event('visibilitychange'));
+        assert.equal(packets.length, 1);
+        await handler({ data: packets[0] }); assert.equal(await first, true);
+        assert.equal(packets.length, 2); assert.equal(packets[1].snapshot.time, 2);
+        await handler({ data: packets[1] }); await new Promise(resolve => setImmediate(resolve));
+        assert.equal(data.get('world-a').time, 2);
+        assert.equal(manager.hasDirtyState(), false);
+        await manager.flushPendingSave(); assert.equal(packets.length, 2);
+    } finally { await manager.release(); }
+});
+
+test('erro de cota definitivo no worker não dispara nova recuperação no fallback', async () => {
+    const { db } = createFakeDatabase();
+    const packets = [];
+    const errors = [], states = [];
+    const fake = { postMessage(packet) { packets.push(packet); }, terminate() {} };
+    const manager = createWorldSaveManager({ openDatabase: async () => db, storeRequest: createStoreRequest(db),
+        saveKey: 'world-a', tabId: 'tab', seed: 7, codec: createWorldSaveCodec(),
+        buildSnapshot: snapshot, hasWorld: () => true, workerFactory: () => fake,
+        onError: error => errors.push(error), onSaveState: (state, message) => states.push([state, message]) });
+    try {
+        await manager.load();
+        const save = manager.saveNow(true);
+        const closes = db.closes;
+        fake.onmessage({ data: { type: 'SAVE_ERROR', id: packets[0].id, error: { name: 'QuotaExceededError', message: 'cheio' } } });
+        assert.equal(await save, false);
+        assert.equal(db.closes, closes, 'fallback não abriu outra transação');
+        assert.equal(errors.length, 1);
+        assert.match(states.at(-1)[1], /Armazenamento cheio/);
+        assert.equal(manager.hasDirtyState(), true);
+    } finally { await manager.release(); }
 });

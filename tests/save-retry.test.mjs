@@ -350,3 +350,114 @@ test('sair do jogo cancela o retry pendente e grava no flush', async (t) => {
         restoreWindow();
     }
 });
+
+test('flushPendingSave ignora mundo limpo, antecipa debounce e não grava duas vezes', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { data, db, state } = createFlakyDatabase();
+    const { manager } = createManager({ db });
+    try {
+        await manager.load();
+        assert.equal(await manager.flushPendingSave(), true);
+        assert.equal(state.saves, 0);
+        manager.requestSave(true);
+        assert.equal(manager.hasDirtyState(), true);
+        assert.equal(await manager.flushPendingSave(), true);
+        assert.deepEqual(data.get(SAVE_KEY), SAVE);
+        assert.equal(manager.hasDirtyState(), false);
+        assert.equal(state.saves, 1);
+        t.mock.timers.tick(6000); await settle();
+        assert.equal(state.saves, 1);
+        manager.markDirty();
+        assert.equal(await manager.flushPendingSave(), true);
+        assert.equal(state.saves, 2);
+    } finally { await manager.release(); }
+});
+
+test('visibilitychange e pagehide antecipam save sujo e desmontam listeners', async () => {
+    const { data, db, state } = createFlakyDatabase();
+    const { manager } = createManager({ db });
+    const win = new EventTarget(), doc = new EventTarget();
+    try {
+        await manager.load(); manager.bindPageLifecycle(win, doc);
+        doc.visibilityState = 'visible';
+        manager.markDirty(); doc.dispatchEvent(new Event('visibilitychange'));
+        assert.equal(state.saves, 0);
+        doc.visibilityState = 'hidden';
+        doc.dispatchEvent(new Event('visibilitychange')); await settle();
+        assert.equal(state.saves, 1);
+        const pagehide = new Event('pagehide');
+        win.dispatchEvent(pagehide); await settle();
+        assert.equal(state.saves, 1, 'não duplica revisão confirmada');
+        assert.equal(data.has(LOCK_KEY), false);
+        manager.markDirty(); doc.dispatchEvent(new Event('visibilitychange')); await settle();
+        assert.equal(state.saves, 1);
+    } finally { await manager.release(); }
+});
+
+test('pagehide com mudanças pendentes grava imediatamente sem esperar debounce', async () => {
+    const { data, db, state } = createFlakyDatabase();
+    const { manager } = createManager({ db });
+    const win = new EventTarget(), doc = new EventTarget();
+    try {
+        await manager.load(); manager.bindPageLifecycle(win, doc);
+        manager.requestSave(true);
+        win.dispatchEvent(new Event('pagehide')); await settle();
+        assert.equal(state.saves, 1);
+        assert.deepEqual(data.get(SAVE_KEY), SAVE);
+        assert.equal(data.has(LOCK_KEY), false);
+    } finally { await manager.release(); }
+});
+
+test('cota: limpa apenas backup rotativo do mundo e tenta principal uma vez', async () => {
+    const old = { ...SAVE, time: 1 };
+    const { data, db, state } = createFlakyDatabase({ [SAVE_KEY]: old,
+        'world-a-backup': { time: 0 }, 'world-a-rejected': { time: -1 },
+        'world-a-imported': { time: -2 }, 'world-b-backup': { time: -3 } });
+    const { manager, states } = createManager({ db });
+    try {
+        await manager.load();
+        state.fail = () => data.has('world-a-backup') ? quotaError() : null;
+        assert.equal(await manager.saveNow(true), true);
+        assert.equal(state.saves, 2);
+        assert.equal(data.has('world-a-backup'), false);
+        assert.deepEqual(data.get(SAVE_KEY), SAVE);
+        for (const key of ['world-a-rejected', 'world-a-imported', 'world-b-backup']) assert.ok(data.has(key));
+        assert.equal(lastState(states), 'saved');
+    } finally { await manager.release(); }
+});
+
+test('cota persistente Firefox faz só duas tentativas e preserva estado sujo e principal', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const old = { ...SAVE, time: 1 };
+    const { data, db, state } = createFlakyDatabase({ [SAVE_KEY]: old, 'world-a-backup': { time: 0 } });
+    const { manager, states, toasts } = createManager({ db });
+    try {
+        await manager.load(); manager.markDirty();
+        state.fail = () => Object.assign(new Error('cheio'), { name: 'NS_ERROR_DOM_QUOTA_REACHED' });
+        assert.equal(await manager.flushPendingSave(), false);
+        assert.equal(state.saves, 2);
+        assert.equal(manager.hasDirtyState(), true);
+        assert.deepEqual(data.get(SAVE_KEY), old);
+        assert.match(lastErrorMessage(states), /Armazenamento cheio/);
+        assert.ok(toasts.some(message => /exporte uma cópia/.test(message)));
+        t.mock.timers.tick(60000); await settle();
+        assert.equal(state.saves, 2);
+    } finally { await manager.release(); }
+});
+
+test('pagehide BFCache mantém o lease e permite continuar salvando ao voltar', async () => {
+    const { data, db, state } = createFlakyDatabase();
+    const { manager } = createManager({ db });
+    const win = new EventTarget(), doc = new EventTarget();
+    try {
+        await manager.load(); manager.bindPageLifecycle(win, doc);
+        manager.markDirty();
+        const event = new Event('pagehide');
+        Object.defineProperty(event, 'persisted', { value: true });
+        win.dispatchEvent(event); await settle();
+        assert.equal(state.saves, 1); assert.ok(data.has(LOCK_KEY));
+        manager.markDirty(); doc.visibilityState = 'hidden';
+        doc.dispatchEvent(new Event('visibilitychange')); await settle();
+        assert.equal(state.saves, 2);
+    } finally { await manager.release(); }
+});

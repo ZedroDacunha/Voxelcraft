@@ -1,3 +1,8 @@
+export function isQuotaExceededError(error) {
+    return error?.name === 'QuotaExceededError' || error?.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+        error?.code === 22 || error?.code === 1014;
+}
+
 // Lease de escrita por mundo. Todas as decisões de posse e gravação passam
 // por transações readwrite para impedir que duas abas sobrescrevam o mesmo save.
 export function createWorldSaveLock({
@@ -52,7 +57,13 @@ export function createWorldSaveLock({
                 fail(request.error || new Error('Falha ao verificar o bloqueio do save.'));
             };
             tx.oncomplete = () => { db.close(); if (!failed) resolve(value); };
-            tx.onerror = tx.onabort = () => {
+            // O error do request sobe até a transação antes de tx.error
+            // necessariamente estar preenchido (quota, por exemplo). Não
+            // transforme o DOMException original em um erro genérico.
+            tx.onerror = event => {
+                fail(event?.target?.error || tx.error || new Error('Falha na transação do save.'));
+            };
+            tx.onabort = () => {
                 db.close();
                 if (!failed) reject(tx.error || new Error('Falha na transação do save.'));
             };
@@ -149,6 +160,28 @@ export function createWorldSaveLock({
         });
     }
 
+    async function writeWithQuotaRecovery(data, options = {}) {
+        try { return await write(data, options); }
+        catch (error) {
+            if (!isQuotaExceededError(error)) throw error;
+            // Existe um único backup rotativo por mundo. Só o removemos se
+            // o principal era conhecido como válido; importados/rejeitados e
+            // outros mundos jamais são candidatos. Lease conferido na limpeza.
+            if (options.preservePrevious && backupKey) {
+                const cleaned = await transact((store, lease) => {
+                    if (lease?.id !== tabId) return false;
+                    if (options.saveToken && lease.saveToken === options.saveToken) return true;
+                    store.delete(backupKey);
+                    return true;
+                });
+                if (!cleaned) { loseOwnership(); return false; }
+            }
+            // Transação separada libera espaço antes da tentativa única.
+            // Não recria o backup que acabamos de remover.
+            return write(data, { ...options, preservePrevious: false });
+        }
+    }
+
     async function release() {
         stopHeartbeat();
         if (!owned) return false;
@@ -168,6 +201,7 @@ export function createWorldSaveLock({
     return {
         acquire,
         write,
+        writeWithQuotaRecovery,
         release,
         get isOwned() { return owned; },
     };

@@ -27,6 +27,6 @@ test('chat pode ser fechado sem enviar; livro de receitas mantém saída própri
 
 test('restauração de tela cheia ocorre somente em gesto de retorno e sem afetar desktop', () => {
     assert.match(game, /function restoreTouchFullscreen\(\) \{\s*if \(!touchActive \|\| document\.fullscreenElement \|\| touchStandalone\(\)\) return;\s*touchImmersive\.enter\(\)/);
-    assert.match(game, /if \(!playing\(\) \|\| inventoryOpen \|\| chat\.open\) return;/);
+    assert.match(game, /if \(!playing\(\) \|\| inventoryOpen \|\| chat\.open \|\| dead \|\| document\.hidden \|\| document\.querySelector\('dialog\[open\]'\)\) return;/);
     assert.match(game, /panel\.contains\(document\.activeElement\).*document\.activeElement\.blur\(\)/);
 });

@@ -18,7 +18,7 @@ export function createSaveWorkerHandler({ post, open = openDatabase }) {
             post({ type: 'SAVE_STARTED', id });
             const data = encodeSaveSnapshot(snapshot);
             const lock = createWorldSaveLock({ openDatabase: open, saveKey, backupKey, tabId, borrowed: true });
-            const wrote = await lock.write(data, { preservePrevious, saveToken,
+            const wrote = await lock.writeWithQuotaRecovery(data, { preservePrevious, saveToken,
                 metaKey: worldId ? META_PREFIX + worldId : undefined });
             // Devolve só os deltas recém-codificados, transferidos depois do
             // commit. O cache da thread principal evita recodificá-los no próximo save.

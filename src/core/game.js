@@ -16,7 +16,7 @@ import {
     SPRINT_SPEED, SKY_COLOR, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS,
     WATER_LEVEL, WALK_SPEED, CROUCH_SPEED, EYE_STAND, EYE_CROUCH,
 } from '../world/world-constants.js';
-import { Inventory } from '../inventory/inventory-model.js';
+import { Inventory, snapshotInventoryWithTransientStacks } from '../inventory/inventory-model.js';
 import { armorClick, canEquipArmor } from '../inventory/inventory-armor.js';
 import { CREATIVE, SURVIVAL, parseGameMode, creativeItems, creativeStack, flightTap } from '../../world-creative.js';
 import { damageEquippedArmor } from '../../world-armor-durability.js';
@@ -29,7 +29,7 @@ import { createRecipeBook } from '../inventory/inventory-recipe-book.js';
 import { craftGridTemplateColumns } from '../inventory/inventory-layout.js';
 import { keyToSlotAction, nextSlotIndex, slotLabel, statusLabels } from '../inventory/inventory-a11y.js';
 import { pauseMenuDisplay, shouldShowPauseMenu } from './game-pause-menu.js';
-import { createPointerLockRequester } from './game-pointer-lock.js';
+import { createPointerLockRequester, resetInputState, bindInputFocusReset } from './game-pointer-lock.js';
 import { createInventoryAssets } from '../inventory/inventory-assets.js';
 import { renderInventoryPlayer } from '../inventory/inventory-player-preview.js';
 import { createInventoryPlayerRotation } from '../inventory/inventory-player-rotation.js';
@@ -729,6 +729,7 @@ class World {
         edits.set(index, type);
         this.editCache.delete(key);
         this.editRevisions?.set(key, (this.editRevisions.get(key) ?? 0) + 1);
+        this.onSaveDirty?.();
     }
 
     applyOnlineBlock({ x, y, z, type, facing }) {
@@ -2319,6 +2320,7 @@ function chatInputElement() {
  */
 function openChat(text = '') {
     if (chat.open || inventoryOpen || dead || !playing()) return;
+    resetInputFlags();
     const draft = chat.openChat({ text });
     const form = document.getElementById('chat-form');
     const input = chatInputElement();
@@ -2334,7 +2336,6 @@ function openChat(text = '') {
         controls.unlock();
         setTimeout(() => { chatUnlockPending = false; }, 300);
     }
-    resetInputFlags();
     chatCompleter.reset();
     syncPauseMenu();
     renderChat();
@@ -2545,6 +2546,7 @@ function syncPauseMenu(overrides = {}) {
     syncTouchUi();
     const state = { locked: playing(), inventoryOpen, dead, chatOpen: chat.open, ...overrides };
     pauseMenuShown = shouldShowPauseMenu(state);
+    if (pauseMenuShown) resetInputFlags();
     document.getElementById('menu').style.display = pauseMenuDisplay(state);
     // Pausa de verdade (nem inventário, nem tela de morte): o mundo continua
     // atrás, borrado pelo CSS, e o HUD sai da frente como no Minecraft.
@@ -2871,6 +2873,7 @@ function renderInventoryTouchHeld() {
 }
 
 function renderInventory() {
+    saveManager.markDirty();
     for (let i = 0; i < armorSlotEls.length; i++) {
         const el = armorSlotEls[i], stack = armorSlots[i];
         refreshSlot(el, stack);
@@ -3032,6 +3035,7 @@ function activateSlot(el, { button = 0, shiftKey = false, touch = false } = {}) 
 
 function openInventory(st = null, { focusFirst = false } = {}) {
     if (!playing() || inventoryOpen) return;
+    resetInputFlags();
     setRecipeBookOpen(false);
     station = st;
     craftN = st && st.type === 'crafting' ? 3 : 2;
@@ -3562,10 +3566,9 @@ function playing() {
 // pausar, abrir inventário e morrer — em qualquer caminho ninguém fica andando
 // sozinho com um dedo que já saiu da tela.
 function resetInputFlags() {
-    moveForward = moveBackward = moveLeft = moveRight = false;
-    jumpHeld = swimStrokeLocked = isSprinting = wantToCrouch = false;
-    leftHeld = false;
-    mouseLeftHeld = false;
+    ({ moveForward, moveBackward, moveLeft, moveRight, jumpHeld, swimStrokeLocked,
+        isSprinting, wantToCrouch, leftHeld, mouseLeftHeld } =
+        resetInputState({ pressedKeys, mining, eat }));
     swordSwing.itemId = null;
     touchBreakPointerId = null;
     touchStick.pointerId = null;
@@ -3628,13 +3631,13 @@ const LIE_PITCH = 1.15;
 
 let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
 let jumpHeld = false, swimStrokeLocked = false, isSprinting = false, wantToCrouch = false, isCrouching = false;
+const pressedKeys = new Set();
 let inputBindings = loadInputBindings();
 const bindingCode = (action) => inputBindings[action] || DEFAULT_INPUT_BINDINGS[action];
 onInputBindingsChange((next) => {
     inputBindings = next;
     // Evita tecla presa quando o bind muda no meio do jogo.
-    moveForward = moveBackward = moveLeft = moveRight = false;
-    jumpHeld = false; swimStrokeLocked = false; isSprinting = false; wantToCrouch = false;
+    resetInputFlags();
 });
 
 const player = {
@@ -4031,6 +4034,7 @@ function syncHungerWarning() {
 
 const hotbarEls = [], hotbarHtml = new Array(9).fill('');
 function updateHotbarUI() {
+    saveManager.markDirty();
     for (let i = 0; i < 9; i++) {
         const slot = hotbarEls[i] || (hotbarEls[i] = document.getElementById(`slot-${i}`));
         slot.classList.toggle('active', i === selectedSlot);
@@ -4568,10 +4572,15 @@ function updateGait(dt, inWater) {
 const SAVE_KEY = ACTIVE_WORLD.saveKey;
 const saveCodec = createWorldSaveCodec({ version: WORLD_SAVE_VERSION });
 const saveSnapshotRevisions = new WeakMap();
+let worldSaveReady = false;
 
 function buildSave(deferEdits = false) {
     // Assenta os dois tipos granulares antes de serializar as edições.
     if (world.gravity) world.gravity.settleForSave(world);
+    // Cursor e grade de craft não existem no formato v1. Projeta os itens
+    // para o inventário salvo (ou drops se cheio) sem mexer na UI viva.
+    const savedItems = snapshotInventoryWithTransientStacks(inventory.slots,
+        [cursorHeld.stack, ...craftInv.slots], itemEntities, player.pos, DEATH_DROP_TTL);
     const snapshot = saveCodec.build({
         seed: SEED,
         gameMode,
@@ -4579,9 +4588,9 @@ function buildSave(deferEdits = false) {
         world,
         player: { x: player.pos.x, y: player.pos.y, z: player.pos.z, health, hunger, saturation, breath },
         selectedSlot,
-        inventory: inventory.slots,
+        inventory: savedItems.inventory,
         armor: armorSlots,
-        drops: itemEntities,
+        drops: savedItems.drops,
         chests,
         furnaces,
         bedSpawn: bedSpawn.valid ? { x: bedSpawn.x, y: bedSpawn.y, z: bedSpawn.z } : null,
@@ -4606,7 +4615,7 @@ const saveManager = createWorldSaveManager({
         }
     },
     worldId: ACTIVE_WORLD.id,
-    hasWorld: () => Boolean(world) && !onlineGuest,
+    hasWorld: () => worldSaveReady && Boolean(world) && !onlineGuest,
     onToast: showToast,
     onSaveState: setSaveIndicator,
     onBuildDuration: duration => { perf.buildMs = duration; },
@@ -5018,6 +5027,7 @@ async function init() {
     renderer.setSize(window.innerWidth, window.innerHeight);
     document.body.appendChild(renderer.domElement);
     fxaa = createWorldFXAA(THREE, renderer);
+    saveManager.bindPageLifecycle(window, document);
     window.addEventListener('pagehide', event => {
         if(event.persisted)return; // BFCache mantém a sessão para pageshow.
         fxaa.dispose();world?.meshQueue?.dispose();playerLighting?.dispose();
@@ -5096,6 +5106,7 @@ async function init() {
     // sob o jogador em terceira pessoa. Pool fixo, criado junto com o mundo.
     contactShadows = createContactShadowSystem({ THREE, scene, max: CONTACT_SHADOW_MAX });
     const save = onlineGuest ? null : await loadGame();
+    world.onSaveDirty = () => saveManager.markDirty();
     if (save) {
         gameMode = online ? SURVIVAL : save.gameMode;
         world.edits = save.edits;
@@ -5239,6 +5250,13 @@ async function init() {
 
     document.addEventListener('mousemove', onLookMove, true);
     controls = new PointerLockControls(camera, document.body);
+    const unbindInputFocus = bindInputFocusReset({ win: window, doc: document,
+        lockElement: document.body, reset: resetInputFlags });
+    window.addEventListener('pagehide', function removeInputFocus(event) {
+        if (event.persisted) return;
+        unbindInputFocus();
+        window.removeEventListener('pagehide', removeInputFocus);
+    });
     const menu = document.getElementById('menu');
     const btnPlay = document.getElementById('btn-play');
 
@@ -5251,6 +5269,7 @@ async function init() {
     const optionsDialog = document.getElementById('options-dialog');
     document.getElementById('btn-menu-options')?.addEventListener('click', () => {
         if (!optionsDialog) return;
+        resetInputFlags();
         // o cartão de pausa sai de cena enquanto as opções estão abertas: duas
         // janelas empilhadas pareciam uma atravessando a outra
         document.body.classList.add('options-open');
@@ -5383,8 +5402,12 @@ async function init() {
         // Com o chat aberto, o teclado é dele (inclusive o T que abriu).
         if (chat.open) return;
         if (inventoryOpen) { handleInventoryKey(event); return; }
-        if (!controls.isLocked) return;
+        if (!controls.isLocked || dead || document.hidden || document.querySelector('dialog[open]')) return;
         const code = event.code;
+        // Autorepeat de uma tecla que ficou fisicamente apertada durante blur
+        // não deve ressuscitar o movimento sem uma nova pressão.
+        if (event.repeat && !pressedKeys.has(code)) return;
+        pressedKeys.add(code);
         if (code === bindingCode('forward')) { moveForward = true; return; }
         if (code === bindingCode('left')) { moveLeft = true; return; }
         if (code === bindingCode('back')) { moveBackward = true; return; }
@@ -5412,12 +5435,18 @@ async function init() {
 
     document.addEventListener('keyup', (event) => {
         const code = event.code;
+        pressedKeys.delete(code);
         if (code === bindingCode('forward')) { moveForward = false; return; }
         if (code === bindingCode('left')) { moveLeft = false; return; }
         if (code === bindingCode('back')) { moveBackward = false; return; }
         if (code === bindingCode('right')) { moveRight = false; return; }
         if (code === bindingCode('jump')) { jumpHeld = false; swimStrokeLocked = false; return; }
-        if (code === bindingCode('sprint') || ((bindingCode('sprint') === 'ShiftLeft' || bindingCode('sprint') === 'ShiftRight') && (code === 'ShiftLeft' || code === 'ShiftRight'))) { isSprinting = false; return; }
+        if (code === bindingCode('sprint') || ((bindingCode('sprint') === 'ShiftLeft' || bindingCode('sprint') === 'ShiftRight') && (code === 'ShiftLeft' || code === 'ShiftRight'))) {
+            isSprinting = pressedKeys.has(bindingCode('sprint')) ||
+                ((bindingCode('sprint') === 'ShiftLeft' || bindingCode('sprint') === 'ShiftRight') &&
+                    (pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight')));
+            return;
+        }
         if (code === bindingCode('crouch')) { wantToCrouch = false; return; }
     });
 
@@ -5514,7 +5543,7 @@ async function init() {
     }
 
     document.addEventListener('mousedown', (event) => {
-        if (!playing() || inventoryOpen || chat.open) return;
+        if (!playing() || inventoryOpen || chat.open || dead || document.hidden || document.querySelector('dialog[open]')) return;
         if (event.button === 0) {
             mouseLeftHeld = true;
             syncAttackHeld();
@@ -5569,7 +5598,7 @@ async function init() {
 
         stick.addEventListener('pointerdown', (event) => {
             if (touchEditing) return; // editando, o dedo move a peça, não o jogador
-            if (!playing() || inventoryOpen || touchStick.pointerId !== null) return;
+            if (!playing() || inventoryOpen || chat.open || dead || document.hidden || touchStick.pointerId !== null) return;
             event.preventDefault();
             touchStick.pointerId = event.pointerId;
             // o centro é onde o dedo encostou: um toque no meio do disco não anda
@@ -5621,7 +5650,7 @@ async function init() {
 
         canvas.addEventListener('pointerdown', (event) => {
             if (touchEditing) return; // o fundo não faz nada enquanto se arrasta peças
-            if (!playing() || event.pointerType === 'mouse' || touchLook.pointerId !== null) return;
+            if (!playing() || inventoryOpen || chat.open || dead || document.hidden || event.pointerType === 'mouse' || touchLook.pointerId !== null) return;
             event.preventDefault();
             touchLook.pointerId = event.pointerId;
             touchLook.lastX = touchLook.startX = event.clientX;
@@ -5684,7 +5713,7 @@ async function init() {
             button.addEventListener('pointerdown', (event) => {
                 event.preventDefault();
                 if (touchEditing) return; // editando, o botão é peça e não ação
-                if (!playing()) return;
+                if (!playing() || inventoryOpen || chat.open || dead || document.hidden) return;
                 haptic('button');
                 button.setPointerCapture?.(event.pointerId);
                 if (id === 'jump') { pressJump(); jumpHeld = true; pressButton(id, true); return; }
@@ -5751,8 +5780,8 @@ async function init() {
     if (touchMode) setupTouchControls();
     if (debugOption) debugOption.hidden = false;
 
-    setInterval(() => { if (playing() || online?.host) saveGame(true); }, 30000);
-    document.addEventListener('visibilitychange', () => { if (document.hidden) saveGame(true, true, true); });
+    setInterval(() => { if (saveManager.hasDirtyState() && (playing() || online?.host)) saveGame(true); }, 30000);
+    // O flush de ciclo de vida é registrado no manager antes dos recursos GPU.
 
     if (new URLSearchParams(location.search).has('debug')) {
         window.dbg = {
@@ -5800,6 +5829,8 @@ async function init() {
         };
     }
 
+    worldSaveReady = true;
+    if (!save || recoveredSavedPosition) saveManager.markDirty();
     if (online) startOnlinePlay();
     updateSurvivalUI();
     document.getElementById('btn-play').disabled = false;
@@ -5898,6 +5929,8 @@ function startOnlinePlay() {
             const ended = document.getElementById('online-ended');
             ended.oncancel = event => event.preventDefault();
             document.getElementById('online-leave').onclick = () => location.reload();
+            touchActive = false;
+            resetInputFlags();
             ended.showModal();
         } else {
             saveGame(true, true);
@@ -5958,6 +5991,8 @@ function animate() {
     // anda, a água corre, os bichos vivem. Só o jogador é que fica parado,
     // porque o mouse está solto e as teclas vão para a linha de digitação.
     const worldRunning = playing() || chat.open;
+    // Tempo do mundo, jogador, drops e fornalhas também mudam sem editar voxel.
+    if (worldRunning || inventoryOpen || sleep.active) saveManager.markDirty();
     debugFrameSamples.record(rawDt * 1000, debugVisible && worldRunning && !document.hidden);
     if (worldRunning) {
         // Dormindo, o corpo fica parado: quem manda na câmera é `updateSleep`,
@@ -5999,7 +6034,7 @@ function animate() {
     // A dormida anda mesmo com o jogador parado: ela é quem mexe na câmera.
     if (sleep.active) updateSleep(dt);
     // Mirar, cavar e comer são do mouse: com o chat aberto não há mouse no jogo.
-    if (playing() && !sleep.active) {
+    if (playing() && !sleep.active && !inventoryOpen && !chat.open && !dead && !document.hidden) {
         updateTarget();
         if (!strikeCreature()) updateMining(dt);
         updateEating(dt);

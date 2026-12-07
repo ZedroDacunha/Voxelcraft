@@ -170,7 +170,7 @@ test('cada acontecimento chama a vibração certa, no lugar certo', () => {
 test('botão apertado vibra e pausar cancela um pulso no meio', () => {
     const buttons = game.slice(game.indexOf("for (const button of ui.querySelectorAll('[data-touch]'))"),
         game.indexOf("// Hotbar: no toque não existe roda do mouse"));
-    assert.match(buttons, /if \(!playing\(\)\) return;\n {16}haptic\('button'\);/);
+    assert.match(buttons, /if \(!playing\(\) \|\| inventoryOpen \|\| chat\.open \|\| dead \|\| document\.hidden\) return;\n {16}haptic\('button'\);/);
     // dano longo pode estar vibrando quando o jogador pausa ou morre
     assert.match(sliceFn(game, 'resetInputFlags'), /stopHaptics\(\);/);
     assert.match(sliceFnNested(hapticsModule, 'stopHaptics'), /navigator\.vibrate\(0\)/);
