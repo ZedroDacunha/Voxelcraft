@@ -1609,8 +1609,6 @@ export function createSheepSystemClass({
             if(!ai)return;
             advancePredator(e,at,SHEEP_FLEE_TIME);
             if(at>=e.fleeUntil)ai.panic=false;
-            if(at<ai.nextScan)return;
-            ai.nextScan=at+AI_SCAN_MIN+hash2(e.id,Math.floor(at*10),913)*(AI_SCAN_MAX-AI_SCAN_MIN);
             if(at>=ai.nextPredatorScan&&tryConsumeSensorBudget('normal','volume')) {
                 ai.nextPredatorScan=at+AI_PREDATOR_SCAN_MIN+hash2(e.id,Math.floor(at*10),917)*(AI_PREDATOR_SCAN_MAX-AI_PREDATOR_SCAN_MIN);
                 const predator=nearestPredator(e,zombies,SHEEP_VIEW_MIN_DOT);
