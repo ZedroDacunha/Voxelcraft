@@ -129,12 +129,12 @@ export function pruneUnsupportedCaveOres(chunk, config) {
  * preservados: a borda funciona como halo conservador para não cortar pilares
  * e arcos que continuam no chunk vizinho.
  */
-function isCavePruneRock(type, ID) {
+export function isCavePruneRock(type, ID) {
     return type === ID.STONE || type === ID.COAL_ORE || type === ID.COPPER_ORE
         || type === ID.IRON_ORE || type === ID.GOLD_ORE || type === ID.DIAMOND_ORE;
 }
 
-function visitCavePruneNeighbor(index, nx, ny, nz, data, visited, queue, state, config) {
+export function visitCavePruneNeighbor(index, nx, ny, nz, data, visited, queue, state, config) {
     const { CHUNK_SIZE, WORLD_HEIGHT, ID } = config;
     if (ny <= 2 || ny >= WORLD_HEIGHT || nx < 0 || nx >= CHUNK_SIZE
         || nz < 0 || nz >= CHUNK_SIZE) {
