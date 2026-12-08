@@ -3,6 +3,7 @@ import { hash2, hash3, Noise3D } from './world-math.js';
 
 export const CHAMBER_CELL_XZ = 24;
 export const CHAMBER_CELL_Y = 16;
+export const MAX_COMPONENT_CHECK = 10;
 
 /** Campos de ruído 3D avaliados em coordenadas absolutas do mundo. */
 export class CaveGenerator {
@@ -150,7 +151,7 @@ export function visitCavePruneNeighbor(index, nx, ny, nz, data, visited, queue, 
     if (visited[index]) return;
     visited[index] = 1;
     queue[state.tail++] = index;
-    if (state.tail >= 10) state.anchored = true;
+    if (state.tail >= MAX_COMPONENT_CHECK) state.anchored = true;
 }
 
 export function pruneFloatingCaveRocks(chunk, terrain) {
@@ -172,7 +173,7 @@ export function pruneFloatingCaveRocks(chunk, terrain) {
                 let head = 0, tail = 0, anchored = false, allExposed = true;
                 queue[tail++] = start;
                 visited[start] = 1;
-                while (head < tail && tail < 10 && !anchored) {
+                while (head < tail && tail < MAX_COMPONENT_CHECK && !anchored) {
                     const index = queue[head++];
                     const py = Math.floor(index / plane);
                     const rem = index - py * plane;
@@ -195,7 +196,7 @@ export function pruneFloatingCaveRocks(chunk, terrain) {
                     anchored = state.anchored;
                     if (!state.exposed) allExposed = false;
                 }
-                if (!anchored && tail < 10 && allExposed) {
+                if (!anchored && tail < MAX_COMPONENT_CHECK && allExposed) {
                     for (let n = 0; n < tail; n++) data[queue[n]] = 0;
                 }
             }
