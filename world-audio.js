@@ -253,6 +253,10 @@ const RAIN_RECIPE = Object.freeze({ gain: 0.38, cut: 6200, q: 0.55, loopSeconds:
 export const WATERFALL_RECIPE = Object.freeze({
     gain: 0.5, cut: 2600, q: 0.6, loopSeconds: 2.5,
 });
+// Ressonância subterrânea discreta; gotas ficam no mesmo buffer em loop.
+export const CAVE_RECIPE = Object.freeze({
+    gain: 0.026, cut: 880, q: 0.85, loopSeconds: 6,
+});
 // A cachoeira entra e sai mais devagar que o ambiente: o jogador pode estar
 // andando na beirada do alcance, e um fade curto faria o som piscar.
 export const WATERFALL_FADE_SECONDS = 1.1;
@@ -479,7 +483,7 @@ export function createAudioSystem({
     // Receita de um laço contínuo: ambiente (vento/grilos) ou cachoeira.
     function loopRecipeFor(name) {
         if (name === 'rain') return RAIN_RECIPE;
-        return AMBIENT_RECIPES[name] ?? (name === 'waterfall' ? WATERFALL_RECIPE : null);
+        return AMBIENT_RECIPES[name] ?? (name === 'waterfall' ? WATERFALL_RECIPE : name === 'cave' ? CAVE_RECIPE : null);
     }
 
     function ambientBufferFor(context, name) {
@@ -540,6 +544,21 @@ export function createAudioSystem({
                 const k = i / fade;
                 data[i] = (data[i] * k + scratch[length + i] * normalize * (1 - k));
             }
+        } else if (name === 'cave') {
+            // Ressonância grave contínua e gotas orgânicas, no mesmo buffer cíclico.
+            const drops = [0.72, 2.18, 4.91, 5.48];
+            for (let i = 0; i < length; i++) {
+                const t = i / sampleRate;
+                let value = Math.sin(twoPi * 53 * t) * 0.10
+                    + Math.sin(twoPi * 71 * t + 0.7) * 0.045;
+                for (const start of drops) {
+                    const age = t - start;
+                    if (age < 0 || age > 0.28) continue;
+                    const envelope = Math.exp(-age * 18);
+                    value += Math.sin(twoPi * (610 - age * 260) * age) * envelope * 0.085;
+                }
+                data[i] = value;
+            }
         } else if (name === 'crickets') {
             // sequência fixa de pulsos: curto, agudo, com silêncio entre eles.
             // O laço de 4 s cabe ~3 "chamados", o que soa orgânico sem repetir
@@ -572,6 +591,7 @@ export function createAudioSystem({
     }
 
     const ambientNodes = new Map();
+    let caveApplied = 0;
 
     function ensureAmbientLayer(name) {
         const existing = ambientNodes.get(name);
@@ -652,6 +672,22 @@ export function createAudioSystem({
         const param = layer.gain.gain;
         if (typeof param.setTargetAtTime === 'function') param.setTargetAtTime(target, when, ramp);
         else param.value = target;
+        return true;
+    }
+
+    function setCaveLevel(level) {
+        const value = Number(level);
+        const wanted = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+        if (Math.abs(wanted - caveApplied) < 0.03) return false;
+        if (wanted > 0 && effectiveVolume() <= 0 && !ambientNodes.has('cave')) return false;
+        const layer = wanted > 0 ? ensureAmbientLayer('cave') : ambientNodes.get('cave');
+        if (!layer) { caveApplied = 0; return false; }
+        const when = state.context.currentTime ?? 0;
+        const target = wanted * CAVE_RECIPE.gain;
+        const param = layer.gain.gain;
+        if (typeof param.setTargetAtTime === 'function') param.setTargetAtTime(target, when, 0.78);
+        else param.value = target;
+        caveApplied = wanted;
         return true;
     }
 
@@ -775,6 +811,7 @@ export function createAudioSystem({
             // nada a fazer: contexto já fechado
         }
         ambientNodes.clear();
+        caveApplied = 0;
         state.context = null;
         state.master = null;
         state.burialFilter=state.burialGain=state.directGain=null;state.buried=false;
@@ -791,6 +828,7 @@ export function createAudioSystem({
         preload,
         setAmbientLevels,
         setWaterfallLevel,
+        setCaveLevel,
         setRainLevel,
         setSuffocating,
         stopAmbient,

@@ -1,5 +1,6 @@
 import { TreeShapes } from './world-tree-shapes.js';
 import { hash2, Noise2D, smoothstep } from './world-math.js';
+import { CaveGenerator, carveCavesForChunk } from './world-caves.js';
 import { OreGenerator } from './world-ore-generation.js';
 import { BlockCatalog, ID } from './world-catalog.js';
 
@@ -204,8 +205,7 @@ export class TerrainGenerator {
         this.hills = new Noise2D(seed + 1013);
         this.temperature = new Noise2D(seed + 2131);
         this.moisture = new Noise2D(seed + 3769);
-        this.caves = new Noise2D(seed + 5021);
-        this.caveBranches = new Noise2D(seed + 6073);
+        this.caves = new CaveGenerator(seed, config);
         this.rivers = new Noise2D(seed + 7109);
         this.oreGenerator = new OreGenerator(seed, config);
     }
@@ -214,9 +214,7 @@ export class TerrainGenerator {
         return lx + lz * CHUNK_SIZE + y * CHUNK_SIZE * CHUNK_SIZE;
     }
     isCave(wx, y, wz) {
-        const tunnel = this.caves.noise((wx + y * 0.7) * 0.045, (wz - y * 0.38) * 0.045);
-        const branch = this.caveBranches.noise((wx - y * 0.42) * 0.045, (wz + y * 0.65) * 0.045);
-        return Math.abs(tunnel) < 0.06 && Math.abs(branch) < 0.06;
+        return this.caves.shouldCarve(wx, y, wz);
     }
     biomeAt(wx, wz) {
         const { BIOME } = this.config;
@@ -299,7 +297,6 @@ export class TerrainGenerator {
                         const oreType = this.oreGenerator.getOreType(wx, y, wz, coalVeins[this.index(lx, y, lz)]);
                         if (oreType !== null) type = oreType;
                     }
-                    if (type === ID.STONE && y >= 6 && y <= h - 4 && this.isCave(wx, y, wz)) type = 0;
                     chunk.data[this.index(lx, y, lz)] = type;
                 }
 
@@ -318,6 +315,7 @@ export class TerrainGenerator {
                 if (riverWaterTop > chunk.maxY) chunk.maxY = riverWaterTop;
             }
         }
+        carveCavesForChunk(chunk, this, heights, waterTops);
         this.plantTrees(chunk, heights, biomes, waterTops, ox, oz);
         this.plantTallGrass(chunk, heights, biomes, ox, oz);
     }

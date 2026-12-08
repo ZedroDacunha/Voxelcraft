@@ -28,7 +28,7 @@ function runWorkerSource(seed, cx, cz) {
 
 test('o código do worker inclui todas as dependências do gerador', () => {
     const source = createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CONFIG });
-    for (const dependency of ['class Noise2D', 'class OreGenerator', 'class TerrainGenerator', 'COAL_VEIN_CONFIG']) {
+    for (const dependency of ['class Noise2D', 'class Noise3D', 'class CaveGenerator', 'pruneUnsupportedCaveOres', 'carveCavesForChunk', 'class OreGenerator', 'class TerrainGenerator', 'COAL_VEIN_CONFIG']) {
         assert.ok(source.includes(dependency), `worker sem ${dependency}`);
     }
 });

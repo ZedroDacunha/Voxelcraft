@@ -25,7 +25,7 @@
 // versões antigas do cache.
 
 const CACHE_PREFIX = 'voxel-sandbox';
-const CACHE_VERSION = 'v60';
+const CACHE_VERSION = 'v61';
 const CACHE_NAME = `${CACHE_PREFIX}-${CACHE_VERSION}`;
 const OFFLINE_DOCUMENT = './index.html';
 const TOOLS_PATH = new URL('./tools/', self.location).pathname;
@@ -73,7 +73,9 @@ const MINIMUM_SHELL = [
     './world-door.js',
     './world-tree-shapes.js',
     './world-math.js',
+    './world-caves.js',
     './world-ore-generation.js',
+    './tools/cavernas-preview.html',
     './world-terrain.js',
     './world-save-codec.js',
     './world-save-lock.js',

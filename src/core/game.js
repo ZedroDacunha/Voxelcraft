@@ -38,6 +38,7 @@ import { createTextureTools } from '../textures/texture-atlas.js';
 import { createSuffocationFeedback, suffocationTextures } from './game-suffocation-feedback.js';
 import { createCrackCanvas } from '../textures/crack-textures.js';
 import { createSoundEngine } from '../audio/sound-engine.js';
+import { caveAmbienceLevel } from '../../world-ambient-sounds.js';
 import { createHaptics } from '../audio/haptics.js';
 import { createCreatureSystem } from '../entities/creature-entity.js';
 import { createSheepSystem } from '../entities/sheep-entity.js';
@@ -3280,6 +3281,34 @@ function updateSky() {
 // rampa — sem isso o capim pararia de um quadro para o outro no fim da fase.
 // Pausa, menu e aba escondida congelam o vento em vez de zerá-lo.
 const windState = { time: 0, level: 0 };
+let caveSoundLevel = -1;
+
+/** O som depende da iluminação efetiva do voxel, não apenas da altitude. */
+function updateCaveAmbience() {
+    let level = 0;
+    if (world && playing() && !dead && !document.hidden && !world.water?.headInWater) {
+        const p = player.pos;
+        const x = Math.floor(p.x);
+        const y = Math.floor(p.y + player.eye);
+        const z = Math.floor(p.z);
+        if (y >= 0 && y < WORLD_HEIGHT) {
+            const chunk = world.getChunk(floorDiv(x, CHUNK_SIZE), floorDiv(z, CHUNK_SIZE));
+            if (chunk) {
+                const sky = chunk.skyLight[idx(x - chunk.cx * CHUNK_SIZE, y, z - chunk.cz * CHUNK_SIZE)];
+                const surface = world.generator.heightAt(x, z);
+                level = caveAmbienceLevel({
+                    skyLight: sky, playerY: p.y, surfaceY: surface,
+                    submerged: Boolean(world.water?.headInWater),
+                });
+            }
+        }
+    }
+    // Quantização reduz agendamentos WebAudio sem tornar o fade perceptível.
+    const quantized = Math.round(level * 8) / 8;
+    if (Math.abs(quantized - caveSoundLevel) < 0.12) return;
+    caveSoundLevel = quantized;
+    audio.setCaveLevel(quantized);
+}
 // Direção do vento do mundo; preenchida em init() (o pó e o capim leem daqui).
 let windDirection = { x: 1, z: 0 };
 
@@ -6293,6 +6322,7 @@ function animate() {
     renderChat();
     updateHand(dt);
     updateAmbient(dt);
+    updateCaveAmbience();
     updateGrassWind(dt);
     updateWaterfall(dt);
     // Flash de dano desligado (opção Efeitos): o vermelho nunca aparece; a

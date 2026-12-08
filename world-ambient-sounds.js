@@ -164,3 +164,16 @@ export function stepAmbient(state, dt, { availability = {}, random = Math.random
         changed: true,
     };
 }
+
+
+/** Intensidade progressiva da ambiência subterrânea (0..1).
+ * Só ativa com céu bloqueado, abaixo do relevo e fora d'água. */
+export function caveAmbienceLevel({ skyLight = 15, playerY = 0, surfaceY = 0, submerged = false } = {}) {
+    const sky = Number(skyLight);
+    const player = Number(playerY);
+    const surface = Number(surfaceY);
+    if (submerged || !Number.isFinite(sky) || sky > 1
+        || !Number.isFinite(player) || !Number.isFinite(surface) || player >= surface - 2) return 0;
+    const t = clamp01((surface - player - 3) / 11);
+    return t * t * (3 - 2 * t);
+}
