@@ -182,12 +182,16 @@ test('poda ilhas subterrâneas pequenas e preserva componentes ancorados', () =>
     for (let x = 3; x < 13; x++) chunk.data[at(x, 14, 8)] = ID.STONE;
     // Fragmento que alcança a borda do chunk representa continuidade no halo.
     chunk.data[at(0, 10, 10)] = ID.STONE;
+    // Componente maior que o limite, ligado ao maciço pela borda: a ancoragem
+    // parcial precisa propagar-se para o restante do componente.
+    for (let x = 1; x < 13; x++) chunk.data[at(x, 18, 11)] = ID.STONE;
 
     pruneFloatingCaveRocks(chunk, terrain);
     assert.equal(chunk.data[at(5, 10, 5)], 0, 'ilha de um bloco removida');
     for (let x = 7; x <= 11; x++) assert.equal(chunk.data[at(x, 10, 5)], 0, 'cacho pequeno removido');
     for (let x = 3; x < 13; x++) assert.equal(chunk.data[at(x, 14, 8)], ID.STONE, 'componente >= 10 preservado');
     assert.equal(chunk.data[at(0, 10, 10)], ID.STONE, 'fragmento na borda preservado pelo halo');
+    for (let x = 1; x < 13; x++) assert.equal(chunk.data[at(x, 18, 11)], ID.STONE, 'ancoragem parcial preserva a componente inteira');
 });
 
 test('múltiplas seeds e chunks não geram pedras unitárias isoladas no interior das cavernas', () => {
