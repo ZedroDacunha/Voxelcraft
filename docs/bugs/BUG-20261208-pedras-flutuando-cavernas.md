@@ -1,6 +1,7 @@
 ---
 type: bug-report
-status: em validação
+date: 2026-12-08
+status: resolvido
 component:
   - "[[Geração de cavernas]]"
   - "[[Terreno procedural]]"
@@ -13,6 +14,16 @@ tags:
 
 # Pedras flutuantes nas cavernas naturais
 
+> [!warning] Superado em parte por [[BUG-20261208-ilha-borda-chunk-cavernas]]
+> A poda descrita aqui eliminou as ilhas no **interior** do chunk, mas tratava a
+> divisa `x = 0/15` e `z = 0/15` como âncora — o que deixou sobrevivendo ilhas
+> de 1–2 blocos encostadas na fronteira — e rodava em passe único, com limiar 10.
+> A correção definitiva (halo real de 4 blocos, limiar 12, conectividade de 6
+> faces e poda iterativa em cascata de até 4 passes) está em
+> [[BUG-20261208-ilha-borda-chunk-cavernas]]. Os dois pontos abaixo que
+> continuam valendo: a poda roda após a escavação com buffers tipados
+> reutilizados e é idêntica na thread principal e no worker.
+
 ## 📌 Contexto e Sintomas
 
 Blocos isolados e pequenos cachos de pedra apareciam suspensos no vazio de túneis e câmaras subterrâneas, principalmente nas interseções dos campos de ruído 3D. Alguns veios de minério também podiam perder o suporte depois da escavação.
@@ -24,8 +35,8 @@ A escavação avalia o campo de ruído por voxel. Quando galerias e câmaras se 
 ## 🛠️ Solução Aplicada
 
 - Após escavar, a geração valida componentes subterrâneos de pedra e minério com BFS de 6 vizinhos cardeais.
-- Componentes com menos de 10 voxels só são removidos quando todos os seus blocos estão expostos ao ar da caverna.
-- Componentes com 10 ou mais blocos, contato com material sólido estrutural, fundo protegido ou borda do chunk são preservados. A borda atua como halo conservador para não cortar arcos e pilares que continuam no chunk vizinho.
+- Componentes pequenos só eram removidos quando todos os seus blocos estavam expostos ao ar da caverna.
+- Componentes grandes, com contato com material sólido estrutural, fundo protegido ou borda do chunk eram preservados — a borda atuava como halo conservador para não cortar arcos e pilares que continuam no chunk vizinho. **Esse critério se mostrou um falso positivo** e foi substituído pelo halo real de 4 blocos (ver [[BUG-20261208-ilha-borda-chunk-cavernas]]).
 - A fila e a marcação de visitados usam buffers tipados reutilizados no `CaveGenerator`.
 - A poda roda no mesmo módulo serializado para o Web Worker e na thread principal; a limpeza de minério sem apoio continua integrada ao pipeline.
 - O preview usa `TerrainGenerator.fill()`, portanto apresenta automaticamente o terreno pós-poda.
@@ -36,6 +47,7 @@ A escavação avalia o campo de ruído por voxel. Quando galerias e câmaras se 
 
 ## 🔗 Relações
 
+- [[BUG-20261208-ilha-borda-chunk-cavernas]]
 - [[MELHORIA-20261208-cavernas-naturais]]
 - [[world-caves.js]]
 - [[world-terrain.js]]
