@@ -11,11 +11,14 @@
 // o shader converte os dois canais em brilho — sem duplicar geometria nem
 // material e sem draw call extra. O cogumelo soma um brilho próprio, porque ele
 // é a fonte de luz da célula (ver `CAVE_MUSHROOM_LIGHT` em `world-catalog.js`).
+// Os espeleotemas vão além: a luz deles é a **média de canto ponderada** das
+// células que ocupam, a mesma transferência do mesher (ver
+// `world-cave-speleothems-render.js`), para a junção com a pedra não aparecer.
 import { ATLAS_UV_PAD_PX, atlasUV } from '../../world-catalog.js';
 import { FACES } from '../../world-faces.js';
 import { WARM_LIGHT_GLSL } from '../../world-lighting-effects.js';
 import { GLOW_MUSHROOM_VARIANTS, glowMushroomBoxes } from './world-cave-features.js';
-import { createSpeleothemAssets, updateSpeleothemLighting } from './world-cave-speleothems-render.js';
+import { attachSpeleothemDaylight, createSpeleothemAssets, updateSpeleothemLighting } from './world-cave-speleothems-render.js';
 
 /**
  * A face de baixo de uma caixa está escondida por outra caixa do mesmo modelo?
@@ -167,3 +170,5 @@ export function createCaveFeatureAssets(THREE, atlas, { mushroomLight = 0, maxAn
 
 /** Cintilação das tochas nos espeleotemas: um uniform por quadro, zero alocação. */
 export { updateSpeleothemLighting };
+/** Tom de sol do terreno aplicado aos espeleotemas (o céu nasce depois dos assets). */
+export { attachSpeleothemDaylight };
