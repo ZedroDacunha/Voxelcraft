@@ -75,6 +75,14 @@ export function coveredAt(system,x,y,z,blocks,ids) {
     }
     return false;
 }
+export function shareHerdGoal(leaderAI, followerAI, at) {
+    if (!leaderAI || !followerAI || leaderAI.sharedUntil <= at ||
+        (leaderAI.sharedMode !== 'forage' && leaderAI.sharedMode !== 'shelter')) return false;
+    followerAI.mode = leaderAI.sharedMode;
+    followerAI.goalX = leaderAI.sharedGoalX;
+    followerAI.goalZ = leaderAI.sharedGoalZ;
+    return true;
+}
 // Apenas líderes exploram. Destino escrito no objeto AI já alocado.
 export function findResource(system,e,mode,blocks,ids,skyLight=null) {
     const ai=e.ai, radius=mode==='shelter'?9:7;
