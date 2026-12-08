@@ -174,6 +174,6 @@ export function caveAmbienceLevel({ skyLight = 15, playerY = 0, surfaceY = 0, su
     const surface = Number(surfaceY);
     if (submerged || !Number.isFinite(sky) || sky > 1
         || !Number.isFinite(player) || !Number.isFinite(surface) || player >= surface - 2) return 0;
-    const t = clamp01((surface - player - 3) / 11);
+    const t = clamp01((surface - player - 3) / 24);
     return t * t * (3 - 2 * t);
 }
