@@ -169,6 +169,14 @@ export function pruneFloatingCaveRocks(chunk, terrain) {
             for (let x = 0; x < CHUNK_SIZE; x++) {
                 const start = x + z * CHUNK_SIZE + y * plane;
                 if (visited[start] || !isCavePruneRock(data[start], ID)) continue;
+                // Só inicia buscas na superfície do vazio; o interior da massa
+                // sólida não é candidato a fragmento flutuante.
+                if (x > 0 && data[start - 1] !== 0
+                    && data[start + 1] !== 0
+                    && data[start - CHUNK_SIZE] !== 0
+                    && data[start + CHUNK_SIZE] !== 0
+                    && data[start - plane] !== 0
+                    && data[start + plane] !== 0) continue;
 
                 let head = 0, tail = 0, anchored = false, allExposed = true;
                 queue[tail++] = start;
