@@ -178,20 +178,207 @@ test('poda ilhas subterrâneas pequenas e preserva componentes ancorados', () =>
     chunk.data[at(9, 10, 5)] = ID.STONE;
     chunk.data[at(10, 10, 5)] = ID.STONE;
     chunk.data[at(11, 10, 5)] = ID.STONE;
-    // Dez blocos conectados atingem o limite e são preservados.
+    // Dez blocos conectados ficam abaixo do limiar de 12 e são removidos.
     for (let x = 3; x < 13; x++) chunk.data[at(x, 14, 8)] = ID.STONE;
-    // Fragmento que alcança a borda do chunk representa continuidade no halo.
+    // Doze blocos compactos (2×2×3) atingem o limiar e são preservados.
+    // Bloco compacto, não viga de 1 bloco: a Etapa B corrói pontas com 5 AIR,
+    // mas células de bloco compacto têm < 5 AIR e permanecem.
+    for (let y = 16; y < 18; y++) {
+        for (let z = 8; z < 11; z++) {
+            for (let x = 3; x < 5; x++) chunk.data[at(x, y, z)] = ID.STONE;
+        }
+    }
+    // Bloco na divisa ligado ao maciço (vizinhos fora da câmara) permanece:
+    // a âncora é a conexão real com massa/halo sólido, não a divisa em si.
     chunk.data[at(0, 10, 10)] = ID.STONE;
-    // Componente maior que o limite, ligado ao maciço pela borda: a ancoragem
-    // parcial precisa propagar-se para o restante do componente.
-    for (let x = 1; x < 13; x++) chunk.data[at(x, 18, 11)] = ID.STONE;
+    // Componente compacto ligado ao maciço pela borda: a ancoragem parcial
+    // precisa propagar-se para o restante do componente.
+    for (let y = 18; y < 20; y++) {
+        for (let z = 11; z < 13; z++) {
+            for (let x = 1; x < 4; x++) chunk.data[at(x, y, z)] = ID.STONE;
+        }
+    }
 
     pruneFloatingCaveRocks(chunk, terrain);
     assert.equal(chunk.data[at(5, 10, 5)], 0, 'ilha de um bloco removida');
     for (let x = 7; x <= 11; x++) assert.equal(chunk.data[at(x, 10, 5)], 0, 'cacho pequeno removido');
-    for (let x = 3; x < 13; x++) assert.equal(chunk.data[at(x, 14, 8)], ID.STONE, 'componente >= 10 preservado');
-    assert.equal(chunk.data[at(0, 10, 10)], ID.STONE, 'fragmento na borda preservado pelo halo');
-    for (let x = 1; x < 13; x++) assert.equal(chunk.data[at(x, 18, 11)], ID.STONE, 'ancoragem parcial preserva a componente inteira');
+    for (let x = 3; x < 13; x++) assert.equal(chunk.data[at(x, 14, 8)], 0, 'componente < 12 removido');
+    for (let y = 16; y < 18; y++) {
+        for (let z = 8; z < 11; z++) {
+            for (let x = 3; x < 5; x++) assert.equal(chunk.data[at(x, y, z)], ID.STONE, 'componente >= 12 preservado');
+        }
+    }
+    assert.equal(chunk.data[at(0, 10, 10)], ID.STONE, 'bloco na divisa ligado ao maciço preservado');
+    for (let y = 18; y < 20; y++) {
+        for (let z = 11; z < 13; z++) {
+            for (let x = 1; x < 4; x++) assert.equal(chunk.data[at(x, y, z)], ID.STONE, 'ancoragem parcial preserva a componente inteira');
+        }
+    }
+});
+
+test('poda em cascata remove pontas e não deixa ilha órfã de 1–2 blocos', () => {
+    const terrain = {
+        config: CONFIG,
+        caves: new CaveGenerator(7781, CONFIG),
+    };
+    const chunk = makeChunk(0, 0, 48);
+    const at = (x, y, z) => x + z * CHUNK_SIZE + y * CHUNK_SIZE * CHUNK_SIZE;
+    // Câmara de ar ao redor da ponta pendurada no teto.
+    for (let y = 8; y < 16; y++) {
+        for (let z = 4; z < 12; z++) {
+            for (let x = 4; x < 12; x++) chunk.data[at(x, y, z)] = 0;
+        }
+    }
+    // Ponta vertical de 2 blocos pendurada: o bloco inferior tem 5 AIR e sai
+    // na Etapa B; o superior fica órfão e sai no pass seguinte (Etapa A/B).
+    chunk.data[at(8, 15, 8)] = ID.STONE;
+    chunk.data[at(8, 14, 8)] = ID.STONE;
+    // Piso onde o jogador pisa: sólido abaixo, ar acima — preservado.
+    chunk.data[at(6, 8, 6)] = ID.STONE;
+    chunk.data[at(6, 7, 6)] = ID.STONE;
+    // Teto protegido sob cascalho isolado no ar: a poda roda depois da proteção
+    // e não pode derrubar a tampinha que sustenta o bolsão granular.
+    chunk.data[at(10, 9, 10)] = ID.STONE;
+    chunk.data[at(10, 10, 10)] = ID.GRAVEL;
+
+    pruneFloatingCaveRocks(chunk, terrain);
+    assert.equal(chunk.data[at(8, 14, 8)], 0, 'ponta inferior removida');
+    assert.equal(chunk.data[at(8, 15, 8)], 0, 'ponta órfã removida em cascata');
+    assert.equal(chunk.data[at(6, 8, 6)], ID.STONE, 'piso preservado');
+    assert.equal(chunk.data[at(6, 7, 6)], ID.STONE, 'suporte do piso preservado');
+    assert.equal(chunk.data[at(10, 9, 10)], ID.STONE, 'tampo sob cascalho preservado');
+    assert.equal(chunk.data[at(10, 10, 10)], ID.GRAVEL, 'bolsão de cascalho intacto');
+    for (let y = 0; y <= 2; y++) {
+        for (let z = 0; z < CHUNK_SIZE; z++) {
+            for (let x = 0; x < CHUNK_SIZE; x++) assert.equal(chunk.data[at(x, y, z)], ID.STONE);
+        }
+    }
+});
+
+test('grade 3×3 contínua não deixa ilhas de 1–11 blocos nas divisas (halo real)', () => {
+    const isPruneRock = type => type === ID.STONE || type === ID.COAL_ORE || type === ID.COPPER_ORE
+        || type === ID.IRON_ORE || type === ID.GOLD_ORE || type === ID.DIAMOND_ORE;
+    const isWater = type => type === ID.WATER
+        || (ID.WATER_FLOW_1 !== undefined && ID.WATER_FALL !== undefined
+            && type >= ID.WATER_FLOW_1 && type <= ID.WATER_FALL);
+    const WORLD_W = CHUNK_SIZE * 3;
+    const WORLD_D = CHUNK_SIZE * 3;
+    const plane = WORLD_W * WORLD_D;
+    const worldIndex = (x, y, z) => x + z * WORLD_W + y * plane;
+
+    for (const seed of [18473, 991]) {
+        const generator = new TerrainGenerator(seed, CONFIG);
+        const world = new Uint8Array(WORLD_W * WORLD_D * WORLD_HEIGHT);
+        for (let cz = -1; cz <= 1; cz++) {
+            for (let cx = -1; cx <= 1; cx++) {
+                const chunk = { cx, cz, maxY: 0, data: new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT) };
+                generator.fill(chunk);
+                for (let y = 0; y < WORLD_HEIGHT; y++) {
+                    for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+                        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+                            const wx = (cx + 1) * CHUNK_SIZE + lx;
+                            const wz = (cz + 1) * CHUNK_SIZE + lz;
+                            world[worldIndex(wx, y, wz)] = chunk.data[lx + lz * CHUNK_SIZE + y * CHUNK_SIZE * CHUNK_SIZE];
+                        }
+                    }
+                }
+            }
+        }
+
+        const visited = new Uint8Array(world.length);
+        const queue = new Int32Array(world.length);
+        const small = [];
+        for (let y = 3; y < 42; y++) {
+            for (let z = 0; z < WORLD_D; z++) {
+                for (let x = 0; x < WORLD_W; x++) {
+                    const start = worldIndex(x, y, z);
+                    if (visited[start] || !isPruneRock(world[start])) continue;
+                    let head = 0;
+                    let tail = 0;
+                    let touchesStructural = false;
+                    let touchesEdge = false;
+                    let touchesDivisa = false;
+                    queue[tail++] = start;
+                    visited[start] = 1;
+                    while (head < tail) {
+                        const cur = queue[head++];
+                        const cy = Math.floor(cur / plane);
+                        const rem = cur - cy * plane;
+                        const cz = Math.floor(rem / WORLD_W);
+                        const cx = rem - cz * WORLD_W;
+                        if (cx === 0 || cx === WORLD_W - 1 || cz === 0 || cz === WORLD_D - 1) touchesEdge = true;
+                        // Divisas internas: colunas locais 0/15 de cada chunk.
+                        if (cx % CHUNK_SIZE === 0 || cx % CHUNK_SIZE === CHUNK_SIZE - 1
+                            || cz % CHUNK_SIZE === 0 || cz % CHUNK_SIZE === CHUNK_SIZE - 1) touchesDivisa = true;
+                        const dirs = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+                        for (const [dx, dy, dz] of dirs) {
+                            const nx = cx + dx;
+                            const ny = cy + dy;
+                            const nz = cz + dz;
+                            if (nx < 0 || nx >= WORLD_W || nz < 0 || nz >= WORLD_D || ny < 0 || ny >= WORLD_HEIGHT) continue;
+                            const nIndex = worldIndex(nx, ny, nz);
+                            const nType = world[nIndex];
+                            if (nType === 0 || isWater(nType)) continue;
+                            if (isPruneRock(nType)) {
+                                if (!visited[nIndex]) {
+                                    visited[nIndex] = 1;
+                                    queue[tail++] = nIndex;
+                                }
+                            } else {
+                                touchesStructural = true;
+                            }
+                        }
+                    }
+                    if (tail >= 1 && tail <= 11 && !touchesStructural && !touchesEdge) {
+                        small.push({ size: tail, touchesDivisa, at: [x, y, z] });
+                    }
+                }
+            }
+        }
+        assert.equal(small.length, 0,
+            `seed=${seed}: ilhas de 1–11 blocos desconectadas no ar: ${JSON.stringify(small.slice(0, 5))}`);
+    }
+
+    // Ilhas sintéticas de 1–2 blocos encostadas na divisa com halo de ar
+    // (caverna continua no vizinho) precisam ser removidas — a divisa 0/15
+    // não ancora mais por si só.
+    const caves = new CaveGenerator(7781, CONFIG);
+    const realShouldCarve = caves.shouldCarve.bind(caves);
+    caves.shouldCarve = (wx, y, wz, entrance = false, surfaceDepth = 0) => {
+        const inHalo = wx < 0 || wx >= CHUNK_SIZE || wz < 0 || wz >= CHUNK_SIZE;
+        if (inHalo && y >= 4 && y <= 20) return true;
+        return realShouldCarve(wx, y, wz, entrance, surfaceDepth);
+    };
+    const terrain = { config: CONFIG, caves, heightAt: () => 48, riverStrengthAt: () => 0 };
+    const chunk = makeChunk(0, 0, 48);
+    const at = (x, y, z) => x + z * CHUNK_SIZE + y * CHUNK_SIZE * CHUNK_SIZE;
+    for (let y = 4; y < 20; y++) {
+        for (let z = 2; z < 14; z++) {
+            for (let x = 2; x < 14; x++) chunk.data[at(x, y, z)] = 0;
+        }
+    }
+    // Ilha de 1 bloco na divisa oeste, com ar no chunk e ar no halo.
+    chunk.data[at(0, 10, 8)] = ID.STONE;
+    chunk.data[at(1, 10, 8)] = 0;
+    chunk.data[at(0, 9, 8)] = 0;
+    chunk.data[at(0, 11, 8)] = 0;
+    chunk.data[at(0, 10, 7)] = 0;
+    chunk.data[at(0, 10, 9)] = 0;
+    // Aglomerado de 2 blocos na divisa leste.
+    chunk.data[at(15, 10, 8)] = ID.STONE;
+    chunk.data[at(15, 11, 8)] = ID.STONE;
+    chunk.data[at(14, 10, 8)] = 0;
+    chunk.data[at(14, 11, 8)] = 0;
+    chunk.data[at(15, 9, 8)] = 0;
+    chunk.data[at(15, 12, 8)] = 0;
+    chunk.data[at(15, 10, 7)] = 0;
+    chunk.data[at(15, 10, 9)] = 0;
+    chunk.data[at(15, 11, 7)] = 0;
+    chunk.data[at(15, 11, 9)] = 0;
+    pruneFloatingCaveRocks(chunk, terrain);
+    assert.equal(chunk.data[at(0, 10, 8)], 0, 'ilha de 1 bloco na divisa removida');
+    assert.equal(chunk.data[at(15, 10, 8)], 0, 'aglomerado de 2 blocos na divisa removido');
+    assert.equal(chunk.data[at(15, 11, 8)], 0, 'aglomerado de 2 blocos na divisa removido');
 });
 
 test('múltiplas seeds e chunks não geram pedras unitárias isoladas no interior das cavernas', () => {

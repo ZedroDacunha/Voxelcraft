@@ -1,6 +1,24 @@
 import { TreeShapes } from './world-tree-shapes.js';
 import { clamp01, hash2, hash3, mulberry32, Noise2D, Noise3D, smoothstep } from './world-math.js';
-import { CaveGenerator, carveCavesForChunk, pruneUnsupportedCaveOres, pruneFloatingCaveRocks, isCavePruneRock, visitCavePruneNeighbor, MAX_COMPONENT_CHECK } from './world-caves.js';
+import {
+    CaveGenerator,
+    carveCavesForChunk,
+    pruneUnsupportedCaveOres,
+    pruneFloatingCaveRocks,
+    isCavePruneRock,
+    isCavePruneWater,
+    caveHaloSolid,
+    fillCaveHaloColumn,
+    caveNeighborKind,
+    caveCellHasAir,
+    HALO,
+    MIN_ANCHORED_COMPONENT_SIZE,
+    MAX_PRUNE_PASSES,
+    CAVE_CELL_AIR,
+    CAVE_CELL_WATER,
+    CAVE_CELL_ROCK,
+    CAVE_CELL_STRUCTURAL,
+} from './world-caves.js';
 import { CHAMBER_CELL_XZ, CHAMBER_CELL_Y } from './world-caves.js';
 import { COAL_VEIN_CONFIG, OreGenerator } from './world-ore-generation.js';
 import { TerrainGenerator } from './world-terrain.js';
@@ -8,6 +26,8 @@ import { TerrainGenerator } from './world-terrain.js';
 // Monta o código do Web Worker. O worker não recebe imports: cada peça usada
 // pelo gerador precisa ser injetada explicitamente. Manter esta lista num
 // módulo próprio permite testar a paridade com o gerador da thread principal.
+// A poda de pedras flutuantes usa o mesmo halo determinístico nos dois lados:
+// se uma destas funções ficar de fora, main thread e worker divergem.
 export function createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CONFIG }) {
     return [
         `const CHUNK_SIZE = ${CHUNK_SIZE};`,
@@ -16,7 +36,13 @@ export function createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CO
         `const COAL_VEIN_CONFIG = ${JSON.stringify(COAL_VEIN_CONFIG)};`,
         `const CHAMBER_CELL_XZ = ${CHAMBER_CELL_XZ};`,
         `const CHAMBER_CELL_Y = ${CHAMBER_CELL_Y};`,
-        `const MAX_COMPONENT_CHECK = ${MAX_COMPONENT_CHECK};`,
+        `const HALO = ${HALO};`,
+        `const MIN_ANCHORED_COMPONENT_SIZE = ${MIN_ANCHORED_COMPONENT_SIZE};`,
+        `const MAX_PRUNE_PASSES = ${MAX_PRUNE_PASSES};`,
+        `const CAVE_CELL_AIR = ${CAVE_CELL_AIR};`,
+        `const CAVE_CELL_WATER = ${CAVE_CELL_WATER};`,
+        `const CAVE_CELL_ROCK = ${CAVE_CELL_ROCK};`,
+        `const CAVE_CELL_STRUCTURAL = ${CAVE_CELL_STRUCTURAL};`,
         `const clamp01 = ${clamp01.toString()};`,
         `const smoothstep = ${smoothstep.toString()};`,
         mulberry32.toString(),
@@ -27,7 +53,11 @@ export function createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CO
         CaveGenerator.toString(),
         pruneUnsupportedCaveOres.toString(),
         isCavePruneRock.toString(),
-        visitCavePruneNeighbor.toString(),
+        isCavePruneWater.toString(),
+        fillCaveHaloColumn.toString(),
+        caveHaloSolid.toString(),
+        caveNeighborKind.toString(),
+        caveCellHasAir.toString(),
         pruneFloatingCaveRocks.toString(),
         carveCavesForChunk.toString(),
         OreGenerator.toString(),
