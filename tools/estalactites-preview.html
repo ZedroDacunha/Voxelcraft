@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VoxelCraft · Estalactites e estalagmites</title>
+<style>
+:root{color-scheme:dark;font:15px/1.5 system-ui,sans-serif;background:#0e1318;color:#e5e9ed}
+body{max-width:1180px;margin:26px auto;padding:0 18px}
+h1{font-size:1.5rem;margin:0 0 6px}
+p.lead{color:#aab5bf;margin:0 0 16px}
+.controls{display:grid;gap:14px;padding:14px;background:#1b242c;border:1px solid #35424c;border-radius:10px}
+.row{display:flex;flex-wrap:wrap;gap:18px;align-items:end}
+label{display:grid;gap:6px;color:#bac5ce;font-size:.85rem;min-width:230px;flex:1}
+input[type=range]{width:100%;accent-color:#d28b41}
+select,input[type=number]{font:inherit;color:#f4f6f8;background:#10161b;border:1px solid #53616c;border-radius:6px;padding:7px}
+.readout{display:flex;flex-wrap:wrap;gap:8px 18px;color:#c8d2da;font-size:.86rem}
+.readout b{color:#f2c07a;font-weight:650}
+.stage{position:relative;margin-top:16px;background:#07090c;border:1px solid #35424c;border-radius:10px;overflow:hidden}
+canvas{display:block;width:100%;height:560px;touch-action:none}
+.hint{position:absolute;left:12px;bottom:10px;color:#7f8c97;font-size:.78rem;pointer-events:none}
+.legend{display:flex;flex-wrap:wrap;gap:10px 18px;margin-top:14px;color:#b9c3cb;font-size:.82rem}
+.legend span{display:flex;align-items:center;gap:6px}
+.swatch{width:12px;height:12px;border-radius:2px;display:inline-block}
+table{border-collapse:collapse;margin-top:16px;font-size:.84rem;color:#c3ccd4;width:100%}
+th,td{border:1px solid #33414b;padding:6px 9px;text-align:left}
+th{background:#1b242c;color:#e7edf2;font-weight:650}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<h1>Estalactites e estalagmites · geometria, textura e luz</h1>
+<p class="lead">
+    Os seis templates do jogo (três portes de cada família) encaixados em blocos reais de <code>STONE</code>,
+    com a textura derivada do mesmo gerador de pixels da pedra. Arraste para girar, use a roda para aproximar.
+</p>
+
+<div class="controls">
+    <div class="row">
+        <label>Cenário de luz
+            <input id="luz" type="range" min="0" max="100" value="82" step="1">
+        </label>
+        <label>Luz do céu na célula (canal R)
+            <input id="ceu" type="range" min="0" max="15" value="0" step="1">
+        </label>
+        <label>Seed das variações
+            <input id="seed" type="number" value="4241" step="1" min="0">
+        </label>
+    </div>
+    <div class="readout" id="readout"></div>
+</div>
+
+<div class="stage">
+    <canvas id="palco"></canvas>
+    <span class="hint">arraste = girar · roda = zoom · as formações respondem à luz em tempo real</span>
+</div>
+
+<div class="legend">
+    <span><i class="swatch" style="background:#7c7d80"></i>Pedra do mundo (<code>stonePixel</code>)</span>
+    <span><i class="swatch" style="background:#ffb45b"></i>Tocha: luz quente 14</span>
+    <span><i class="swatch" style="background:#6ac5d9"></i>Cogumelo: bioluminescência 6</span>
+    <span><i class="swatch" style="background:#05070a"></i>Escuridão total: céu 0, bloco 0</span>
+</div>
+
+<table id="tabela">
+    <thead><tr><th>Template</th><th>Porte</th><th class="num">Altura</th><th class="num">Células</th><th class="num">Anéis</th><th class="num">Pé-direito mínimo</th></tr></thead>
+    <tbody></tbody>
+</table>
+
+<script type="module">
+import * as THREE from '../vendor/three/three.module.js';
+import { stonePixel } from '../world-textures.js';
+import {
+    SPELEOTHEM_TEMPLATES, packInstanceLight, speleothemBatchKey, speleothemRollAt,
+} from '../src/world/world-cave-speleothems.js';
+import {
+    createSpeleothemGeometry, createSpeleothemMaterial, getSpeleothemTexture,
+    updateSpeleothemLighting,
+} from '../src/world/world-cave-speleothems-render.js';
+
+const canvas = document.getElementById('palco');
+const readout = document.getElementById('readout');
+const sliderLuz = document.getElementById('luz');
+const sliderCeu = document.getElementById('ceu');
+const inputSeed = document.getElementById('seed');
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05070a);
+scene.fog = new THREE.Fog(0x05070a, 14, 30);
+const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 100);
+
+// ---------------------------------------------------------------------------
+// Pedra real: o mesmo gerador de pixels do tile STONE, assado num canvas 32×32.
+// ---------------------------------------------------------------------------
+function stoneTexture() {
+    const cell = 32;
+    const tela = document.createElement('canvas');
+    tela.width = cell;
+    tela.height = cell;
+    const context = tela.getContext('2d');
+    context.imageSmoothingEnabled = false;
+    const image = context.createImageData(cell, cell);
+    for (let y = 0; y < cell; y++) {
+        for (let x = 0; x < cell; x++) {
+            const cor = stonePixel(x, y, 0);
+            const at = (y * cell + x) * 4;
+            image.data[at] = Math.round(cor[0]);
+            image.data[at + 1] = Math.round(cor[1]);
+            image.data[at + 2] = Math.round(cor[2]);
+            image.data[at + 3] = 255;
+        }
+    }
+    context.putImageData(image, 0, 0);
+    const texture = new THREE.CanvasTexture(tela);
+    texture.magFilter = THREE.NearestFilter;
+    texture.minFilter = THREE.NearestMipmapLinearFilter;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+}
+
+// ---------------------------------------------------------------------------
+// Cenário: piso e teto de blocos de pedra, e os seis portes encaixados neles.
+// ---------------------------------------------------------------------------
+const pedra = stoneTexture();
+const materialPedra = new THREE.MeshLambertMaterial({ map: pedra });
+const geometriaBloco = new THREE.BoxGeometry(1, 1, 1);
+const rocha = new THREE.Group();
+scene.add(rocha);
+for (let x = -3; x <= 3; x++) {
+    for (let z = -2; z <= 2; z++) {
+        const piso = new THREE.Mesh(geometriaBloco, materialPedra);
+        piso.position.set(x + 0.5, -0.5, z + 0.5);
+        rocha.add(piso);
+        const teto = new THREE.Mesh(geometriaBloco, materialPedra);
+        teto.position.set(x + 0.5, 4.5, z + 0.5);
+        rocha.add(teto);
+    }
+}
+
+// Uma malha instanciada por template — é exatamente como o jogo desenha: um draw
+// call por variante, com a rotação Y discreta e a micro-escala do sorteio.
+const textura = getSpeleothemTexture(THREE, { maxAnisotropy: renderer.capabilities.getMaxAnisotropy() });
+const material = createSpeleothemMaterial(THREE, textura);
+const lotes = new Map();
+const colunaX = { broto: -2, media: 0.5, alongada: 3 };
+
+for (const template of SPELEOTHEM_TEMPLATES) {
+    const geometry = createSpeleothemGeometry(THREE, template);
+    const mesh = new THREE.InstancedMesh(geometry, material, 1);
+    mesh.name = speleothemBatchKey(template, 0, 0);
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3).fill(1), 3);
+    mesh.frustumCulled = true;
+    scene.add(mesh);
+    lotes.set(template.key, mesh);
+}
+
+/**
+ * Recoloca as instâncias (posição, giro e escala) a partir da seed.
+ *
+ * Cada porte ocupa uma coluna do cenário e as duas famílias compartilham o mesmo
+ * (x, z): é o par de gotejo, a estalactite pendendo sobre a estalagmite que o
+ * respingo dela levantou.
+ */
+const matriz = new THREE.Matrix4();
+const posicao = new THREE.Vector3();
+const giro = new THREE.Quaternion();
+const euler = new THREE.Euler();
+const escala = new THREE.Vector3();
+function montar(seed) {
+    SPELEOTHEM_TEMPLATES.forEach((template, indice) => {
+        const pendurada = template.kind === 'stalactite';
+        const x = colunaX[template.porte];
+        const roll = speleothemRollAt(template.kind, x, pendurada ? 4 : 0, 3, seed, indice % 3);
+        const mesh = lotes.get(template.key);
+        // A origem da malha é o canto da célula base, como no mundo: o teto fica
+        // em y = 4 e o piso em y = 0.
+        posicao.set(x, pendurada ? 4 : 0, 0.5);
+        euler.set(0, roll.quadrant * Math.PI * 0.5, 0);
+        giro.setFromEuler(euler);
+        escala.set(roll.scale[0], roll.scale[1], roll.scale[2]);
+        matriz.compose(posicao, giro, escala);
+        mesh.setMatrixAt(0, matriz);
+        mesh.instanceMatrix.needsUpdate = true;
+        // A esfera do lote vem das instâncias, não da geometria: é o que o frustum
+        // culling do jogo usa.
+        mesh.computeBoundingSphere();
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Luz: tocha quente, cogumelo bioluminescente e escuridão total.
+// ---------------------------------------------------------------------------
+const ambiente = new THREE.AmbientLight(0xffffff, 0);
+scene.add(ambiente);
+const tocha = new THREE.PointLight(0xffb45b, 0, 9, 2);
+tocha.position.set(-1.2, 2.1, 2.4);
+scene.add(tocha);
+const cogumelo = new THREE.PointLight(0x63e6d8, 0, 7, 2);
+cogumelo.position.set(2.6, 0.5, 1.8);
+scene.add(cogumelo);
+
+// Corpinho visível das duas fontes, para o preview mostrar de onde vem a luz.
+const brasa = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.3, 0.18),
+    new THREE.MeshBasicMaterial({ color: 0xffb45b }));
+brasa.position.copy(tocha.position);
+scene.add(brasa);
+const chapeu = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2, 0.34),
+    new THREE.MeshBasicMaterial({ color: 0x63e6d8 }));
+chapeu.position.copy(cogumelo.position);
+scene.add(chapeu);
+
+/**
+ * O slider varre os três cenários do projeto:
+ * 0–14 escuridão total, 15–54 cogumelo bioluminescente, 55–100 tocha quente.
+ * O número devolvido é a luz de bloco (0..15) que o mundo teria na célula.
+ */
+function cenario(valor) {
+    if (valor < 15) return { nome: 'Escuridão total', modo: 'breu', bloco: 0, quente: 0, frio: 0 };
+    if (valor < 55) {
+        const t = (valor - 15) / 40;
+        return { nome: 'Cogumelo luminoso', modo: 'cogumelo', bloco: Math.round(1 + t * 5), quente: 0, frio: 0.35 + t * 0.75 };
+    }
+    const t = (valor - 55) / 45;
+    return { nome: 'Tocha na mão', modo: 'tocha', bloco: Math.round(7 + t * 7), quente: 0.6 + t * 1.5, frio: 0 };
+}
+
+const corLuz = [0, 0, 1];
+function aplicarLuz() {
+    const luz = cenario(Number(sliderLuz.value));
+    const ceu = Number(sliderCeu.value);
+    tocha.intensity = luz.quente;
+    brasa.visible = luz.quente > 0;
+    cogumelo.intensity = luz.frio;
+    chapeu.visible = luz.frio > 0;
+    // A luz do cenário é a única que existe dentro de uma caverna; o preview não
+    // inventa um sol. Fora dela, só o canal do céu (que o slider controla).
+    ambiente.intensity = ceu > 0 ? 0.12 + (ceu / 15) * 0.5 : 0;
+    packInstanceLight(ceu, luz.bloco, corLuz);
+    for (const mesh of lotes.values()) {
+        mesh.instanceColor.setXYZ(0, corLuz[0], corLuz[1], corLuz[2]);
+        mesh.instanceColor.needsUpdate = true;
+    }
+    readout.innerHTML = `
+        <span>Cenário: <b>${luz.nome}</b></span>
+        <span>blockLight: <b>${luz.bloco}/15</b></span>
+        <span>skyLight: <b>${ceu}/15</b></span>
+        <span>instanceColor: <b>${corLuz[0].toFixed(2)}, ${corLuz[1].toFixed(2)}, ${corLuz[2].toFixed(2)}</b></span>
+        <span>draw calls: <b>${lotes.size}</b> (um por template)</span>`;
+}
+
+// ---------------------------------------------------------------------------
+// Câmera: órbita simples com arraste e roda.
+// ---------------------------------------------------------------------------
+let angulo = -0.5, elevacao = 0.28, distancia = 9.5, arrastando = false, ultimoX = 0, ultimoY = 0;
+function olhar() {
+    camera.position.set(
+        Math.sin(angulo) * distancia * Math.cos(elevacao),
+        2 + Math.sin(elevacao) * distancia,
+        Math.cos(angulo) * distancia * Math.cos(elevacao),
+    );
+    camera.lookAt(0.5, 2, 0);
+}
+canvas.addEventListener('pointerdown', evento => {
+    arrastando = true;
+    ultimoX = evento.clientX;
+    ultimoY = evento.clientY;
+    canvas.setPointerCapture(evento.pointerId);
+});
+canvas.addEventListener('pointermove', evento => {
+    if (!arrastando) return;
+    angulo += (evento.clientX - ultimoX) * 0.008;
+    elevacao = Math.max(-0.35, Math.min(1.1, elevacao + (evento.clientY - ultimoY) * 0.006));
+    ultimoX = evento.clientX;
+    ultimoY = evento.clientY;
+    olhar();
+});
+canvas.addEventListener('pointerup', () => { arrastando = false; });
+canvas.addEventListener('wheel', evento => {
+    evento.preventDefault();
+    distancia = Math.max(4, Math.min(20, distancia + evento.deltaY * 0.01));
+    olhar();
+}, { passive: false });
+
+function redimensionar() {
+    const largura = canvas.clientWidth || 900;
+    const altura = canvas.clientHeight || 560;
+    renderer.setSize(largura, altura, false);
+    camera.aspect = largura / altura;
+    camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', redimensionar);
+
+// ---------------------------------------------------------------------------
+// Tabela dos templates (os mesmos números que o jogo usa).
+// ---------------------------------------------------------------------------
+const corpo = document.querySelector('#tabela tbody');
+for (const template of SPELEOTHEM_TEMPLATES) {
+    const linha = document.createElement('tr');
+    linha.innerHTML = `<td><code>${template.key}</code></td><td>${template.porte}</td>
+        <td class="num">${template.minHeight.toFixed(2)}–${template.maxHeight.toFixed(2)}</td>
+        <td class="num">${template.cells}</td>
+        <td class="num">${template.boxes.length}</td>
+        <td class="num">${template.minHeadroom}</td>`;
+    corpo.append(linha);
+}
+
+// ---------------------------------------------------------------------------
+// Quadro: só a cintilação da tocha muda — nenhuma alocação por frame.
+// ---------------------------------------------------------------------------
+const relogio = new THREE.Clock();
+function quadro() {
+    const tempo = relogio.getElapsedTime();
+    updateSpeleothemLighting(material, tempo);
+    if (tocha.intensity > 0) {
+        tocha.intensity = cenario(Number(sliderLuz.value)).quente
+            * (1 + 0.06 * Math.sin(tempo * 8.7) + 0.03 * Math.sin(tempo * 13.1 + 1.2));
+    }
+    renderer.render(scene, camera);
+    requestAnimationFrame(quadro);
+}
+
+function remontar() {
+    montar(Math.max(0, Number(inputSeed.value) || 0));
+    aplicarLuz();
+}
+sliderLuz.addEventListener('input', aplicarLuz);
+sliderCeu.addEventListener('input', aplicarLuz);
+inputSeed.addEventListener('change', remontar);
+
+redimensionar();
+olhar();
+remontar();
+quadro();
+
+// Limpeza honesta: o preview assa uma textura singleton, então libera o cache ao
+// sair para uma recarga não herdar o canvas antigo.
+window.addEventListener('pagehide', () => {
+    for (const mesh of lotes.values()) mesh.geometry.dispose();
+    material.dispose();
+    textura.dispose();
+    pedra.dispose();
+    geometriaBloco.dispose();
+    materialPedra.dispose();
+    renderer.dispose();
+});
+</script>
+</body>
+</html>

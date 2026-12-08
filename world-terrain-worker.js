@@ -22,13 +22,26 @@ import {
 import { CHAMBER_CELL_XZ, CHAMBER_CELL_Y } from './world-caves.js';
 import {
     CAVE_FEATURE_RULES,
-    caveSpireVariantAt,
     columnHasNoSkylight,
     generateCaveFeatures,
     isMushroomAnchorAt,
     mushroomAnchorHash,
     placeMushroomCluster,
+    placeSpeleothems,
 } from './src/world/world-cave-features.js';
+// A morfologia das formações é pura, então o worker a recebe inteira: os seis
+// templates (JSON), as regras (JSON) e as funções de sorteio, na ordem em que se
+// chamam. Sem elas, main thread e worker divergiriam no porte de cada coluna.
+import {
+    SPELEOTHEM_RULES,
+    SPELEOTHEM_TEMPLATES,
+    speleothemCellsFor,
+    speleothemMaxPorte,
+    speleothemPorteIndex,
+    speleothemRollAt,
+    speleothemRollFromRun,
+    speleothemTemplatesFor,
+} from './src/world/world-cave-speleothems.js';
 import { COAL_VEIN_CONFIG, OreGenerator } from './world-ore-generation.js';
 import { TerrainGenerator } from './world-terrain.js';
 
@@ -56,6 +69,8 @@ export function createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CO
         // funções na ordem em que se chamam, para o worker gerar exatamente as
         // mesmas estalactites, estalagmites e cogumelos que a thread principal.
         `const CAVE_FEATURE_RULES = ${JSON.stringify(CAVE_FEATURE_RULES)};`,
+        `const SPELEOTHEM_RULES = ${JSON.stringify(SPELEOTHEM_RULES)};`,
+        `const SPELEOTHEM_TEMPLATES = ${JSON.stringify(SPELEOTHEM_TEMPLATES)};`,
         `const clamp01 = ${clamp01.toString()};`,
         `const smoothstep = ${smoothstep.toString()};`,
         mulberry32.toString(),
@@ -72,7 +87,13 @@ export function createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CO
         caveNeighborKind.toString(),
         caveCellHasAir.toString(),
         pruneFloatingCaveRocks.toString(),
-        caveSpireVariantAt.toString(),
+        speleothemTemplatesFor.toString(),
+        speleothemCellsFor.toString(),
+        speleothemMaxPorte.toString(),
+        speleothemPorteIndex.toString(),
+        speleothemRollAt.toString(),
+        speleothemRollFromRun.toString(),
+        placeSpeleothems.toString(),
         columnHasNoSkylight.toString(),
         mushroomAnchorHash.toString(),
         isMushroomAnchorAt.toString(),

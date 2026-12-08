@@ -175,10 +175,13 @@ import {
 } from '../../world-tall-grass.js';
 import { gammaForBrightness, installBrightnessToneMapping } from '../../world-brightness.js';
 import {
-    CAVE_SPIRE_VARIANTS, canPlantGlowMushroom, caveSpireVariantAt, glowMushroomVariantAt, isCaveFeatureBlock,
-    supportsGlowMushroom,
+    canPlantGlowMushroom, glowMushroomVariantAt, isCaveFeatureBlock, supportsGlowMushroom,
 } from '../world/world-cave-features.js';
-import { createCaveFeatureAssets } from '../world/world-cave-features-render.js';
+import {
+    isSpeleothemExtension, packInstanceLight, speleothemBatchKey, speleothemGrowthDirection,
+    speleothemPartnerCell, speleothemRollFromRun, speleothemRunBounds,
+} from '../world/world-cave-speleothems.js';
+import { createCaveFeatureAssets, updateSpeleothemLighting } from '../world/world-cave-features-render.js';
 
 async function loadThreeModules() {
     // A cópia em vendor/ evita depender de CDN (funciona offline e garante a
@@ -494,6 +497,9 @@ class World {
         }
         for (const part of region) if (part.lightChanged) {
             this.markChunkDirty(part);
+            // A decoração relê a luz na hora, sem esperar a malha ser refeita:
+            // estalactite e cogumelo acompanham a parede vizinha no mesmo quadro.
+            this.refreshDecorationLight(part);
             // A luz na borda é lida também pelas oito malhas vizinhas.
             if(this.meshQueue)for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){
                 if(dx||dz)this.remeshIfReady(part.cx+dx,part.cz+dz);
@@ -537,7 +543,12 @@ class World {
                 if(dx&&dz)changed.add(this.getChunk(c.cx+dx,c.cz+dz));
             },
         });
-        for(const c of changed)if(c)this.markChunkDirty(c,1);
+        for(const c of changed)if(c){
+            this.markChunkDirty(c,1);
+            // Tocha/cogumelo colocado ou quebrado: a luz local mudou, então as
+            // formações daquele chunk têm de responder junto (projeto §3.1).
+            this.refreshDecorationLight(c);
+        }
         return result;
     }
 
@@ -1060,6 +1071,10 @@ class World {
                             this.setBlock(ox + lx, y, oz + lz, 0);
                             continue;
                         }
+                        // A continuação do par não vira instância: a malha da
+                        // base já atravessa as duas células. Ela continua no mundo
+                        // para o save, para a mira e para a quebra em par.
+                        if (isSpeleothemExtension(cellType, ID)) continue;
                         const feature = this.addCaveFeatureInstance(chunk, lx, y, lz, cellType, batchX, batchZ);
                         if (feature) instanceIds.push(feature);
                         continue;
@@ -1096,7 +1111,9 @@ class World {
                         type, [wx + 0.5, y, wz + 0.5], [0, rotation, 0], scale,
                         [(chunk.skyLight?.[idx(lx,y,lz)]??0)/15,(chunk.blockLight?.[idx(lx,y,lz)]??0)/15,1],
                     );
-                    instanceIds.push({ type, id });
+                    // `lightCells` é o que permite reiluminar a instância no lugar
+                    // quando uma tocha ou um cogumelo muda a luz da vizinhança.
+                    instanceIds.push({ type, id, lightCells: [idx(lx, y, lz)] });
                 }
             }
         }
@@ -1116,6 +1133,13 @@ class World {
      * o mesmo critério que o capim usa para se remover.
      */
     caveFeatureSupported(chunk, lx, y, lz, type) {
+        // A continuação do par (ponta de estalactite, topo de estalagmite) se
+        // segura na **base**: se a base caiu, a metade que sobrou cai junto.
+        if (isSpeleothemExtension(type, ID)) {
+            const base = speleothemPartnerCell(type, 0, y, 0, ID);
+            if (base.y < 0 || base.y >= WORLD_HEIGHT) return false;
+            return chunk.data[idx(lx, base.y, lz)] === base.partner;
+        }
         const supportY = type === ID.STALACTITE ? y + 1 : y - 1;
         if (supportY < 0 || supportY >= WORLD_HEIGHT) return false;
         const support = chunk.data[idx(lx, supportY, lz)];
@@ -1127,22 +1151,36 @@ class World {
     /**
      * Uma instância de decoração de caverna no lote instanciado.
      *
-     * Estalactite e estalagmite compartilham a **mesma** malha: a primeira é a
-     * segunda girada 180° em X e pendurada no teto. O comprimento entra como
-     * escala em Y, então as três variações de tamanho não custam geometria nem
-     * material — custam um número na matriz. Um draw call por tipo e por lote de
-     * 4×4 chunks, exatamente como o capim.
+     * Os espeleotemas têm **seis** templates (três portes de estalactite, três de
+     * estalagmite) e cada um é um `InstancedMesh` próprio: um draw call por porte
+     * e por lote de 4×4 chunks, com rotação Y discreta (0/90/180/270°) e
+     * micro-escala sortidas da mesma seed que o gerador usou — então o que se vê
+     * tem exatamente a altura que foi descontada do pé-direito.
+     *
+     * A estalactite já vem pendurada na própria geometria (o espaço local dela tem
+     * `y = 0` no teto), então nenhuma instância gira em X.
+     *
+     * `instanceColor` empacota a luz das células ocupadas como o capim faz:
+     * R = céu/15, G = luz de bloco/15. Na caverna o céu é zero e quem segura a
+     * visibilidade é a tocha; sem nenhuma fonte, os dois canais zeram e a
+     * formação some na mesma escuridão da parede ao lado.
      */
     addCaveFeatureInstance(chunk, lx, y, lz, type, batchX, batchZ) {
         const assets = this.caveFeatureAssets;
         if (!assets || !this.decorations) return null;
         const wx = chunk.cx * CHUNK_SIZE + lx, wz = chunk.cz * CHUNK_SIZE + lz;
         const cell = idx(lx, y, lz);
-        // instanceColor empacota a luz da célula como o capim faz: R = céu/15,
-        // G = luz de bloco/15. O shader dos materiais converte em brilho — na
-        // caverna o céu é zero e quem segura a visibilidade é a tocha.
-        const light = [(chunk.skyLight?.[cell] ?? 0) / 15, (chunk.blockLight?.[cell] ?? 0) / 15, 1];
         const seed = this.caveSeed;
+        const lightOf = (cells) => {
+            let sky = 0, block = 0;
+            for (const index of cells) {
+                const cellSky = chunk.skyLight?.[index] ?? 0;
+                const cellBlock = chunk.blockLight?.[index] ?? 0;
+                if (cellSky > sky) sky = cellSky;
+                if (cellBlock > block) block = cellBlock;
+            }
+            return packInstanceLight(sky, block, this.decorationLightScratch ??= [0, 0, 1]);
+        };
         if (type === ID.GLOW_MUSHROOM) {
             const variant = glowMushroomVariantAt(wx, y, wz, seed);
             const batch = `cave-mushroom-${variant}@${batchX},${batchZ}`;
@@ -1154,22 +1192,91 @@ class World {
             const rotation = hash2(wz, wx, seed + 941) * Math.PI * 2;
             const scale = 0.86 + hash2(wx, wz, seed + 947) * 0.28;
             const id = this.decorations.addInstance(batch, [wx + 0.5, y, wz + 0.5],
-                [0, rotation, 0], scale, light);
-            return { type: batch, id };
+                [0, rotation, 0], scale, lightOf([cell]));
+            return { type: batch, id, lightCells: [cell] };
         }
+
         const hanging = type === ID.STALACTITE;
-        const batch = `cave-spire@${batchX},${batchZ}`;
+        const roll = this.speleothemRollFor(chunk, lx, y, lz, type, hanging);
+        if (!roll) return null;
+        const batch = speleothemBatchKey(roll.template, batchX, batchZ);
         if (!this.decorations.hasType(batch)) {
-            this.decorations.registerType(batch, assets.geometries.spire, assets.materials.stone,
-                { maxCapacity: 256 });
+            this.decorations.registerType(batch, assets.geometries.speleothem.get(roll.template.key),
+                assets.materials.speleothem, { maxCapacity: 256 });
         }
-        // A mesma variação que o gerador usou para reservar o vão livre.
-        const variant = caveSpireVariantAt(wx, y, wz, hanging ? seed + 7 : seed);
-        const rotation = [hanging ? Math.PI : 0, hash2(wz, wx, seed + 953) * Math.PI * 2, 0];
-        const id = this.decorations.addInstance(batch,
-            [wx + 0.5, hanging ? y + 1 : y, wz + 0.5], rotation,
-            [1, CAVE_SPIRE_VARIANTS[variant].height, 1], light);
-        return { type: batch, id };
+        // Células que a formação ocupa: a base e, quando ela tem mais de um bloco
+        // de altura, a continuação do par. As duas contam para a luz.
+        const lightCells = [cell];
+        for (const level of roll.levels) {
+            const index = idx(lx, level, lz);
+            if (index !== cell) lightCells.push(index);
+        }
+        const id = this.decorations.addInstance(batch, [wx + 0.5, y, wz + 0.5],
+            [0, roll.quadrant * Math.PI * 0.5, 0], roll.scale, lightOf(lightCells));
+        return { type: batch, id, lightCells };
+    }
+
+    /**
+     * Recupera o sorteio que o gerador fez para esta formação.
+     *
+     * O worker devolve só `chunk.data`, então o porte não viaja: ele é
+     * **reconstituído** aqui com as mesmas funções puras e os mesmos hashes de
+     * `placeSpeleothems`, a partir da corrida de ar em volta da célula
+     * (`speleothemRunBounds`). Caverna intacta dá o mesmo template, a mesma
+     * rotação e a mesma escala — bit a bit.
+     *
+     * Se o jogador construiu dentro da corrida e o pé-direito encolheu, o porte
+     * rebaixa; o que não pode acontecer é a malha discordar das células que o
+     * mundo guarda, então o número de células vem do mundo e o porte é ajustado a
+     * ele (`levels`).
+     */
+    speleothemRollFor(chunk, lx, y, lz, type, hanging) {
+        const kind = hanging ? 'stalactite' : 'stalagmite';
+        const wx = chunk.cx * CHUNK_SIZE + lx, wz = chunk.cz * CHUNK_SIZE + lz;
+        const cellAt = (level) => (level < 0 || level >= WORLD_HEIGHT ? -1 : chunk.data[idx(lx, level, lz)]);
+        const run = speleothemRunBounds(cellAt, y, ID, {
+            ceilLimit: WORLD_HEIGHT - 1,
+            alsoFree: (cellType) => cellType === ID.GLOW_MUSHROOM,
+        });
+        // A continuação do par existe no mundo? É ela quem fecha o porte.
+        const partnerY = y + speleothemGrowthDirection(type, ID);
+        const extensao = hanging ? ID.STALACTITE_TIP : ID.STALAGMITE_TOP;
+        const temPar = partnerY >= 0 && partnerY < WORLD_HEIGHT && cellAt(partnerY) === extensao;
+        const roll = speleothemRollFromRun(kind, wx, y, wz, this.caveSeed, run.headroom, { hasExtension: temPar });
+        const levels = [y];
+        if (roll.cells > 1 && temPar) levels.push(partnerY);
+        return { ...roll, levels };
+    }
+
+    /**
+     * Reilumina as decorações de um chunk **no lugar**.
+     *
+     * Entra em ação sempre que a luz da região muda (tocha colocada ou quebrada,
+     * cogumelo plantado, chunk reiluminado pelo céu): cada instância relê
+     * `skyLight`/`blockLight` das células que ocupa e recebe a cor nova. Não
+     * remove nem recria nada — são três floats por instância, e o custo some
+     * quando o chunk não tem decoração.
+     */
+    refreshDecorationLight(chunk) {
+        if (!this.decorations) return 0;
+        const entries = this.decorationsByChunk.get(chunkKey(chunk.cx, chunk.cz));
+        if (!entries?.length) return 0;
+        const scratch = this.decorationLightScratch ??= [0, 0, 1];
+        let updated = 0;
+        for (const entry of entries) {
+            const cells = entry.lightCells;
+            if (!cells?.length) continue;
+            let sky = 0, block = 0;
+            for (const index of cells) {
+                const cellSky = chunk.skyLight?.[index] ?? 0;
+                const cellBlock = chunk.blockLight?.[index] ?? 0;
+                if (cellSky > sky) sky = cellSky;
+                if (cellBlock > block) block = cellBlock;
+            }
+            packInstanceLight(sky, block, scratch);
+            if (this.decorations.updateInstanceColor(entry.type, entry.id, scratch)) updated++;
+        }
+        return updated;
     }
 
     /** Luz do céu numa célula do mundo (0 se o chunk não está carregado). */
@@ -1252,6 +1359,9 @@ class World {
         const torchTime = t0 * 0.001;
         const flickerMaterials=this.flickerMaterials??=[this.chunkMaterial,this.cutoutMaterial,this.itemCutoutMaterial];
         updateWorldLightingEffects(null, flickerMaterials, torchTime);
+        // A mesma cintilação das tochas nos espeleotemas: um uniform por quadro,
+        // nenhuma alocação e nenhum draw call extra.
+        updateSpeleothemLighting(this.caveFeatureAssets?.materials?.speleothem, torchTime);
         const pcx = floorDiv(px, CHUNK_SIZE), pcz = floorDiv(pz, CHUNK_SIZE);
 
         if (pcx !== this.lastPcx || pcz !== this.lastPcz) {
@@ -1954,6 +2064,14 @@ function breakBlock(x, y, z) {
     const doorHalf = otherDoorHalf(x, y, z, type);
     if (doorHalf && woodDoorPart(world.getBlock(doorHalf.x, doorHalf.y, doorHalf.z))) {
         world.setBlock(doorHalf.x, doorHalf.y, doorHalf.z, 0);
+    }
+    // Espeleotema alto: a formação ocupa duas células (base + continuação) e as
+    // duas caem juntas, o mesmo contrato da porta e da cama. A célula quebrada sai
+    // pelo caminho normal logo abaixo (com água, partículas e som); aqui só a
+    // outra metade, e só se ela ainda for parte do par.
+    const speleoHalf = speleothemPartnerCell(type, x, y, z, ID);
+    if (speleoHalf && world.getBlock(speleoHalf.x, speleoHalf.y, speleoHalf.z) === speleoHalf.partner) {
+        world.setBlock(speleoHalf.x, speleoHalf.y, speleoHalf.z, 0);
     }
     // Cama: quebrar uma metade leva a outra junto (e cai uma cama só, porque o
     // `drop` das duas metades é o item da cama). O ponto de renascimento é

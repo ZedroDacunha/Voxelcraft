@@ -18,7 +18,7 @@ assign('stone', [ID.STONE, ID.COBBLE, ID.FURNACE, ID.MOFIM_LANTERN,
     ID.COAL_ORE, ID.IRON_ORE, ID.GOLD_ORE, ID.DIAMOND_ORE, ID.COPPER_ORE,
     // Estalactite e estalagmite são a mesma rocha da caverna, afilada: quebram
     // com o baque seco e mineral da pedra (e as partículas saem da pedra).
-    ID.STALACTITE, ID.STALAGMITE]);
+    ID.STALACTITE, ID.STALACTITE_TIP, ID.STALAGMITE, ID.STALAGMITE_TOP]);
 assign('wood', [ID.LOG, ID.PLANKS, ID.CRAFTING_TABLE, ID.CHEST,
     ID.WOOD_DOOR_BOTTOM, ID.WOOD_DOOR_TOP,
     ID.WOOD_DOOR_BOTTOM_OPEN, ID.WOOD_DOOR_TOP_OPEN]);

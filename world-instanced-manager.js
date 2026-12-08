@@ -108,6 +108,25 @@ export class InstancedBlockManager {
         return true;
     }
 
+    /**
+     * Atualiza a cor de uma instância **no lugar**, sem remover nem recriar.
+     *
+     * É o caminho da luz: quando uma tocha é colocada, um cogumelo nasce ou um
+     * chunk é reiluminado, cada decoração relê `skyLight`/`blockLight` das células
+     * que ocupa e escreve aqui. Zero realocação de `InstancedMesh` e zero
+     * mudança de draw call — só três floats por instância afetada.
+     */
+    updateInstanceColor(type, instanceId, color) {
+        const state = this.types.get(type);
+        const colors = state?.mesh.instanceColor;
+        if (!colors) return false;
+        const slot = state.instanceSlots.get(instanceId);
+        if (slot === undefined) return false;
+        colors.setXYZ(slot, color?.[0] ?? 1, color?.[1] ?? 1, color?.[2] ?? 1);
+        colors.needsUpdate = true;
+        return true;
+    }
+
     getInstanceIndex(type, instanceId) {
         return this.#getType(type).instanceSlots.get(instanceId) ?? -1;
     }
