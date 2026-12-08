@@ -39,7 +39,7 @@ import { ID as CATALOG_ID } from './world-catalog.js';
 import { tryConsumeSensorBudget } from './src/entities/ai-sensor-budget.js';
 import { createSheepAI, rememberGrazed, localFootY, safeDirection, safeHeading,
     coveredAt, findResource, nearestPredator, predatorAlert, advancePredator,
-    nearestAdult, electLeader, separatedHeading, AI_SCAN_MIN, AI_SCAN_MAX,
+    nearestAdult, electLeader, shareHerdGoal, separatedHeading, AI_SCAN_MIN, AI_SCAN_MAX,
     AI_NIGHT, AI_RAIN, AI_PREDATOR_SCAN_MIN, AI_PREDATOR_SCAN_MAX } from './src/entities/sheep-ai.js';
 
 /** Quantas ovelhas cabem no mundo ao mesmo tempo. */
@@ -1631,8 +1631,7 @@ export function createSheepSystemClass({
             if(e.isBaby)return;
             if(leader) {
                 const shared=leader.ai;
-                if(shared&&shared.sharedUntil>at&&(shared.sharedMode==='forage'||shared.sharedMode==='shelter')) {
-                    ai.mode=shared.sharedMode;ai.goalX=shared.sharedGoalX;ai.goalZ=shared.sharedGoalZ;
+                if(shareHerdGoal(shared,ai,at)) {
                     e.targetX=ai.goalX;e.targetZ=ai.goalZ;e.turnAt=Math.max(e.turnAt,at+1);
                 }
                 if(ai.rain&&leader.ai?.mode==='shelter') {
