@@ -16,6 +16,7 @@ export function createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CO
         `const COAL_VEIN_CONFIG = ${JSON.stringify(COAL_VEIN_CONFIG)};`,
         `const CHAMBER_CELL_XZ = ${CHAMBER_CELL_XZ};`,
         `const CHAMBER_CELL_Y = ${CHAMBER_CELL_Y};`,
+        `const MAX_COMPONENT_CHECK = ${MAX_COMPONENT_CHECK};`,
         `const clamp01 = ${clamp01.toString()};`,
         `const smoothstep = ${smoothstep.toString()};`,
         mulberry32.toString(),
