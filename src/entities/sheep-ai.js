@@ -81,6 +81,7 @@ export function shareHerdGoal(leaderAI, followerAI, at) {
     followerAI.mode = leaderAI.sharedMode;
     followerAI.goalX = leaderAI.sharedGoalX;
     followerAI.goalZ = leaderAI.sharedGoalZ;
+    followerAI.deadline = leaderAI.deadline;
     return true;
 }
 // Apenas líderes exploram. Destino escrito no objeto AI já alocado.
