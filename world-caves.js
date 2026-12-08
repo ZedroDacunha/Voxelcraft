@@ -3,6 +3,7 @@ import { hash2, hash3, Noise3D } from './world-math.js';
 
 export const CHAMBER_CELL_XZ = 24;
 export const CHAMBER_CELL_Y = 16;
+export const MAX_COMPONENT_CHECK = 10;
 
 /** Campos de ruído 3D avaliados em coordenadas absolutas do mundo. */
 export class CaveGenerator {
@@ -11,6 +12,9 @@ export class CaveGenerator {
         this.config = config;
         this.tunnelA = new Noise3D(this.seed + 5021);
         this.tunnelB = new Noise3D(this.seed + 6073);
+        const volume = config.CHUNK_SIZE * config.CHUNK_SIZE * config.WORLD_HEIGHT;
+        this.pruneVisited = new Uint8Array(volume);
+        this.pruneQueue = new Int32Array(volume);
     }
     isTunnel(wx, y, wz, entrance = false, surfaceDepth = 0) {
         const frequency = 0.052;
@@ -84,6 +88,7 @@ export function carveCavesForChunk(chunk, terrain, heights = null, waterTops = n
         }
     }
     pruneUnsupportedCaveOres(chunk, terrain.config);
+    pruneFloatingCaveRocks(chunk, terrain);
 }
 
 /** Remove minério sem apoio junto ao vazio, mantendo minério exposto apoiado. */
@@ -113,6 +118,104 @@ export function pruneUnsupportedCaveOres(chunk, config) {
                 count(data[i - plane]);
                 count(data[i + plane]);
                 if (air > 0 && solid < 2) data[i] = ID.STONE;
+            }
+        }
+    }
+}
+
+
+/**
+ * Remove pequenos componentes de pedra/minério completamente expostos ao vazio
+ * da caverna. Componentes que alcançam 10 voxels ou a borda do chunk são
+ * preservados: a borda funciona como halo conservador para não cortar pilares
+ * e arcos que continuam no chunk vizinho.
+ */
+export function isCavePruneRock(type, ID) {
+    return type === ID.STONE || type === ID.COAL_ORE || type === ID.COPPER_ORE
+        || type === ID.IRON_ORE || type === ID.GOLD_ORE || type === ID.DIAMOND_ORE;
+}
+
+export function visitCavePruneNeighbor(index, nx, ny, nz, data, visited, queue, state, config) {
+    const { CHUNK_SIZE, WORLD_HEIGHT, ID } = config;
+    if (ny <= 2 || ny >= WORLD_HEIGHT || nx < 0 || nx >= CHUNK_SIZE
+        || nz < 0 || nz >= CHUNK_SIZE) {
+        state.anchored = true;
+        return;
+    }
+    const type = data[index];
+    if (type === 0) { state.exposed = true; return; }
+    if (!isCavePruneRock(type, ID)) {
+        if (type !== ID.WATER) state.anchored = true;
+        return;
+    }
+    if (visited[index]) {
+        if (visited[index] === 2) state.anchored = true;
+        return;
+    }
+    visited[index] = 1;
+    queue[state.tail++] = index;
+    if (state.tail >= MAX_COMPONENT_CHECK) state.anchored = true;
+}
+
+export function pruneFloatingCaveRocks(chunk, terrain) {
+    const { CHUNK_SIZE, WORLD_HEIGHT, ID } = terrain.config;
+    const caves = terrain.caves;
+    const data = chunk.data;
+    const plane = CHUNK_SIZE * CHUNK_SIZE;
+    const visited = caves.pruneVisited;
+    const queue = caves.pruneQueue;
+    visited.fill(0);
+    const state = { anchored: false, exposed: false, tail: 0 };
+
+    for (let y = 3; y < WORLD_HEIGHT - 1; y++) {
+        for (let z = 0; z < CHUNK_SIZE; z++) {
+            for (let x = 0; x < CHUNK_SIZE; x++) {
+                const start = x + z * CHUNK_SIZE + y * plane;
+                if (visited[start] || !isCavePruneRock(data[start], ID)) continue;
+                // Só inicia buscas na superfície do vazio; o interior da massa
+                // sólida não é candidato a fragmento flutuante.
+                if (x === 0 || x === CHUNK_SIZE - 1 || z === 0 || z === CHUNK_SIZE - 1) continue;
+                if (data[start - 1] !== 0
+                    && data[start + 1] !== 0
+                    && data[start - CHUNK_SIZE] !== 0
+                    && data[start + CHUNK_SIZE] !== 0
+                    && data[start - plane] !== 0
+                    && data[start + plane] !== 0) continue;
+
+                let head = 0, tail = 0, anchored = false, allExposed = true;
+                queue[tail++] = start;
+                visited[start] = 1;
+                while (head < tail && tail < MAX_COMPONENT_CHECK && !anchored) {
+                    const index = queue[head++];
+                    const py = Math.floor(index / plane);
+                    const rem = index - py * plane;
+                    const pz = Math.floor(rem / CHUNK_SIZE);
+                    const px = rem - pz * CHUNK_SIZE;
+                    if (px === 0 || px === CHUNK_SIZE - 1 || pz === 0 || pz === CHUNK_SIZE - 1) {
+                        anchored = true;
+                        break;
+                    }
+                    state.anchored = false;
+                    state.exposed = false;
+                    state.tail = tail;
+                    visitCavePruneNeighbor(index - 1, px - 1, py, pz, data, visited, queue, state, terrain.config);
+                    if (!state.anchored) visitCavePruneNeighbor(index + 1, px + 1, py, pz, data, visited, queue, state, terrain.config);
+                    if (!state.anchored) visitCavePruneNeighbor(index - CHUNK_SIZE, px, py, pz - 1, data, visited, queue, state, terrain.config);
+                    if (!state.anchored) visitCavePruneNeighbor(index + CHUNK_SIZE, px, py, pz + 1, data, visited, queue, state, terrain.config);
+                    if (!state.anchored) visitCavePruneNeighbor(index - plane, px, py - 1, pz, data, visited, queue, state, terrain.config);
+                    if (!state.anchored) visitCavePruneNeighbor(index + plane, px, py + 1, pz, data, visited, queue, state, terrain.config);
+                    tail = state.tail;
+                    anchored = state.anchored;
+                    if (!state.exposed) allExposed = false;
+                }
+                if (!anchored && tail < MAX_COMPONENT_CHECK && allExposed) {
+                    for (let n = 0; n < tail; n++) data[queue[n]] = 0;
+                } else {
+                    // Propaga o estado ancorado aos voxels já enfileirados. Uma
+                    // busca posterior que alcance qualquer um deles também será
+                    // preservada, sem precisar percorrer a componente inteira.
+                    for (let n = 0; n < tail; n++) visited[queue[n]] = 2;
+                }
             }
         }
     }
