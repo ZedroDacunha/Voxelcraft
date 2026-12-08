@@ -122,3 +122,27 @@ test('o código do jogo não tem sobra de sintonizador desligado', () => {
     }
     assert.deepEqual(report, [], `constantes de debug fixas:\n${report.join('\n')}`);
 });
+
+test('módulos de roupa com nome de proposta são dependências reais do personagem', () => {
+    const outfit = read('src/player/player-outfit.js');
+    const fabric = read('src/player/player-outfit-proposta-botas-aventureiro.js');
+    const html = read('index.html');
+    const importMapStart = html.indexOf('<script type="importmap">') + '<script type="importmap">'.length;
+    const importMapEnd = html.indexOf('</script>', importMapStart);
+    const importMap = JSON.parse(html.slice(importMapStart, importMapEnd));
+    const active = [
+        'src/player/player-outfit-proposta-botas-aventureiro.js',
+        'src/player/player-outfit-proposta-calca-aventureiro.js',
+        'src/player/player-outfit-proposta-cinto-ajustado.js',
+        'src/player/player-outfit-proposta-detalhes-textura.js',
+        'src/player/player-outfit-proposta-gola-textura.js',
+        'src/player/player-outfit-proposta-manga-textura.js',
+        'src/player/player-outfit-proposta-tunica-textura.js',
+        'src/player/player-outfit-tecido-textura-preview.js',
+    ];
+    assert.match(outfit, /player-outfit-proposta-(?:botas|calca|cinto|detalhes|gola|manga|tunica)/);
+    assert.match(fabric, /player-outfit-tecido-textura-preview\.js/);
+    for (const file of active) {
+        assert.ok(importMap.imports[`./${file}`], `${file} precisa continuar no importmap do jogo`);
+    }
+});
