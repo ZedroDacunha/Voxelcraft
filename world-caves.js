@@ -163,25 +163,25 @@ export function pruneFloatingCaveRocks(chunk, terrain) {
                         break;
                     }
                     let exposed = false;
-                    const neighbors = [index - 1, index + 1, index - CHUNK_SIZE,
-                        index + CHUNK_SIZE, index - plane, index + plane];
-                    for (let n = 0; n < 6; n++) {
-                        const ni = neighbors[n];
-                        const nx = n === 0 ? px - 1 : n === 1 ? px + 1 : px;
-                        const ny = n === 4 ? py - 1 : n === 5 ? py + 1 : py;
-                        const nz = n === 2 ? pz - 1 : n === 3 ? pz + 1 : pz;
-                        if (ny <= 2 || ny >= WORLD_HEIGHT) { anchored = true; continue; }
+                    const visit = (ni, nx, ny, nz) => {
+                        if (ny <= 2 || ny >= WORLD_HEIGHT) { anchored = true; return; }
                         if (nx < 0 || nx >= CHUNK_SIZE || nz < 0 || nz >= CHUNK_SIZE) {
                             anchored = true;
-                            continue;
+                            return;
                         }
                         const type = data[ni];
-                        if (type === 0) { exposed = true; continue; }
-                        if (!isRock(type) || visited[ni]) continue;
+                        if (type === 0) { exposed = true; return; }
+                        if (!isRock(type) || visited[ni]) return;
                         visited[ni] = 1;
                         queue[tail++] = ni;
-                        if (tail >= limit) { anchored = true; break; }
-                    }
+                        if (tail >= limit) anchored = true;
+                    };
+                    visit(index - 1, px - 1, py, pz);
+                    if (!anchored) visit(index + 1, px + 1, py, pz);
+                    if (!anchored) visit(index - CHUNK_SIZE, px, py, pz - 1);
+                    if (!anchored) visit(index + CHUNK_SIZE, px, py, pz + 1);
+                    if (!anchored) visit(index - plane, px, py - 1, pz);
+                    if (!anchored) visit(index + plane, px, py + 1, pz);
                     if (!exposed) allExposed = false;
                 }
                 if (!anchored && tail < limit && allExposed) {
