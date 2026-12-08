@@ -129,6 +129,30 @@ export function pruneUnsupportedCaveOres(chunk, config) {
  * preservados: a borda funciona como halo conservador para não cortar pilares
  * e arcos que continuam no chunk vizinho.
  */
+function isCavePruneRock(type, ID) {
+    return type === ID.STONE || type === ID.COAL_ORE || type === ID.COPPER_ORE
+        || type === ID.IRON_ORE || type === ID.GOLD_ORE || type === ID.DIAMOND_ORE;
+}
+
+function visitCavePruneNeighbor(index, nx, ny, nz, data, visited, queue, state, config) {
+    const { CHUNK_SIZE, WORLD_HEIGHT, ID } = config;
+    if (ny <= 2 || ny >= WORLD_HEIGHT || nx < 0 || nx >= CHUNK_SIZE
+        || nz < 0 || nz >= CHUNK_SIZE) {
+        state.anchored = true;
+        return;
+    }
+    const type = data[index];
+    if (type === 0) { state.exposed = true; return; }
+    if (!isCavePruneRock(type, ID)) {
+        if (type !== ID.WATER) state.anchored = true;
+        return;
+    }
+    if (visited[index]) return;
+    visited[index] = 1;
+    queue[state.tail++] = index;
+    if (state.tail >= 10) state.anchored = true;
+}
+
 export function pruneFloatingCaveRocks(chunk, terrain) {
     const { CHUNK_SIZE, WORLD_HEIGHT, ID } = terrain.config;
     const caves = terrain.caves;
@@ -136,23 +160,19 @@ export function pruneFloatingCaveRocks(chunk, terrain) {
     const plane = CHUNK_SIZE * CHUNK_SIZE;
     const visited = caves.pruneVisited;
     const queue = caves.pruneQueue;
-    const limit = 10;
     visited.fill(0);
-
-    const isRock = type => type === ID.STONE
-        || type === ID.COAL_ORE || type === ID.COPPER_ORE || type === ID.IRON_ORE
-        || type === ID.GOLD_ORE || type === ID.DIAMOND_ORE;
 
     for (let y = 3; y < WORLD_HEIGHT - 1; y++) {
         for (let z = 0; z < CHUNK_SIZE; z++) {
             for (let x = 0; x < CHUNK_SIZE; x++) {
                 const start = x + z * CHUNK_SIZE + y * plane;
-                if (visited[start] || !isRock(data[start])) continue;
+                if (visited[start] || !isCavePruneRock(data[start], ID)) continue;
 
                 let head = 0, tail = 0, anchored = false, allExposed = true;
                 queue[tail++] = start;
                 visited[start] = 1;
-                while (head < tail && tail < limit && !anchored) {
+                const state = { anchored: false, exposed: false, tail: 0 };
+                while (head < tail && tail < 10 && !anchored) {
                     const index = queue[head++];
                     const py = Math.floor(index / plane);
                     const rem = index - py * plane;
@@ -162,33 +182,20 @@ export function pruneFloatingCaveRocks(chunk, terrain) {
                         anchored = true;
                         break;
                     }
-                    let exposed = false;
-                    const visit = (ni, nx, ny, nz) => {
-                        if (ny <= 2 || ny >= WORLD_HEIGHT) { anchored = true; return; }
-                        if (nx < 0 || nx >= CHUNK_SIZE || nz < 0 || nz >= CHUNK_SIZE) {
-                            anchored = true;
-                            return;
-                        }
-                        const type = data[ni];
-                        if (type === 0) { exposed = true; return; }
-                        if (!isRock(type)) {
-                            if (type !== ID.WATER && type !== 0) anchored = true;
-                            return;
-                        }
-                        if (visited[ni]) return;
-                        visited[ni] = 1;
-                        queue[tail++] = ni;
-                        if (tail >= limit) anchored = true;
-                    };
-                    visit(index - 1, px - 1, py, pz);
-                    if (!anchored) visit(index + 1, px + 1, py, pz);
-                    if (!anchored) visit(index - CHUNK_SIZE, px, py, pz - 1);
-                    if (!anchored) visit(index + CHUNK_SIZE, px, py, pz + 1);
-                    if (!anchored) visit(index - plane, px, py - 1, pz);
-                    if (!anchored) visit(index + plane, px, py + 1, pz);
-                    if (!exposed) allExposed = false;
+                    state.anchored = false;
+                    state.exposed = false;
+                    state.tail = tail;
+                    visitCavePruneNeighbor(index - 1, px - 1, py, pz, data, visited, queue, state, terrain.config);
+                    if (!state.anchored) visitCavePruneNeighbor(index + 1, px + 1, py, pz, data, visited, queue, state, terrain.config);
+                    if (!state.anchored) visitCavePruneNeighbor(index - CHUNK_SIZE, px, py, pz - 1, data, visited, queue, state, terrain.config);
+                    if (!state.anchored) visitCavePruneNeighbor(index + CHUNK_SIZE, px, py, pz + 1, data, visited, queue, state, terrain.config);
+                    if (!state.anchored) visitCavePruneNeighbor(index - plane, px, py - 1, pz, data, visited, queue, state, terrain.config);
+                    if (!state.anchored) visitCavePruneNeighbor(index + plane, px, py + 1, pz, data, visited, queue, state, terrain.config);
+                    tail = state.tail;
+                    anchored = state.anchored;
+                    if (!state.exposed) allExposed = false;
                 }
-                if (!anchored && tail < limit && allExposed) {
+                if (!anchored && tail < 10 && allExposed) {
                     for (let n = 0; n < tail; n++) data[queue[n]] = 0;
                 }
             }
