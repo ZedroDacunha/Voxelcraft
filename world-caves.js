@@ -171,7 +171,11 @@ export function pruneFloatingCaveRocks(chunk, terrain) {
                         }
                         const type = data[ni];
                         if (type === 0) { exposed = true; return; }
-                        if (!isRock(type) || visited[ni]) return;
+                        if (!isRock(type)) {
+                            if (type !== ID.WATER && type !== 0) anchored = true;
+                            return;
+                        }
+                        if (visited[ni]) return;
                         visited[ni] = 1;
                         queue[tail++] = ni;
                         if (tail >= limit) anchored = true;
