@@ -25,6 +25,8 @@ export function createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CO
         Noise3D.toString(),
         CaveGenerator.toString(),
         pruneUnsupportedCaveOres.toString(),
+        isCavePruneRock.toString(),
+        visitCavePruneNeighbor.toString(),
         pruneFloatingCaveRocks.toString(),
         carveCavesForChunk.toString(),
         OreGenerator.toString(),
