@@ -1,4 +1,5 @@
 import { collidesAABB, stepOutOfOverlap, isHeadSuffocating, advanceSuffocation } from '../player/player-physics.js';
+import { beginAiSensorFrame, tryConsumeSensorBudget } from './ai-sensor-budget.js';
 // Sistema de zumbis — integração com o jogo.
 //
 // A **lógica do zumbi** (modelo 3D, deteção/visão, perseguição, navegação,
@@ -140,6 +141,7 @@ export function createZombiePopulationSystem({
                 },
                 onHit:damage=>takeDamage(damage,'mob'),
                 onHurt:(state,from)=>{
+                    ai.losUntil=0;ai.losVisible=false;
                     investigateDamage(zombie,from.x,from.y??state.y,from.z);
                     callZombieHorde(population,zombie,from.x,from.y??state.y,from.z);
                 },
@@ -214,6 +216,7 @@ export function updateZombiePopulation({
     dead,creative,PLAYER_RADIUS,crouching=false,running=false,torch=false,light=15,sheep=null,
 },dt,day,spawn) {
     if(!pop)return;
+    beginAiSensorFrame(Math.floor(now));
     pop.spawnOptions.spawn=spawn;pop.update(dt,player.pos,day,pop.spawnOptions);
     const target=eyeTarget.set(player.pos.x,player.pos.y+player.eye,player.pos.z);
     const eligible=!dead&&!creative;
@@ -224,8 +227,16 @@ export function updateZombiePopulation({
     for(const zombie of pop.entities) {
         const s=zombie.state,a=zombie.ai;
         if(!a)continue;
-        a.visible=eligible&&!s.dying&&!s.jump&&!s.knock&&
-            withinZombieVision(s,target.x,target.y,target.z,range)&&canSee(zombie,target,now,sightRevision);
+        const inCone=eligible&&!s.dying&&!s.jump&&!s.knock&&withinZombieVision(s,target.x,target.y,target.z,range);
+        const cacheValid=now<a.losUntil&&a.losRevision===sightRevision&&
+            Math.abs(a.losX-target.x)<.35&&Math.abs(a.losY-target.y)<.35&&Math.abs(a.losZ-target.z)<.35;
+        if(!inCone)a.visible=false;
+        else if(cacheValid)a.visible=a.losVisible;
+        else if(tryConsumeSensorBudget('normal','los')) {
+            a.visible=canSee(zombie,target,now,sightRevision);
+            a.losVisible=a.visible;a.losX=target.x;a.losY=target.y;a.losZ=target.z;
+            a.losRevision=sightRevision;a.losUntil=now+210;
+        } else a.visible=false;
         if(a.visible)count++;
     }
     if(eligible&&running) {
@@ -264,7 +275,7 @@ export function updateZombiePopulation({
                 if(a.mode==='seekingShade'&&day<=.55)resetZombieGoal(a);
                 if(a.burning&&!closeTarget) {
                     if(a.mode!=='seekingShade'||!a.move) {
-                        if(findZombieShade(a,s,pop.canStand,pop.isShade))a.until=at+25;
+                        if(tryConsumeSensorBudget('normal','volume')&&findZombieShade(a,s,pop.canStand,pop.isShade))a.until=at+25;
                     }
                 } else if(day>.55&&a.mode==='seekingShade'&&pop.isShade(s.x,s.y,s.z)) {
                     a.move=false;
@@ -279,8 +290,9 @@ export function updateZombiePopulation({
                             if(e.dying||e.health<=0||Math.abs(e.y-s.y)>3)continue;
                             const d=(e.x-s.x)**2+(e.z-s.z)**2;
                             if(d>=bestD)continue;
+                            if(!withinZombieVision(s,e.x,e.y+.65,e.z,10)||!tryConsumeSensorBudget('normal','los'))continue;
                             eyeTarget.set(e.x,e.y+.65,e.z);
-                            if(!withinZombieVision(s,e.x,e.y+.65,e.z,10)||!canSee(zombie,eyeTarget,now,sightRevision))continue;
+                            if(!canSee(zombie,eyeTarget,now,sightRevision))continue;
                             best=e;bestD=d;
                         }
                         eyeTarget.set(player.pos.x,player.pos.y+player.eye,player.pos.z);
