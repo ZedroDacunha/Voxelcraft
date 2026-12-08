@@ -1,6 +1,6 @@
 import { TreeShapes } from './world-tree-shapes.js';
 import { clamp01, hash2, hash3, mulberry32, Noise2D, Noise3D, smoothstep } from './world-math.js';
-import { CaveGenerator, carveCavesForChunk, pruneUnsupportedCaveOres, pruneFloatingCaveRocks, isCavePruneRock, visitCavePruneNeighbor } from './world-caves.js';
+import { CaveGenerator, carveCavesForChunk, pruneUnsupportedCaveOres, pruneFloatingCaveRocks, isCavePruneRock, visitCavePruneNeighbor, MAX_COMPONENT_CHECK } from './world-caves.js';
 import { CHAMBER_CELL_XZ, CHAMBER_CELL_Y } from './world-caves.js';
 import { COAL_VEIN_CONFIG, OreGenerator } from './world-ore-generation.js';
 import { TerrainGenerator } from './world-terrain.js';
