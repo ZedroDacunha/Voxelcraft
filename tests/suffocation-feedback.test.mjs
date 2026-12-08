@@ -6,7 +6,7 @@ import { getSuffocatingBlockId, isHeadSuffocating, advanceSuffocation } from '..
 import { createSuffocationTextureCache, createSuffocationFeedback, suffocationShade } from '../src/core/game-suffocation-feedback.js';
 import { damageSoundFor } from '../world-damage-sounds.js';
 import { SUFFOCATION_JOLT_SECONDS } from '../world-gait.js';
-import { createFakeAudio } from './helpers/fake-audio.mjs';
+import { createFakeAudio, makeParam, withConnect } from './helpers/fake-audio.mjs';
 
 test('voxel exato dos olhos, incluindo coordenadas negativas',()=>{
     let type=ID.SAND;
@@ -96,4 +96,39 @@ test('HUD opaco sem captura de eventos e integração com ciclo de vida',()=>{
     assert.match(game,/btn-respawn'\)\.addEventListener\('click', \(\) => \{\s*clearSuffocationFeedback\(\)/);
     assert.match(game,/pagehide', event => \{\s*clearSuffocationFeedback\(\)/);
     assert.match(game,/teleport\(x, y, z\)[\s\S]*?clearSuffocationFeedback\(\)/);
+});
+
+test('mosaico acompanha tranco sem deslocar cobertura; sair dos olhos limpa pulso mesmo com câmera visual em sólido',()=>{
+    const {feedback,styles,overlay,muffle}=fixture();
+    feedback.setBlock(ID.SAND,.5);
+    feedback.tick(damageSoundFor({damage:1}),1,ID.SAND,on);
+    assert.notEqual(styles.get('--burial-shift-x'),'0px');
+    feedback.setBlock(ID.STONE,.5,false);
+    assert.equal(overlay.hidden,false,'a câmera ainda exige proteção anti-raio-X');
+    assert.equal(styles.get('--burial-shift-x'),'0px');
+    assert.equal(styles.get('--burial-shift-y'),'0px');
+    assert.equal(feedback.flash,0);assert.equal(feedback.jolt.roll,0);
+    assert.deepEqual(muffle,[true,false]);
+    feedback.setBlock(null);assert.equal(overlay.hidden,true);
+});
+test('fontes do mundo já ativas entram no filtro; UI e dano seguem pela saída direta',async()=>{
+    const {audio,factory}=createFakeAudio();
+    await audio.unlock();
+    const ctx=factory.context,master=ctx.gains[0];
+    ctx.createOscillator=()=>withConnect({frequency:makeParam(),start(){},stop(){}});
+    // O fake original só registra conexões; neste teste simula disconnect real.
+    master.disconnect=()=>{master.connections.length=0;};
+    audio.setAmbientLevels({wind:.5});
+    const ambient=ctx.gains.at(-1);
+    assert.equal(ambient.connections[0],master);
+    audio.setSuffocating(true);
+    const burialFilter=master.connections[0],direct=ctx.gains.at(-1);
+    assert.equal(burialFilter.type,'lowpass');
+    assert.equal(ambient.connections[0],master);
+    audio.play('step-stone');assert.equal(ctx.gains.at(-1).connections[0],master);
+    audio.play('ui-click');assert.equal(ctx.gains.at(-1).connections[0],direct);
+    audio.play('hurt');assert.equal(ctx.gains.at(-1).connections[0],direct);
+    audio.play('suffocation-crush');assert.equal(ctx.gains.at(-1).connections[0],direct);
+    audio.setSuffocating(false);assert.deepEqual(master.connections,[ctx.destination]);
+    assert.equal(ambient.connections[0],master);audio.dispose();
 });

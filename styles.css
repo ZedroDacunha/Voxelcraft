@@ -20,7 +20,8 @@
         position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 3;
         pointer-events: none; background-color: #201b16; background-repeat: repeat;
         background-size: clamp(192px, 42vmin, 384px) clamp(192px, 42vmin, 384px);
-        background-position: center; image-rendering: crisp-edges; image-rendering: pixelated;
+        background-position: calc(50% + var(--burial-shift-x, 0px)) calc(50% + var(--burial-shift-y, 0px));
+        image-rendering: crisp-edges; image-rendering: pixelated;
         filter: brightness(var(--burial-light, .28));
     }
     #suffocation-overlay::after {

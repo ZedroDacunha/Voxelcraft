@@ -36,20 +36,32 @@ export function suffocationShade(light){
 }
 export function createSuffocationFeedback({overlay,audio,textures=suffocationTextures}){
     const jolt=createDamageJolt();
-    let blockId=null,shade=-1,flash=0;
-    function clear(){
-        if(blockId!==null){overlay.hidden=true;overlay.style.backgroundImage='none';audio.setSuffocating(false);}
-        blockId=null;shade=-1;flash=0;resetDamageJolt(jolt);
+    let blockId=null,shade=-1,flash=0,buried=false,shiftX=0,shiftY=0;
+    // O mundo está oculto pelo HUD opaco: desloca o mosaico também para
+    // que o impacto seja visível, sem mover as bordas da camada.
+    function syncJolt(){
+        const x=Math.round(jolt.roll*160),y=Math.round(jolt.pitch*160);
+        if(x!==shiftX){overlay.style.setProperty('--burial-shift-x',x+'px');shiftX=x;}
+        if(y!==shiftY){overlay.style.setProperty('--burial-shift-y',y+'px');shiftY=y;}
     }
-    function setBlock(id,light=0){
+    function resetPulse(){
+        flash=0;resetDamageJolt(jolt);syncJolt();
+    }
+    function clear(){
+        if(blockId!==null){overlay.hidden=true;overlay.style.backgroundImage='none';}
+        if(buried)audio.setSuffocating(false);
+        blockId=null;shade=-1;buried=false;resetPulse();
+    }
+    function setBlock(id,light=0,headInside=id!==null){
         if(id===null){clear();return;}
         if(id!==blockId){
             const url=textures.get(id);
             overlay.style.backgroundImage=url?'url("'+url+'")':'none';
             overlay.hidden=false;
-            if(blockId===null)audio.setSuffocating(true);
             blockId=id;
         }
+        if(buried!==headInside){buried=headInside;audio.setSuffocating(buried);}
+        if(!headInside)resetPulse();
         const next=suffocationShade(light);
         if(next!==shade){overlay.style.setProperty('--burial-light',String(next));shade=next;}
     }
@@ -58,10 +70,12 @@ export function createSuffocationFeedback({overlay,audio,textures=suffocationTex
         const impact=suffocationImpactFor(id);
         audio.play(impact.name,{gainScale:impact.gainScale,rate:impact.rate});
         triggerDamageJolt(jolt,settings.cameraBob!=='off'&&!reducedMotion);
+        syncJolt();
         flash=settings.hurtFlash!=='off'?1:0;
     }
     function advance(dt,settings,reducedMotion=false){
         advanceDamageJolt(jolt,dt,settings.cameraBob!=='off'&&!reducedMotion);
+        syncJolt();
         flash=settings.hurtFlash==='off'?0:Math.max(0,flash-dt*2);
     }
     return {setBlock,clear,tick,advance,jolt,get flash(){return flash;},get blockId(){return blockId;}};

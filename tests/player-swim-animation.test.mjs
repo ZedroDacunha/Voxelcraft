@@ -87,5 +87,6 @@ test('a câmera visual é separada da câmera usada para interação', async () 
     assert.match(game, /swimCamera\.copy\(camera, false\)/);
     assert.match(game, /swimCamera\.position\.y \+= swimFirstPersonPose\(swimState\)\.cameraY/);
     assert.match(game, /raycastVoxels\(camera\.position, tmpDir, REACH/);
-    assert.match(game, /renderer\.render\(scene, thirdViewActive \? thirdCamera : visualCamera\)/);
+    assert.match(game, /let visualCamera = thirdViewActive\?thirdCamera:camera;/);
+    assert.match(game, /renderer\.render\(scene, visualCamera\)/);
 });

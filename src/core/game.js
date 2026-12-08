@@ -3741,7 +3741,7 @@ function syncSuffocationFeedback(visualEye){
         const sample=readObjectLight(x+(i===1?1:i===2?-1:0),y+(i===3?1:i===4?-1:0),z+(i===5?1:i===6?-1:0));
         if(sample)light=Math.max(light,sample.block,sample.sky*worldSky.day);
     }
-    suffocationFeedback.setBlock(blockId,light/15);
+    suffocationFeedback.setBlock(blockId,light/15,headId!==null);
 }
 const deathEl = document.getElementById('death');
 

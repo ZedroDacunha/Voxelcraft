@@ -43,6 +43,40 @@ async def main():
             assert await sender.evaluate("([b, pos]) => dbg.setBlock(b, ...pos)", [block, coords])
             await receiver.wait_for_function("([b, pos]) => dbg.blockAt(...pos) === b", arg=[block, coords])
 
+        # O HUD real precisa cobrir a câmera dentro de sólidos e sumir ao
+        # restaurar o voxel. O host está pausado, então não há dano nem queda.
+        await host.bring_to_front()
+        eye = await host.evaluate("""async () => {
+            const { EYE_STAND } = await import('/src/world/world-constants.js');
+            const p=dbg.position();return [Math.floor(p[0]),Math.floor(p[1]+EYE_STAND),Math.floor(p[2])];
+        }""")
+        original = await host.evaluate("p => dbg.blockAt(...p)", eye)
+        stone, dirt = await host.evaluate("async () => {const {ID}=await import('/world-catalog.js');return [ID.STONE,ID.DIRT]}")
+        try:
+            textures = []
+            for block in (stone, dirt):
+                assert await host.evaluate("([id,p]) => dbg.setBlock(id,...p)", [block, eye])
+                await host.wait_for_function("""() => {
+                    const el=document.querySelector('#suffocation-overlay');
+                    return !el.hidden && getComputedStyle(el).backgroundImage.includes('data:image/png');
+                }""")
+                style = await host.locator("#suffocation-overlay").evaluate("""el => {
+                    const s=getComputedStyle(el),r=el.getBoundingClientRect();
+                    return {image:s.backgroundImage,opacity:s.opacity,background:s.backgroundColor,
+                        pointer:s.pointerEvents,width:r.width,height:r.height};
+                }""")
+                if textures:
+                    await host.wait_for_function("old => getComputedStyle(document.querySelector('#suffocation-overlay')).backgroundImage !== old", arg=textures[-1])
+                    style["image"] = await host.locator("#suffocation-overlay").evaluate("el => getComputedStyle(el).backgroundImage")
+                textures.append(style["image"])
+                assert style["opacity"] == "1" and style["pointer"] == "none", style
+                assert style["background"] == "rgb(32, 27, 22)" and style["width"] >= 800 and style["height"] >= 520, style
+            assert textures[0] != textures[1]
+        finally:
+            assert await host.evaluate("([id,p]) => dbg.setBlock(id,...p)", [original, eye])
+        await host.wait_for_function("document.querySelector('#suffocation-overlay').hidden")
+        print("Overlay de sufocamento: cobertura, textura e limpeza verificadas em navegador", flush=True)
+
         # O jogo real mantém a luz da mão mesmo guardada; tocha colocada
         # altera apenas o mapa de luz, sem objetos PointLight extras.
         torch_id = await host.evaluate("async () => (await import('/world-catalog.js')).ID.TORCH")

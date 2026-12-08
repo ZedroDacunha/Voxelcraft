@@ -23,7 +23,7 @@ A câmera dentro de voxel opaco podia revelar o subsolo pelo near plane. O dano 
 - ID do voxel exato dos olhos e câmera visual, com o mesmo predicado do dano físico.
 - Overlay opaco: tile lateral extraído do atlas real no carregamento, cache singleton por ID, escala pixelada, vinheta e brilho local. Sem canvas/encode no RAF; mira e HUD acima.
 - Gemido do pipeline de [[world-damage-sounds.js]] mais compressão sintetizada. Lowpass de 650 Hz e atenuação de 0,48 para sons do mundo, inclusive laços ativos; UI e dano mantêm saída direta e volume geral. Roteamento restaurado na saída.
-- Tranco amortecido de 180 ms na câmera visual e flash específico. Respeita cameraBob, hurtFlash e prefers-reduced-motion, conforme [[world-game-settings.js]]. Limpeza na saída, morte, respawn, teleporte e ocultação/saída da página.
+- Tranco amortecido de 180 ms na câmera visual e no mosaico (sem abrir as bordas do overlay), e flash específico. Respeita cameraBob, hurtFlash e prefers-reduced-motion, conforme [[world-game-settings.js]]. Limpeza na saída, morte, respawn, teleporte e ocultação/saída da página.
 - Cache PWA v59, sem áudio externo novo.
 
 ## Arquivos afetados
@@ -33,4 +33,4 @@ A câmera dentro de voxel opaco podia revelar o subsolo pelo near plane. O dano 
 
 ## Validação
 
-Testes de regressão cobrem ID, cache, cadência, opções, reset e grafo Web Audio. CI executa npm run stamp (idempotência), npm test e npm run check, além de multiplayer em job separado. Percepção audiovisual em hardware real requer conferência em jogo.
+Testes de regressão cobrem ID, cache, cadência, opções, reset, grafo Web Audio e cobertura real do overlay no navegador. CI executa npm run stamp (idempotência), npm test e npm run check, além de multiplayer em job separado. Percepção audiovisual em hardware real requer conferência em jogo.
