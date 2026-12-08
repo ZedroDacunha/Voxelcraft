@@ -171,7 +171,8 @@ export function pruneFloatingCaveRocks(chunk, terrain) {
                 if (visited[start] || !isCavePruneRock(data[start], ID)) continue;
                 // Só inicia buscas na superfície do vazio; o interior da massa
                 // sólida não é candidato a fragmento flutuante.
-                if (x > 0 && data[start - 1] !== 0
+                if (x === 0 || x === CHUNK_SIZE - 1 || z === 0 || z === CHUNK_SIZE - 1) continue;
+                if (data[start - 1] !== 0
                     && data[start + 1] !== 0
                     && data[start - CHUNK_SIZE] !== 0
                     && data[start + CHUNK_SIZE] !== 0
