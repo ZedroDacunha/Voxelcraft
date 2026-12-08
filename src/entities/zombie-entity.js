@@ -273,10 +273,10 @@ export function updateZombiePopulation({
             if(at>=a.nextScan&&!s.dying) {
                 a.nextScan=at+.30+(a.id%7)*.025;
                 if(a.mode==='seekingShade'&&day<=.55)resetZombieGoal(a);
-                if(a.burning&&!closeTarget) {
-                    if(a.mode!=='seekingShade'||!a.move) {
-                        if(tryConsumeSensorBudget('normal','volume')&&findZombieShade(a,s,pop.canStand,pop.isShade))a.until=at+25;
-                    }
+                if(a.burning&&!closeTarget&&at>=a.nextShadeScan) {
+                    a.nextShadeScan=at+.65+(a.id%8)*.035;
+                    if((a.mode!=='seekingShade'||!a.move)&&tryConsumeSensorBudget('normal','volume')&&
+                        findZombieShade(a,s,pop.canStand,pop.isShade))a.until=at+25;
                 } else if(day>.55&&a.mode==='seekingShade'&&pop.isShade(s.x,s.y,s.z)) {
                     a.move=false;
                 }
