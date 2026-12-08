@@ -179,14 +179,14 @@ test('poda ilhas subterrâneas pequenas e preserva componentes ancorados', () =>
     chunk.data[at(10, 10, 5)] = ID.STONE;
     chunk.data[at(11, 10, 5)] = ID.STONE;
     // Dez blocos conectados atingem o limite e são preservados.
-    for (let x = 2; x < 12; x++) chunk.data[at(x, 14, 8)] = ID.STONE;
+    for (let x = 3; x < 13; x++) chunk.data[at(x, 14, 8)] = ID.STONE;
     // Fragmento que alcança a borda do chunk representa continuidade no halo.
     chunk.data[at(0, 10, 10)] = ID.STONE;
 
     pruneFloatingCaveRocks(chunk, terrain);
     assert.equal(chunk.data[at(5, 10, 5)], 0, 'ilha de um bloco removida');
     for (let x = 7; x <= 11; x++) assert.equal(chunk.data[at(x, 10, 5)], 0, 'cacho pequeno removido');
-    for (let x = 2; x < 12; x++) assert.equal(chunk.data[at(x, 14, 8)], ID.STONE, 'componente >= 10 preservado');
+    for (let x = 3; x < 13; x++) assert.equal(chunk.data[at(x, 14, 8)], ID.STONE, 'componente >= 10 preservado');
     assert.equal(chunk.data[at(0, 10, 10)], ID.STONE, 'fragmento na borda preservado pelo halo');
 });
 
