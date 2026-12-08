@@ -55,8 +55,8 @@ test('alerta recebido de horda não é retransmitido no mesmo ciclo',()=>{
 });
 test('líder compartilha alvo de pasto ou abrigo sem busca redundante',()=>{
     const leader=createSheepAI(1,0),follower=createSheepAI(2,0);
-    leader.sharedMode='forage';leader.sharedGoalX=8.5;leader.sharedGoalZ=-2.5;leader.sharedUntil=8;
+    leader.sharedMode='forage';leader.sharedGoalX=8.5;leader.sharedGoalZ=-2.5;leader.sharedUntil=8;leader.deadline=14;
     assert.equal(shareHerdGoal(leader,follower,4),true);
-    assert.equal(follower.mode,'forage');assert.equal(follower.goalX,8.5);assert.equal(follower.goalZ,-2.5);
+    assert.equal(follower.mode,'forage');assert.equal(follower.goalX,8.5);assert.equal(follower.goalZ,-2.5);assert.equal(follower.deadline,14);
     assert.equal(shareHerdGoal(leader,follower,9),false);
 });
