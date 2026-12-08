@@ -27,11 +27,16 @@ export function tryConsumeSensorBudget(priority = 'normal', kind = 'los') {
     return true;
 }
 
-export function isLosCacheValid(now, until, cachedRevision, revision, cachedX, cachedY, cachedZ, x, y, z, tolerance = .35) {
+export function isLosCacheValid(now, until, cachedRevision, revision,
+    cachedX, cachedY, cachedZ, x, y, z,
+    cachedFromX, cachedFromY, cachedFromZ, fromX, fromY, fromZ, tolerance = .35) {
     return now < until && cachedRevision === revision &&
         Math.abs(cachedX - x) < tolerance &&
         Math.abs(cachedY - y) < tolerance &&
-        Math.abs(cachedZ - z) < tolerance;
+        Math.abs(cachedZ - z) < tolerance &&
+        Math.abs(cachedFromX - fromX) < tolerance &&
+        Math.abs(cachedFromY - fromY) < tolerance &&
+        Math.abs(cachedFromZ - fromZ) < tolerance;
 }
 
 export function shouldRunStaggeredTick(entityId, tickCounter, intervalTicks) {
