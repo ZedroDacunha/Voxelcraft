@@ -44,12 +44,17 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;background
 <span><i class="swatch" style="background:#7d858c"></i>Pedra</span>
 <span><i class="swatch" style="background:#8d6c48"></i>Minério exposto</span>
 <span><i class="swatch" style="background:#d2ae58"></i>Ouro</span>
+<span><i class="swatch" style="background:#b0bac0"></i>Estalactite (teto)</span>
+<span><i class="swatch" style="background:#96a0a8"></i>Estalagmite (piso)</span>
+<span><i class="swatch" style="background:#78f0d6"></i>Cogumelo turquesa</span>
+<span><i class="swatch" style="background:#ffb05c"></i>Cogumelo âmbar</span>
 </div>
 <script type="module">
 import { TerrainGenerator } from '../world-terrain.js';
 import { ID } from '../world-catalog.js';
 import { CHUNK_SIZE, WORLD_HEIGHT } from '../world-save-settings.js';
 import { BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS, WATER_LEVEL } from '../src/world/world-constants.js';
+import { glowMushroomVariantAt, isCaveFeatureBlock } from '../src/world/world-cave-features.js';
 
 const SIZE = CHUNK_SIZE * 8;
 const PLANE = SIZE * SIZE;
@@ -83,11 +88,28 @@ function colorFor(type, y, surface, chamber) {
     if (type === ID.GRAVEL) return [126,120,108,255];
     return [83,92,99,255];
 }
+/** Decoração é voxel não sólido: para o vizinho, conta como ar. */
+function airLike(type) {
+    return type === 0 || isCaveFeatureBlock(type, ID);
+}
 function exposedAt(volume, x, y, z) {
     const at = (nx, ny, nz) => nx < 0 || nx >= SIZE || nz < 0 || nz >= SIZE || ny < 0 || ny >= WORLD_HEIGHT
         ? ID.STONE : volume[nx + nz * SIZE + ny * PLANE];
-    return at(x-1,y,z) === 0 || at(x+1,y,z) === 0 || at(x,y-1,z) === 0
-        || at(x,y+1,z) === 0 || at(x,y,z-1) === 0 || at(x,y,z+1) === 0;
+    return airLike(at(x-1,y,z)) || airLike(at(x+1,y,z)) || airLike(at(x,y-1,z))
+        || airLike(at(x,y+1,z)) || airLike(at(x,y,z-1)) || airLike(at(x,y,z+1));
+}
+/**
+ * Cor da decoração subterrânea — a mesma leitura que se tem no jogo: as espinhas
+ * são mineral claro (mais claro no teto, para a seção vertical mostrar de onde
+ * penduram) e o cogumelo usa a cor do chapéu sorteada pela seed da caverna.
+ */
+function decorationColor(type, x, y, z, seed) {
+    if (type === ID.STALACTITE) return [176,186,192,255];
+    if (type === ID.STALAGMITE) return [150,160,168,255];
+    if (type === ID.GLOW_MUSHROOM) {
+        return glowMushroomVariantAt(x, y, z, seed) === 0 ? [120,240,214,255] : [255,176,92,255];
+    }
+    return null;
 }
 function paint(context, width, height, pixels) {
     const image = new ImageData(width, height);
@@ -124,12 +146,21 @@ async function generate() {
             status.textContent = 'Chunks gerados: ' + filled + '/64';
             await new Promise(resolve => requestAnimationFrame(resolve));
         }
+        const caveSeed = generator.caves.seed;
+        const tally = { spires: 0, mushrooms: 0 };
+        for (let y = 0; y < WORLD_HEIGHT; y++) for (let z = 0; z < SIZE; z++) for (let x = 0; x < SIZE; x++) {
+            const feature = volume[x + z * SIZE + y * PLANE];
+            if (!isCaveFeatureBlock(feature, ID)) continue;
+            if (feature === ID.GLOW_MUSHROOM) tally.mushrooms++;
+            else tally.spires++;
+        }
         const planPixels = new Uint8ClampedArray(PLANE * 4);
         for (let z = 0; z < SIZE; z++) for (let x = 0; x < SIZE; x++) {
             const surface = generator.heightAt(x, z);
             const type = volume[x + z * SIZE + sliceY * PLANE];
             const chamber = generator.caves.isChamber(x, sliceY, z);
-            planPixels.set(colorFor(type, sliceY, surface, chamber), (x + z * SIZE) * 4);
+            planPixels.set(decorationColor(type, x, sliceY, z, caveSeed)
+                ?? colorFor(type, sliceY, surface, chamber), (x + z * SIZE) * 4);
             if (oreIds.has(type) && exposedAt(volume, x, sliceY, z)) {
                 const i = (x + z * SIZE) * 4;
                 planPixels[i] = type === ID.GOLD_ORE ? 244 : 205;
@@ -143,7 +174,8 @@ async function generate() {
             const type = volume[x + sliceZ * SIZE + y * PLANE];
             const chamber = generator.caves.isChamber(x, y, sliceZ);
             const displayY = WORLD_HEIGHT - 1 - y;
-            const color = colorFor(type, y, surface, chamber);
+            const color = decorationColor(type, x, y, sliceZ, caveSeed)
+                ?? colorFor(type, y, surface, chamber);
             if (oreIds.has(type) && exposedAt(volume, x, y, sliceZ)) {
                 color[0] = type === ID.GOLD_ORE ? 244 : 205;
                 color[1] = type === ID.GOLD_ORE ? 199 : 151;
@@ -153,7 +185,8 @@ async function generate() {
         }
         paint(planContext, SIZE, SIZE, planPixels);
         paint(verticalContext, SIZE, WORLD_HEIGHT, verticalPixels);
-        status.textContent = 'Seed ' + seed + ' · 8 × 8 chunks · corte Y=' + sliceY + ' / Z=' + sliceZ;
+        status.textContent = 'Seed ' + seed + ' · 8 × 8 chunks · corte Y=' + sliceY + ' / Z=' + sliceZ
+            + ' · ' + tally.spires + ' espinhas · ' + tally.mushrooms + ' cogumelos';
     } finally {
         button.disabled = false;
     }

@@ -19,9 +19,18 @@ export const TILE = { GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, WOOD: 4, C
                // travesseiro é branco em todas e por isso tem tile só.
                BED_TOP_GRAY: 42, BED_SIDE_GRAY: 43, BED_TOP_BLACK: 44, BED_SIDE_BLACK: 45,
                // Cascalho: granulado mineral (seixos + grãos), desenhado em
-               // src/textures/block-textures.js. O tile 46 é o primeiro livre.
-               GRAVEL: 46 };
+               // src/textures/block-textures.js.
+               GRAVEL: 46,
+               // Cogumelo luminoso das cavernas: chapéu em duas cores minerais
+               // (turquesa e âmbar) e haste clara. A estalactite/estalagmite
+               // reaproveita a pedra (`TILE.STONE`) — é a mesma rocha, afilada.
+               GLOW_MUSHROOM_CAP: 47, GLOW_MUSHROOM_CAP_AMBER: 48, GLOW_MUSHROOM_STEM: 49 };
 export const TILE_PX = 32;
+
+// Luz artificial do cogumelo luminoso das cavernas. A tocha emite 14: o
+// cogumelo fica muito abaixo, o suficiente para marcar um ponto de interesse no
+// fundo da galeria sem tornar a tocha dispensável (faixa pedida: 5–6).
+export const CAVE_MUSHROOM_LIGHT = 6;
 
 const allFaces = (t) => ({ top: t, side: t, bottom: t });
 
@@ -71,6 +80,11 @@ export const ID = { GRASS: 1, STONE: 2, LOG: 3, DIRT: 4, COBBLE: 5, PLANKS: 6, L
              GOLD_HELMET: 134, GOLD_CHESTPLATE: 135, GOLD_LEGGINGS: 136, GOLD_BOOTS: 137,
              DIAMOND_HELMET: 138, DIAMOND_CHESTPLATE: 139, DIAMOND_LEGGINGS: 140, DIAMOND_BOOTS: 141,
              WOODEN_SWORD: 142, STONE_SWORD: 143, COPPER_SWORD: 144, IRON_SWORD: 145, GOLD_SWORD: 146, DIAMOND_SWORD: 147,
+             // Decoração subterrânea (Etapa 1 da atmosfera das cavernas):
+             // formações de pedra penduradas/apoiadas e o cogumelo que ilumina.
+             // Os três são `render: 'instanced'` — o mesher os pula e quem os
+             // desenha é o InstancedBlockManager, um draw call por lote.
+             STALACTITE: 148, STALAGMITE: 149, GLOW_MUSHROOM: 150,
              ...MEAT_IDS };
 
 /**
@@ -137,6 +151,21 @@ export const BLOCKS = {
     [ID.GRAVEL]: { hasGravity: true, name: 'Cascalho', hardness: 0.6, drop: ID.GRAVEL, tool: 'shovel', tiles: allFaces(TILE.GRAVEL) },
     [ID.TALL_GRASS]: { name: 'Grama alta', hardness: 0, drop: null, collectible: false, tool: null,
         render: 'instanced', solid: false, opaque: false, tiles: allFaces(TILE.GRASS_TOP) },
+    // Formações de pedra das cavernas. Quebram com picareta (rápido) ou à mão
+    // (devagar) e não soltam item: o que o jogador ganha é o espaço liberado.
+    // `solid: false` é o que garante o vão: elas nunca entram na colisão.
+    [ID.STALACTITE]: { name: 'Estalactite', hardness: 1.2, drop: null, collectible: false, tool: 'pickaxe',
+        render: 'instanced', solid: false, opaque: false, tiles: allFaces(TILE.STONE) },
+    [ID.STALAGMITE]: { name: 'Estalagmite', hardness: 1.2, drop: null, collectible: false, tool: 'pickaxe',
+        render: 'instanced', solid: false, opaque: false, tiles: allFaces(TILE.STONE) },
+    // Cogumelo bioluminescente: luz 6, bem abaixo da tocha (14) — cria ponto de
+    // interesse no fundo da galeria sem dispensar a tocha. O bloco não é
+    // "coletável" (o ícone dele é o modelo, não um cubo — o mesmo arranjo da
+    // porta): o item de mesmo ID é declarado à mão mais abaixo.
+    [ID.GLOW_MUSHROOM]: { name: 'Cogumelo luminoso', hardness: 0.1, drop: ID.GLOW_MUSHROOM,
+        collectible: false, tool: null, light: CAVE_MUSHROOM_LIGHT,
+        render: 'instanced', solid: false, opaque: false,
+        tiles: { top: TILE.GLOW_MUSHROOM_CAP, side: TILE.GLOW_MUSHROOM_CAP, bottom: TILE.GLOW_MUSHROOM_STEM } },
     [ID.TORCH]: { name: 'Tocha', hardness: 0.3, drop: ID.TORCH, tool: null, light: 14, render: 'torch', solid: false, tiles: allFaces(TILE.TORCH_FLAME) },
     // Lanterna: um bloco sólido que ilumina (o sistema de luz pega qualquer
     // bloco com `light`), feito com o pó que o Mofim solta.
@@ -237,6 +266,15 @@ ITEMS[ID.WHEAT_SEEDS] = {
 ITEMS[ID.MOFIM_DUST] = {
     name: 'Pó luminoso', maxStack: 64,
     sprite: { kind: 'mofim-dust', mat: 'glow' }, iconTile: nextTile++,
+};
+
+// Cogumelo luminoso: o bloco não é coletável (para não ganhar o cubo automático
+// do atlas) e o item entra aqui, com o ícone desenhado a partir do **modelo** —
+// o mesmo arranjo da porta e da cama, em que o ícone e o objeto no mundo saem da
+// mesma fonte. `block` devolve o bloco na hora de plantar.
+ITEMS[ID.GLOW_MUSHROOM] = {
+    name: 'Cogumelo luminoso', maxStack: 64, block: ID.GLOW_MUSHROOM,
+    sprite: { kind: 'cave-mushroom', mat: 'turquesa' }, iconTile: nextTile++,
 };
 
 // Fardos de lã: um item por cor, que stacka. É o que a ovelha solta.

@@ -20,6 +20,15 @@ import {
     CAVE_CELL_STRUCTURAL,
 } from './world-caves.js';
 import { CHAMBER_CELL_XZ, CHAMBER_CELL_Y } from './world-caves.js';
+import {
+    CAVE_FEATURE_RULES,
+    caveSpireVariantAt,
+    columnHasNoSkylight,
+    generateCaveFeatures,
+    isMushroomAnchorAt,
+    mushroomAnchorHash,
+    placeMushroomCluster,
+} from './src/world/world-cave-features.js';
 import { COAL_VEIN_CONFIG, OreGenerator } from './world-ore-generation.js';
 import { TerrainGenerator } from './world-terrain.js';
 
@@ -43,6 +52,10 @@ export function createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CO
         `const CAVE_CELL_WATER = ${CAVE_CELL_WATER};`,
         `const CAVE_CELL_ROCK = ${CAVE_CELL_ROCK};`,
         `const CAVE_CELL_STRUCTURAL = ${CAVE_CELL_STRUCTURAL};`,
+        // Decoração subterrânea: as regras entram como um objeto só (JSON) e as
+        // funções na ordem em que se chamam, para o worker gerar exatamente as
+        // mesmas estalactites, estalagmites e cogumelos que a thread principal.
+        `const CAVE_FEATURE_RULES = ${JSON.stringify(CAVE_FEATURE_RULES)};`,
         `const clamp01 = ${clamp01.toString()};`,
         `const smoothstep = ${smoothstep.toString()};`,
         mulberry32.toString(),
@@ -59,6 +72,12 @@ export function createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CO
         caveNeighborKind.toString(),
         caveCellHasAir.toString(),
         pruneFloatingCaveRocks.toString(),
+        caveSpireVariantAt.toString(),
+        columnHasNoSkylight.toString(),
+        mushroomAnchorHash.toString(),
+        isMushroomAnchorAt.toString(),
+        placeMushroomCluster.toString(),
+        generateCaveFeatures.toString(),
         carveCavesForChunk.toString(),
         OreGenerator.toString(),
         TreeShapes.toString(),

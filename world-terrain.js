@@ -1,6 +1,7 @@
 import { TreeShapes } from './world-tree-shapes.js';
 import { hash2, Noise2D, smoothstep } from './world-math.js';
 import { CaveGenerator, carveCavesForChunk } from './world-caves.js';
+import { generateCaveFeatures } from './src/world/world-cave-features.js';
 import { OreGenerator } from './world-ore-generation.js';
 import { BlockCatalog, ID } from './world-catalog.js';
 
@@ -316,6 +317,11 @@ export class TerrainGenerator {
             }
         }
         carveCavesForChunk(chunk, this, heights, waterTops);
+        // Decoração subterrânea por último: ela ocupa células de ar que a poda já
+        // deixou livres e é `solid: false`, então não entra na conectividade da
+        // poda nem na colisão do jogador. O worker serializa esta classe inteira,
+        // portanto main thread e worker decoram com as mesmas regras.
+        generateCaveFeatures(chunk, this, heights);
         this.plantTrees(chunk, heights, biomes, waterTops, ox, oz);
         this.plantTallGrass(chunk, heights, biomes, ox, oz);
     }

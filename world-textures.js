@@ -21,6 +21,60 @@ import {
     createSwordSpritePixels,
 } from './world-tool-textures.js';
 import { createTorchSpritePixels } from './src/textures/item-textures.js';
+import { glowMushroomBoxes } from './src/world/world-cave-features.js';
+
+/**
+ * Cogumelo luminoso das cavernas.
+ *
+ * As faixas de cor vêm do `GUIA-DE-ARTE.md` §14.3 e §13.2: o turquesa é o
+ * ciano-gelo do diamante (`#30979d` → `#d8f8ff`) e o âmbar é o amarelo quente do
+ * ouro (`#c89018` → `#f8d860`). Nenhuma primária pura, nenhum branco estourado —
+ * o chapéu tem de brilhar no escuro sem virar um buraco branco na tela.
+ *
+ * A luz vem de cima e da esquerda (§5): o centro do domo fica deslocado para
+ * lá, e as lamelas aparecem como estrias verticais na metade de baixo.
+ */
+const MUSHROOM_CAP_TURQUOISE = Object.freeze([
+    [46, 112, 122], [74, 156, 164], [122, 198, 202], [178, 228, 234],
+]);
+const MUSHROOM_CAP_AMBER = Object.freeze([
+    [152, 106, 26], [196, 146, 44], [226, 180, 74], [244, 214, 128],
+]);
+// Haste clara e fria: creme mineral, não branco (branco puro é proibido).
+const MUSHROOM_STEM = Object.freeze([
+    [168, 168, 150], [192, 192, 174], [214, 214, 198],
+]);
+
+function glowMushroomCapPixel(x, y, palette) {
+    const u = ((x % TILE_PX) + TILE_PX) % TILE_PX;
+    const v = ((y % TILE_PX) + TILE_PX) % TILE_PX;
+    // Domo com o brilho deslocado para cima/esquerda (a luz do mundo vem daí).
+    const dx = (u - 13.5) / 15.5;
+    const dy = (v - 13.5) / 15.5;
+    const dome = Math.max(0, 1 - Math.hypot(dx, dy) * 1.02);
+    // Lamelas: estrias que só aparecem da metade para baixo do chapéu.
+    const gillPhase = 2 * Math.PI / TILE_PX;
+    const gill = v > 15 ? 0.5 + 0.5 * Math.sin(u * gillPhase * 6) : 0.5;
+    const grain = hash2(u, v, 5107);
+    const level = dome * 2.5 + gill * 0.4 + (grain - 0.5) * 0.85;
+    const tone = palette[Math.max(0, Math.min(palette.length - 1, Math.round(level)))];
+    const jitter = (grain - 0.5) * 9;
+    return [tone[0] + jitter, tone[1] + jitter, tone[2] + jitter * 0.8];
+}
+
+function glowMushroomStemPixel(x, y) {
+    const u = ((x % TILE_PX) + TILE_PX) % TILE_PX;
+    const v = ((y % TILE_PX) + TILE_PX) % TILE_PX;
+    // Fibras verticais: a haste é um feixe, não um cilindro liso.
+    const fiber = 0.5 + 0.5 * Math.sin(u * (2 * Math.PI / TILE_PX) * 5 + Math.sin(v * 0.35) * 0.8);
+    const grain = hash2(Math.floor(u / 2), Math.floor(v / 2), 5113);
+    // Mais escura embaixo (onde entra na rocha), mais clara no topo.
+    const lift = v / TILE_PX;
+    const level = fiber * 1.1 + grain * 0.9 + lift * 0.7;
+    const tone = MUSHROOM_STEM[Math.max(0, Math.min(MUSHROOM_STEM.length - 1, Math.round(level)))];
+    const jitter = (grain - 0.5) * 7;
+    return [tone[0] + jitter, tone[1] + jitter, tone[2] + jitter];
+}
 
 /**
  * A pedra: mancha em faixas (estrato), grão fino e um respingo aqui e ali.
@@ -451,6 +505,12 @@ export function createTilePixelSource() {
                 const base = 168 + Math.floor(glow * 46) + (fleck > 0.9 ? 18 : 0);
                 return [base + j(6), base - 34 + j(6), 46 + j(5)];
             }
+            case TILE.GLOW_MUSHROOM_CAP:
+                return glowMushroomCapPixel(x, y, MUSHROOM_CAP_TURQUOISE);
+            case TILE.GLOW_MUSHROOM_CAP_AMBER:
+                return glowMushroomCapPixel(x, y, MUSHROOM_CAP_AMBER);
+            case TILE.GLOW_MUSHROOM_STEM:
+                return glowMushroomStemPixel(x, y);
             case TILE.WATER: {
                 // Ícone e bloco na mão: cristas largas que fecham nas bordas do tile.
                 const phase = 2 * Math.PI / TILE_PX;
@@ -586,6 +646,15 @@ export function createTextureTools(THREE) {
             const cor = BED_COLORS.includes(mat) ? mat : 'white';
             return (spriteCache[key] = createModelIconPixels(bedModelBoxes(cor), pixelDoTile(), {
                 size: TILE_PX, yaw: 36, pitch: 30, scale: 14.8, center: [0.5, 0.38, 1],
+            }));
+        }
+        // Cogumelo luminoso: o ícone é o **modelo** (haste + chapéu em degraus),
+        // desenhado com as mesmas caixas e os mesmos tiles do objeto no mundo —
+        // ícone e decoração não têm como divergir.
+        if (kind === 'cave-mushroom') {
+            const variante = mat === 'ambar' || mat === 'âmbar' ? 1 : 0;
+            return (spriteCache[key] = createModelIconPixels(glowMushroomBoxes(variante), pixelDoTile(), {
+                size: TILE_PX, yaw: 36, pitch: 24, scale: 30, center: [0.5, 0.29, 0.5],
             }));
         }
         const armorSprite = copperArmorSprite(kind) || ironArmorSprite(kind) || goldArmorSprite(kind) || diamondArmorSprite(kind);
