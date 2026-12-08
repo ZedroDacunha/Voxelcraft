@@ -40,7 +40,7 @@ import { tryConsumeSensorBudget } from './src/entities/ai-sensor-budget.js';
 import { createSheepAI, rememberGrazed, localFootY, safeDirection, safeHeading,
     coveredAt, findResource, nearestPredator, predatorAlert, advancePredator,
     nearestAdult, electLeader, separatedHeading, AI_SCAN_MIN, AI_SCAN_MAX,
-    AI_NIGHT, AI_RAIN } from './src/entities/sheep-ai.js';
+    AI_NIGHT, AI_RAIN, AI_PREDATOR_SCAN_MIN, AI_PREDATOR_SCAN_MAX } from './src/entities/sheep-ai.js';
 
 /** Quantas ovelhas cabem no mundo ao mesmo tempo. */
 export const SHEEP_LIMIT = 6;
