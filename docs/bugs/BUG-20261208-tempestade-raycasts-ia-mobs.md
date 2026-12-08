@@ -24,7 +24,7 @@ O escalonamento temporal era local a cada entidade. Não havia orçamento global
 
 ## Solução Aplicada
 
-- Criado [[ai-sensor-budget.js]] com contadores globais independentes para LOS e varreduras volumétricas, reiniciados por frame.
+- Criado [[ai-sensor-budget.js]] com contadores globais independentes para LOS e varreduras volumétricas; o reset ocorre no loop principal e é idempotente quando a atualização dos zumbis recebe o mesmo frame.
 - Zumbis passaram a reutilizar LOS por até 210 ms, condicionado à revisão do mundo e a um deslocamento inferior a 0,35 bloco; dano recebido invalida o cache imediatamente.
 - A busca por sombra consome orçamento volumétrico e a caça a ovelhas consome orçamento de LOS.
 - Ovelhas passaram a escalonar a percepção de predadores em 0,25–0,35 s e a busca de recursos em 0,45–0,65 s, respeitando o orçamento compartilhado.
