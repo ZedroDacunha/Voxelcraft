@@ -1,6 +1,7 @@
 import { TreeShapes } from './world-tree-shapes.js';
 import { clamp01, hash2, hash3, mulberry32, Noise2D, Noise3D, smoothstep } from './world-math.js';
 import { CaveGenerator, carveCavesForChunk, pruneUnsupportedCaveOres } from './world-caves.js';
+import { CHAMBER_CELL_XZ, CHAMBER_CELL_Y } from './world-caves.js';
 import { COAL_VEIN_CONFIG, OreGenerator } from './world-ore-generation.js';
 import { TerrainGenerator } from './world-terrain.js';
 
@@ -13,6 +14,8 @@ export function createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CO
         `const WORLD_HEIGHT = ${WORLD_HEIGHT};`,
         `const TERRAIN_CONFIG = ${JSON.stringify(TERRAIN_CONFIG)};`,
         `const COAL_VEIN_CONFIG = ${JSON.stringify(COAL_VEIN_CONFIG)};`,
+        `const CHAMBER_CELL_XZ = ${CHAMBER_CELL_XZ};`,
+        `const CHAMBER_CELL_Y = ${CHAMBER_CELL_Y};`,
         `const clamp01 = ${clamp01.toString()};`,
         `const smoothstep = ${smoothstep.toString()};`,
         mulberry32.toString(),
