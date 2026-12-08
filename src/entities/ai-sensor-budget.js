@@ -27,6 +27,13 @@ export function tryConsumeSensorBudget(priority = 'normal', kind = 'los') {
     return true;
 }
 
+export function isLosCacheValid(now, until, cachedRevision, revision, cachedX, cachedY, cachedZ, x, y, z, tolerance = .35) {
+    return now < until && cachedRevision === revision &&
+        Math.abs(cachedX - x) < tolerance &&
+        Math.abs(cachedY - y) < tolerance &&
+        Math.abs(cachedZ - z) < tolerance;
+}
+
 export function shouldRunStaggeredTick(entityId, tickCounter, intervalTicks) {
     if (!Number.isFinite(intervalTicks) || intervalTicks <= 0) return true;
     const interval = Math.max(1, Math.floor(intervalTicks));
