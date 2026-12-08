@@ -1,8 +1,8 @@
 // Escavação procedural 3D. Sem DOM, Three.js ou estado global mutável.
 import { hash2, hash3, Noise3D } from './world-math.js';
 
-const CHAMBER_CELL_XZ = 24;
-const CHAMBER_CELL_Y = 16;
+export const CHAMBER_CELL_XZ = 24;
+export const CHAMBER_CELL_Y = 16;
 
 /** Campos de ruído 3D avaliados em coordenadas absolutas do mundo. */
 export class CaveGenerator {
