@@ -4,7 +4,7 @@ import {AI_SENSOR_BUDGET,beginAiSensorFrame,tryConsumeSensorBudget,shouldRunStag
 
 test('orçamento é compartilhado por frame e reinicia apenas quando o frame muda',()=>{
     assert.equal(beginAiSensorFrame(10),true);
-    for(let i=0;i<AI_SENSOR_BUDGET.los;i++)assert.equal(tryConsumeSensorBudget(),true);
+    for(let i=0;i<AI_SENSOR_BUDGET.los;i++)assert.equal(tryConsumeSensorBudget('critical'),true);
     assert.equal(tryConsumeSensorBudget(),false);
     assert.equal(beginAiSensorFrame(10),false);
     assert.equal(getAiSensorBudgetUsage().los,AI_SENSOR_BUDGET.los);
