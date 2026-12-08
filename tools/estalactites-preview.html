@@ -8,36 +8,58 @@
 :root{color-scheme:dark;font:15px/1.5 system-ui,sans-serif;background:#0e1318;color:#e5e9ed}
 body{max-width:1180px;margin:26px auto;padding:0 18px}
 h1{font-size:1.5rem;margin:0 0 6px}
+h2{font-size:1.05rem;margin:22px 0 8px;color:#eef2f5}
 p.lead{color:#aab5bf;margin:0 0 16px}
 .controls{display:grid;gap:14px;padding:14px;background:#1b242c;border:1px solid #35424c;border-radius:10px}
 .row{display:flex;flex-wrap:wrap;gap:18px;align-items:end}
 label{display:grid;gap:6px;color:#bac5ce;font-size:.85rem;min-width:230px;flex:1}
 input[type=range]{width:100%;accent-color:#d28b41}
 select,input[type=number]{font:inherit;color:#f4f6f8;background:#10161b;border:1px solid #53616c;border-radius:6px;padding:7px}
+button{font:inherit;color:#f2f5f7;background:#26323c;border:1px solid #4a5a67;border-radius:6px;padding:7px 12px;cursor:pointer}
+button:hover{background:#2f3d49}
+button[aria-pressed=true]{background:#7a4a1c;border-color:#d28b41;color:#ffe9cf}
 .readout{display:flex;flex-wrap:wrap;gap:8px 18px;color:#c8d2da;font-size:.86rem}
 .readout b{color:#f2c07a;font-weight:650}
 .stage{position:relative;margin-top:16px;background:#07090c;border:1px solid #35424c;border-radius:10px;overflow:hidden}
-canvas{display:block;width:100%;height:560px;touch-action:none}
-.hint{position:absolute;left:12px;bottom:10px;color:#7f8c97;font-size:.78rem;pointer-events:none}
+canvas{display:block;width:100%;height:600px;touch-action:none}
+.hint{position:absolute;left:12px;bottom:96px;color:#7f8c97;font-size:.78rem;pointer-events:none}
 .legend{display:flex;flex-wrap:wrap;gap:10px 18px;margin-top:14px;color:#b9c3cb;font-size:.82rem}
 .legend span{display:flex;align-items:center;gap:6px}
 .swatch{width:12px;height:12px;border-radius:2px;display:inline-block}
+.verdict{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;padding:12px 14px;margin-top:14px;
+    background:#1b242c;border:1px solid #35424c;border-radius:10px;font-size:.88rem;color:#c8d2da}
+.verdict .pill{padding:4px 10px;border-radius:999px;font-weight:650;font-size:.82rem}
+.verdict .ok{background:#1d3a29;color:#8ce6ad;border:1px solid #2f6b45}
+.verdict .bad{background:#3d1f22;color:#f0a2a2;border:1px solid #7a3238}
+.verdict code{color:#f2c07a}
 table{border-collapse:collapse;margin-top:16px;font-size:.84rem;color:#c3ccd4;width:100%}
 th,td{border:1px solid #33414b;padding:6px 9px;text-align:left}
 th{background:#1b242c;color:#e7edf2;font-weight:650}
 td.num{text-align:right;font-variant-numeric:tabular-nums}
+small.nota{display:block;color:#8d99a4;margin-top:8px}
 </style>
 </head>
 <body>
 <h1>Estalactites e estalagmites · geometria, textura e luz</h1>
 <p class="lead">
     Os seis templates do jogo (três portes de cada família) encaixados em blocos reais de <code>STONE</code>,
-    com a textura derivada do mesmo gerador de pixels da pedra. Arraste para girar, use a roda para aproximar.
+    com a textura derivada do mesmo gerador de pixels da pedra. A pedra passa pelo <b>mesmo</b> shader do
+    terreno (<code>configureTorchFlicker</code>) e a formação pelo dela
+    (<code>configureSpeleothemLighting</code>): a faixa no pé da imagem mede os dois lado a lado, com
+    <code>readPixels</code>, para provar que a junção não aparece. Arraste para girar, roda para aproximar.
 </p>
 
 <div class="controls">
     <div class="row">
-        <label>Cenário de luz
+        <label>Cenários do projeto
+            <span class="row" style="gap:8px">
+                <button type="button" data-cenario="breu" aria-pressed="false">Escuridão total</button>
+                <button type="button" data-cenario="cogumelo" aria-pressed="false">Cogumelo</button>
+                <button type="button" data-cenario="tocha" aria-pressed="true">Tocha na mão</button>
+                <button type="button" data-cenario="dia" aria-pressed="false">Boca de caverna</button>
+            </span>
+        </label>
+        <label>Cenário de luz (fino)
             <input id="luz" type="range" min="0" max="100" value="82" step="1">
         </label>
         <label>Luz do céu na célula (canal R)
@@ -52,8 +74,16 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
 
 <div class="stage">
     <canvas id="palco"></canvas>
-    <span class="hint">arraste = girar · roda = zoom · as formações respondem à luz em tempo real</span>
+    <span class="hint">arraste = girar · roda = zoom · a faixa inferior é a medição da junção</span>
 </div>
+
+<div class="verdict" id="juncao"></div>
+<small class="nota">
+    Faixa inferior, da esquerda para a direita: <b>1</b> bloco de <code>STONE</code> pelo shader do terreno ·
+    <b>2</b> corpo da formação (célula <code>CORPO</code>, oclusão livre 1,00) ·
+    <b>3</b> raiz da formação (célula <code>RAIZ_TETO</code>, oclusão de contato 0,72 — sombra de
+    encaixe, mais escura de propósito). O veredito compara <b>1</b> e <b>2</b>: é a junção que o jogador vê.
+</small>
 
 <div class="legend">
     <span><i class="swatch" style="background:#7c7d80"></i>Pedra do mundo (<code>stonePixel</code>)</span>
@@ -62,6 +92,7 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
     <span><i class="swatch" style="background:#05070a"></i>Escuridão total: céu 0, bloco 0</span>
 </div>
 
+<h2>Templates</h2>
 <table id="tabela">
     <thead><tr><th>Template</th><th>Porte</th><th class="num">Altura</th><th class="num">Células</th><th class="num">Anéis</th><th class="num">Pé-direito mínimo</th></tr></thead>
     <tbody></tbody>
@@ -70,27 +101,47 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
 <script type="module">
 import * as THREE from '../vendor/three/three.module.js';
 import { stonePixel } from '../world-textures.js';
+import { configureTorchFlicker } from '../world-lighting-effects.js';
+import { gammaForBrightness, installBrightnessToneMapping } from '../world-brightness.js';
 import {
-    SPELEOTHEM_TEMPLATES, packInstanceLight, speleothemBatchKey, speleothemRollAt,
+    SPELEOTHEM_AO, SPELEOTHEM_ROLE, SPELEOTHEM_TEMPLATES, packInstanceLight, speleothemBatchKey,
+    speleothemCellUV, speleothemRollAt,
 } from '../src/world/world-cave-speleothems.js';
 import {
-    createSpeleothemGeometry, createSpeleothemMaterial, getSpeleothemTexture,
-    updateSpeleothemLighting,
+    SPELEOTHEM_UV_PAD_PX, attachSpeleothemDaylight, createSpeleothemGeometry, createSpeleothemMaterial,
+    getSpeleothemTexture, updateSpeleothemLighting,
 } from '../src/world/world-cave-speleothems-render.js';
 
 const canvas = document.getElementById('palco');
 const readout = document.getElementById('readout');
+const juncao = document.getElementById('juncao');
 const sliderLuz = document.getElementById('luz');
 const sliderCeu = document.getElementById('ceu');
 const inputSeed = document.getElementById('seed');
+const botoes = [...document.querySelectorAll('button[data-cenario]')];
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+// Fundo da faixa de comparação: o `clear` respeita o scissor, então cada render da
+// faixa limpa só o rodapé e a cena principal continua intacta acima dela.
+renderer.setClearColor(0x0b1015, 1);
+// A mesma gama do jogo: sem ela o preview mostraria outro brilho que o do cliente.
+installBrightnessToneMapping(THREE.ShaderChunk);
+renderer.toneMapping = THREE.CustomToneMapping;
+renderer.toneMappingExposure = gammaForBrightness(1);
+
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x05070a);
 scene.fog = new THREE.Fog(0x05070a, 14, 30);
 const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 100);
+
+// O céu do preview são os mesmos dois uniforms que o jogo entrega ao terreno
+// (`water.surfaceMaterial.uniforms`): luz do dia e direção do sol.
+const skyUniforms = {
+    daylight: { value: 0 },
+    lightDirection: { value: new THREE.Vector3(0.35, 0.86, 0.38).normalize() },
+};
 
 // ---------------------------------------------------------------------------
 // Pedra real: o mesmo gerador de pixels do tile STONE, assado num canvas 32×32.
@@ -121,12 +172,38 @@ function stoneTexture() {
     return texture;
 }
 
+/**
+ * Atributos de luz que o mesher de chunks entrega por vértice. Sem eles o shader
+ * do terreno não tem o que ler: `color` é o `shade[0..2]` (AO × curva de céu) e
+ * `torchInfluence` é o `shade[3]` (luz de bloco × AO).
+ */
+function comAtributosDeLuz(geometry) {
+    const n = geometry.attributes.position.count;
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(1), 3));
+    geometry.setAttribute('torchInfluence', new THREE.Float32BufferAttribute(new Float32Array(n), 1));
+    geometry.setAttribute('furnaceFlame', new THREE.Float32BufferAttribute(new Float32Array(n), 1));
+    return geometry;
+}
+
+/** Pinta a luz do mesher: `ao * (0,18 + céu * 0,82)` e `bloco * ao`. */
+function pintarLuzDoTerreno(geometry, { ceu, bloco, ao = 1 }) {
+    const base = ao * (0.18 + (ceu / 15) * 0.82);
+    const cor = geometry.attributes.color;
+    for (let i = 0; i < cor.count; i++) cor.setXYZ(i, base, base, base);
+    cor.needsUpdate = true;
+    const tocha = geometry.attributes.torchInfluence;
+    for (let i = 0; i < tocha.count; i++) tocha.setX(i, (bloco / 15) * ao);
+    tocha.needsUpdate = true;
+}
+
 // ---------------------------------------------------------------------------
 // Cenário: piso e teto de blocos de pedra, e os seis portes encaixados neles.
 // ---------------------------------------------------------------------------
 const pedra = stoneTexture();
-const materialPedra = new THREE.MeshLambertMaterial({ map: pedra });
-const geometriaBloco = new THREE.BoxGeometry(1, 1, 1);
+const materialPedra = new THREE.MeshLambertMaterial({ map: pedra, vertexColors: true });
+// A pedra do preview é o terreno: mesmo patch, mesmos uniforms, mesma curva.
+configureTorchFlicker(materialPedra, skyUniforms);
+const geometriaBloco = comAtributosDeLuz(new THREE.BoxGeometry(1, 1, 1));
 const rocha = new THREE.Group();
 scene.add(rocha);
 for (let x = -3; x <= 3; x++) {
@@ -144,6 +221,8 @@ for (let x = -3; x <= 3; x++) {
 // call por variante, com a rotação Y discreta e a micro-escala do sorteio.
 const textura = getSpeleothemTexture(THREE, { maxAnisotropy: renderer.capabilities.getMaxAnisotropy() });
 const material = createSpeleothemMaterial(THREE, textura);
+// O tom de sol que o terreno recebe entra aqui também, pelos mesmos uniforms.
+attachSpeleothemDaylight(material, skyUniforms);
 const lotes = new Map();
 const colunaX = { broto: -2, media: 0.5, alongada: 3 };
 
@@ -227,6 +306,124 @@ function cenario(valor) {
     return { nome: 'Tocha na mão', modo: 'tocha', bloco: Math.round(7 + t * 7), quente: 0.6 + t * 1.5, frio: 0 };
 }
 
+/** Os quatro cenários que o relatório de bug pede para validar num clique. */
+const PRESETS = {
+    breu: { luz: 0, ceu: 0 },
+    cogumelo: { luz: 45, ceu: 0 },
+    tocha: { luz: 92, ceu: 0 },
+    dia: { luz: 70, ceu: 11 },
+};
+
+// ---------------------------------------------------------------------------
+// Faixa de comparação: pedra × formação, medidas no framebuffer.
+// ---------------------------------------------------------------------------
+const cenaJuncao = new THREE.Scene();
+const cameraJuncao = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 20);
+cameraJuncao.position.z = 6;
+// A luz pontual da faixa fica longe o bastante para atingir as amostras com a
+// mesma intensidade: o que se compara é a resposta dos materiais, não a distância.
+const tochaJuncao = new THREE.PointLight(0xffb45b, 0, 40, 2);
+tochaJuncao.position.set(0, 0, 3);
+cenaJuncao.add(tochaJuncao);
+const friaJuncao = new THREE.PointLight(0x63e6d8, 0, 40, 2);
+friaJuncao.position.set(0, 0, 3);
+cenaJuncao.add(friaJuncao);
+
+const geometriaPedraPlana = comAtributosDeLuz(new THREE.PlaneGeometry(1, 1));
+
+/** Quad com as UVs de uma célula da textura dos espeleotemas e AO fixo. */
+function geometriaFormacaoPlana(role, ao) {
+    const geometry = new THREE.PlaneGeometry(1, 1);
+    const cell = speleothemCellUV(role, SPELEOTHEM_UV_PAD_PX, {});
+    const uv = geometry.attributes.uv;
+    for (let i = 0; i < uv.count; i++) {
+        uv.setXY(i, cell.u0 + uv.getX(i) * cell.uWidth, cell.v0 + uv.getY(i) * cell.vHeight);
+    }
+    uv.needsUpdate = true;
+    const n = geometry.attributes.position.count;
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(ao), 3));
+    return geometry;
+}
+
+const amostras = [
+    { nome: 'STONE (terreno)', x: -0.66, mesh: new THREE.Mesh(geometriaPedraPlana, materialPedra) },
+    {
+        nome: 'formação · corpo', x: 0,
+        mesh: new THREE.InstancedMesh(geometriaFormacaoPlana(SPELEOTHEM_ROLE.CORPO, SPELEOTHEM_AO.LIVRE), material, 1),
+    },
+    {
+        nome: 'formação · raiz', x: 0.66,
+        mesh: new THREE.InstancedMesh(geometriaFormacaoPlana(SPELEOTHEM_ROLE.RAIZ_TETO, SPELEOTHEM_AO.RECESSO), material, 1),
+    },
+];
+for (const amostra of amostras) {
+    amostra.mesh.position.set(amostra.x, 0, 0);
+    amostra.mesh.scale.set(0.56, 1, 1);
+    if (amostra.mesh.isInstancedMesh) {
+        amostra.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3).fill(1), 3);
+        amostra.mesh.setMatrixAt(0, new THREE.Matrix4());
+        amostra.mesh.instanceMatrix.needsUpdate = true;
+    }
+    amostra.mesh.frustumCulled = false;
+    cenaJuncao.add(amostra.mesh);
+}
+
+const gl = renderer.getContext();
+const ALTURA_FAIXA = 84;
+let bloco = null;
+/**
+ * Lê um **bloco** de pixels da amostra e devolve a média.
+ *
+ * Um pixel só mediria o ruído da textura (as faixas de calcita desviam até 12% da
+ * pedra), e o veredito balançaria com o zoom; a média do bloco compara o que a
+ * junção realmente mostra: o albedo médio de cada lado sob a mesma luz.
+ */
+function lerAmostra(centroNdc, larguraBuffer) {
+    const larguraBloco = Math.max(4, Math.min(48, Math.floor(larguraBuffer * 0.12)));
+    const alturaBloco = Math.max(4, Math.min(48, Math.floor(ALTURA_FAIXA * 0.6)));
+    if (!bloco || bloco.length !== larguraBloco * alturaBloco * 4) {
+        bloco = new Uint8Array(larguraBloco * alturaBloco * 4);
+    }
+    const x = Math.round(((centroNdc + 1) / 2) * larguraBuffer - larguraBloco / 2);
+    const y = Math.round((ALTURA_FAIXA - alturaBloco) / 2);
+    gl.readPixels(x, y, larguraBloco, alturaBloco, gl.RGBA, gl.UNSIGNED_BYTE, bloco);
+    const soma = [0, 0, 0];
+    const pixels = larguraBloco * alturaBloco;
+    for (let i = 0; i < pixels; i++) {
+        soma[0] += bloco[i * 4];
+        soma[1] += bloco[i * 4 + 1];
+        soma[2] += bloco[i * 4 + 2];
+    }
+    return soma.map(v => v / pixels);
+}
+const luminancia = rgb => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+// A média do bloco é fracionária: arredonda antes de virar hexadecimal.
+const hex = rgb => `#${rgb.map(v => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+
+let medir = true;
+function relatarJuncao() {
+    const largura = canvas.width || 1;
+    const [pedraRgb, corpoRgb, raizRgb] = amostras.map(amostra => lerAmostra(amostra.x, largura));
+    const brilhoPedra = luminancia(pedraRgb);
+    const brilhoCorpo = luminancia(corpoRgb);
+    // No breu os dois lados caem no piso 0,18 do motor: a diferença relativa fica
+    // instável com valores de 1/255, então o empate absoluto também vale.
+    const empate = brilhoPedra < 2 && brilhoCorpo < 2;
+    const diferenca = brilhoPedra > 0 ? Math.abs(brilhoCorpo - brilhoPedra) / brilhoPedra : 0;
+    // Tolerância de 5%: cobre a diferença de albedo médio entre a pedra do atlas e
+    // a célula CORPO (0,4% medidos) com folga, e ainda pega o bug relatado — que
+    // dava 1,6× com tocha e 4,7× no breu.
+    const ok = empate || diferenca <= 0.05;
+    const estourado = [...pedraRgb, ...corpoRgb, ...raizRgb].some(v => v >= 245);
+    juncao.innerHTML = `
+        <span class="pill ${ok ? 'ok' : 'bad'}">${ok ? 'junção sem degrau' : 'junção com degrau'}</span>
+        <span>1 · <code>STONE</code> <b style="color:${hex(pedraRgb)}">${hex(pedraRgb)}</b> (${brilhoPedra.toFixed(1)}/255)</span>
+        <span>2 · corpo <b style="color:${hex(corpoRgb)}">${hex(corpoRgb)}</b> (${brilhoCorpo.toFixed(1)}/255)</span>
+        <span>3 · raiz <b style="color:${hex(raizRgb)}">${hex(raizRgb)}</b> (${luminancia(raizRgb).toFixed(1)}/255 · sombra de contato)</span>
+        <span>diferença: <b>${empate ? 'empate no breu' : `${(diferenca * 100).toFixed(1)}%`}</b></span>
+        <span>limite do guia de arte: <b>${estourado ? '✖ canal ≥ 245' : '✔ canais < 245'}</b></span>`;
+}
+
 const corLuz = [0, 0, 1];
 function aplicarLuz() {
     const luz = cenario(Number(sliderLuz.value));
@@ -235,19 +432,35 @@ function aplicarLuz() {
     brasa.visible = luz.quente > 0;
     cogumelo.intensity = luz.frio;
     chapeu.visible = luz.frio > 0;
+    tochaJuncao.intensity = luz.quente;
+    friaJuncao.intensity = luz.frio;
+    // O céu do preview só existe quando o slider abre a caverna para o dia.
+    skyUniforms.daylight.value = ceu / 15;
     // A luz do cenário é a única que existe dentro de uma caverna; o preview não
     // inventa um sol. Fora dela, só o canal do céu (que o slider controla).
     ambiente.intensity = ceu > 0 ? 0.12 + (ceu / 15) * 0.5 : 0;
+    // A pedra recebe a luz pelo caminho do mesher: AO 1 numa face aberta do salão.
+    pintarLuzDoTerreno(geometriaBloco, { ceu, bloco: luz.bloco, ao: 1 });
+    pintarLuzDoTerreno(geometriaPedraPlana, { ceu, bloco: luz.bloco, ao: 1 });
+    // A formação, pela média de canto das células que ocupa — aqui o campo é
+    // uniforme, então a média devolve o próprio nível (é o que o jogo faz).
     packInstanceLight(ceu, luz.bloco, corLuz);
     for (const mesh of lotes.values()) {
         mesh.instanceColor.setXYZ(0, corLuz[0], corLuz[1], corLuz[2]);
         mesh.instanceColor.needsUpdate = true;
     }
+    for (const amostra of amostras) {
+        if (!amostra.mesh.isInstancedMesh) continue;
+        amostra.mesh.instanceColor.setXYZ(0, corLuz[0], corLuz[1], corLuz[2]);
+        amostra.mesh.instanceColor.needsUpdate = true;
+    }
+    medir = true;
     readout.innerHTML = `
         <span>Cenário: <b>${luz.nome}</b></span>
         <span>blockLight: <b>${luz.bloco}/15</b></span>
         <span>skyLight: <b>${ceu}/15</b></span>
         <span>instanceColor: <b>${corLuz[0].toFixed(2)}, ${corLuz[1].toFixed(2)}, ${corLuz[2].toFixed(2)}</b></span>
+        <span>cor do terreno: <b>${(1 * (0.18 + (ceu / 15) * 0.82)).toFixed(3)}</b></span>
         <span>draw calls: <b>${lotes.size}</b> (um por template)</span>`;
 }
 
@@ -286,10 +499,11 @@ canvas.addEventListener('wheel', evento => {
 
 function redimensionar() {
     const largura = canvas.clientWidth || 900;
-    const altura = canvas.clientHeight || 560;
+    const altura = canvas.clientHeight || 600;
     renderer.setSize(largura, altura, false);
     camera.aspect = largura / altura;
     camera.updateProjectionMatrix();
+    medir = true;
 }
 window.addEventListener('resize', redimensionar);
 
@@ -308,26 +522,60 @@ for (const template of SPELEOTHEM_TEMPLATES) {
 }
 
 // ---------------------------------------------------------------------------
-// Quadro: só a cintilação da tocha muda — nenhuma alocação por frame.
+// Quadro: a cena, depois a faixa de comparação no rodapé do mesmo canvas.
 // ---------------------------------------------------------------------------
 const relogio = new THREE.Clock();
+let quadros = 0;
 function quadro() {
     const tempo = relogio.getElapsedTime();
     updateSpeleothemLighting(material, tempo);
     if (tocha.intensity > 0) {
-        tocha.intensity = cenario(Number(sliderLuz.value)).quente
-            * (1 + 0.06 * Math.sin(tempo * 8.7) + 0.03 * Math.sin(tempo * 13.1 + 1.2));
+        const base = cenario(Number(sliderLuz.value));
+        const cintilacao = 1 + 0.06 * Math.sin(tempo * 8.7) + 0.03 * Math.sin(tempo * 13.1 + 1.2);
+        tocha.intensity = base.quente * cintilacao;
+        tochaJuncao.intensity = base.quente * cintilacao;
     }
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, canvas.width, canvas.height);
     renderer.render(scene, camera);
+
+    // A faixa vive no rodapé do desenho (as coordenadas do WebGL contam de baixo).
+    renderer.setScissorTest(true);
+    renderer.setViewport(0, 0, canvas.width, ALTURA_FAIXA);
+    renderer.setScissor(0, 0, canvas.width, ALTURA_FAIXA);
+    renderer.render(cenaJuncao, cameraJuncao);
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, canvas.width, canvas.height);
+
+    // `readPixels` paralisa o pipeline: só mede quando a luz mudou (ou 1×/s, para
+    // a cintilação da tocha aparecer no número).
+    quadros++;
+    if (medir || quadros % 60 === 0) {
+        medir = false;
+        relatarJuncao();
+    }
     requestAnimationFrame(quadro);
 }
+
+function marcarPreset(ativo) {
+    for (const botao of botoes) botao.setAttribute('aria-pressed', String(botao.dataset.cenario === ativo));
+}
+function aplicarPreset(nome) {
+    const preset = PRESETS[nome];
+    if (!preset) return;
+    sliderLuz.value = preset.luz;
+    sliderCeu.value = preset.ceu;
+    marcarPreset(nome);
+    aplicarLuz();
+}
+for (const botao of botoes) botao.addEventListener('click', () => aplicarPreset(botao.dataset.cenario));
 
 function remontar() {
     montar(Math.max(0, Number(inputSeed.value) || 0));
     aplicarLuz();
 }
-sliderLuz.addEventListener('input', aplicarLuz);
-sliderCeu.addEventListener('input', aplicarLuz);
+sliderLuz.addEventListener('input', () => { marcarPreset(null); aplicarLuz(); });
+sliderCeu.addEventListener('input', () => { marcarPreset(null); aplicarLuz(); });
 inputSeed.addEventListener('change', remontar);
 
 redimensionar();
@@ -339,6 +587,7 @@ quadro();
 // sair para uma recarga não herdar o canvas antigo.
 window.addEventListener('pagehide', () => {
     for (const mesh of lotes.values()) mesh.geometry.dispose();
+    for (const amostra of amostras) amostra.mesh.geometry.dispose();
     material.dispose();
     textura.dispose();
     pedra.dispose();

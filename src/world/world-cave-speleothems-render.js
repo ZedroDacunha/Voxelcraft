@@ -23,20 +23,24 @@ import { FACES } from '../../world-faces.js';
 import { WARM_LIGHT_GLSL } from '../../world-lighting-effects.js';
 import { speleothemPixel } from '../../world-textures.js';
 import {
-    SPELEOTHEM_ROLE, SPELEOTHEM_TEXTURE, SPELEOTHEM_TEMPLATES, speleothemCellUV,
+    SPELEOTHEM_AO, SPELEOTHEM_ROLE, SPELEOTHEM_TEXTURE, SPELEOTHEM_TEMPLATES,
+    speleothemAO, speleothemCellUV,
 } from './world-cave-speleothems.js';
 
 // Meio pixel de colchão, como o atlas do mundo (`ATLAS_UV_PAD_PX`): sem ele o
 // mipmap puxa a cor da célula vizinha na borda.
 export const SPELEOTHEM_UV_PAD_PX = 0.5;
 
-// Oclusão de ambiente assada nos vértices. São os dois lugares onde a luz não
-// chega numa formação real: a reentrância entre dois anéis de deposição e o
-// encaixe na rocha-mãe. O rasterizador interpola entre os cantos, exatamente
-// como o AO do mesher de chunks faz.
-const AO_RECESSO = 0.30;
-const AO_CONTATO = 0.20;
-const AO_MINIMO = 0.52;
+// Oclusão de ambiente assada nos vértices, na **mesma escada do mesher de chunks**
+// (`SPELEOTHEM_AO`, quatro degraus de `0,58 + level * 0,14`). São três os lugares
+// onde a luz não chega numa formação real: o encaixe na rocha-mãe, a reentrância
+// entre dois anéis de deposição e a face que aponta para longe do teto.
+//
+// Nada de constante inventada aqui: se a raiz escurecesse num valor que o terreno
+// nunca produz, o olho lia um degrau na junção entre a formação e a pedra — que é
+// exatamente o defeito que este arquivo tem de evitar.
+const AO_DISSIPA_ANEL = 0.85;
+const AO_DISSIPA_FORMACAO = 0.45;
 
 /**
  * A textura dos espeleotemas: 128 × 64 (power-of-two, mipmap de verdade), um
@@ -195,7 +199,8 @@ export function createSpeleothemGeometry(THREE, template) {
         const largura = part.max[0] - part.min[0];
         const profundidade = part.max[2] - part.min[2];
         const sombra = recesso(boxes, index, template);
-        const naRocha = template.kind === 'stalactite' ? y1 >= 1 - 1e-6 : y0 <= 1e-6;
+        const pendurada = template.kind === 'stalactite';
+        const naRocha = pendurada ? y1 >= 1 - 1e-6 : y0 <= 1e-6;
         speleothemCellUV(part.role, SPELEOTHEM_UV_PAD_PX, uvCell);
         for (const face of FACES) {
             if (faceCoberta(boxes, index, face.dir, template)) continue;
@@ -208,21 +213,46 @@ export function createSpeleothemGeometry(THREE, template) {
                 );
                 normals.push(face.dir[0], face.dir[1], face.dir[2]);
                 uvs.push(uvCell.u0 + corner.uv[0] * uvCell.uWidth, uvCell.v0 + corner.uv[1] * uvCell.vHeight);
-                // `corner.pos[1]` é o Y no espaço da célula; o espaço local da
-                // formação aponta para longe da rocha, que é o lado oposto na
-                // estalactite. `localNorm = 0` é sempre o encaixe na pedra.
-                const localNorm = template.kind === 'stalactite' ? 1 - corner.pos[1] : corner.pos[1];
-                const ehLateral = face.dir[1] === 0;
-                let ao = 1;
-                if (ehLateral) {
-                    ao -= AO_RECESSO * sombra * (1 - localNorm);
-                    if (naRocha) ao -= AO_CONTATO * (1 - localNorm);
-                } else if (face.dir[1] < 0 === (template.kind === 'stalagmite')) {
-                    // Face virada para a rocha que sobreviveu ao culling (base
-                    // da estalagmite vista de baixo, por exemplo): bem escura.
-                    ao -= AO_CONTATO * 1.4;
-                }
-                const cor = Math.max(AO_MINIMO, ao);
+                // `t` é a posição do vértice **dentro do anel**: 0 na borda que
+                // encosta no lado da rocha (onde a reentrância fica) e 1 na borda
+                // da ponta. `g` é a distância normalizada da rocha-mãe ao longo da
+                // formação inteira: 0 na raiz, 1 na ponta.
+                const t = pendurada ? 1 - corner.pos[1] : corner.pos[1];
+                const cellY = y0 + corner.pos[1] * altura;
+                const g = Math.max(0, Math.min(1, (pendurada ? 1 - cellY : cellY) / template.height));
+
+                // Duas naturezas de sombra, tratadas como o mesher trata as suas:
+                //
+                // 1. **Fenda** — desce degraus da escada conforme o número de
+                //    oclusores, do mesmo jeito que os vizinhos opacos descem
+                //    `level` em `ambientOcclusionAt`. O plano de rocha-mãe atrás da
+                //    raiz conta dois (é uma parede inteira de pedra, não um único
+                //    voxel) e leva a raiz a `RECESSO`; a prateleira do anel
+                //    seguinte, mais largo, conta um — a reentrância entre anéis de
+                //    deposição. As faces enterradas na rocha nem chegam aqui: o
+                //    `faceCoberta` as descarta porque o teto/piso já as desenha.
+                //    O déficit vale inteiro na borda de contato e **dissipa** ao
+                //    longo do anel (`t`) e da formação (`g`), então a junção com a
+                //    pedra vizinha é um gradiente — nunca um degrau claro na raiz
+                //    nem um anel escuro na ponta.
+                let level = 3;
+                if (naRocha) level -= 2;
+                if (sombra) level -= 1;
+                level = Math.max(0, level);
+                const dissipa = Math.pow(1 - t, AO_DISSIPA_ANEL) * (1 - AO_DISSIPA_FORMACAO * g);
+                const corFenda = level >= 3
+                    ? SPELEOTHEM_AO.LIVRE
+                    : 1 - (1 - speleothemAO(level)) * dissipa;
+
+                // 2. **Orientação** — a barriga do cone pendurado não vê o teto da
+                //    caverna, então escurece um degrau (`PASSO`) por igual, sem
+                //    dissipar: é a direção da face, não a distância de uma fenda.
+                //    Sem isso a ponta da estalactite lê mais clara que o piso da
+                //    estalagmite, que aponta para o vão aberto.
+                const viradaParaBaixo = pendurada && face.dir[1] < 0;
+                const cor = viradaParaBaixo
+                    ? Math.min(corFenda, SPELEOTHEM_AO.PASSO)
+                    : corFenda;
                 colors.push(cor, cor, cor);
             }
             indices.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
@@ -241,45 +271,72 @@ export function createSpeleothemGeometry(THREE, template) {
 }
 
 /**
- * Luz dos espeleotemas — o mesmo contrato do terreno, para a formação nunca
- * destoar da pedra ao lado.
+ * Luz dos espeleotemas — **a mesma função de transferência do terreno**, para a
+ * formação nunca destoar da pedra ao lado.
  *
- * `instanceColor` carrega R = luz do céu / 15 e G = luz de bloco / 15 (o mesmo
- * empacotamento do capim). O difuso fica `AO * (0,18 + céu * 0,82)`, idêntico ao
- * `base` do mesher; a luz de tochas e cogumelos entra como emissão quente
- * `albedo * AO * 0,86 * voxelWarmLight(bloco)`, com a cintilação de duas senoides
- * do motor. O albedo é capturado **antes** do `color_fragment` (como o terreno
- * faz) para o escurecimento de céu não apagar a resposta à tocha.
+ * O contrato, termo a termo com `configureTorchFlicker` (`world-lighting-effects.js`):
+ *
+ * | terreno (mesher + shader)                     | espeleotema (aqui)                          |
+ * | --------------------------------------------- | ------------------------------------------- |
+ * | `color = ao * (0,18 + sky * 0,82)`            | `vColor = color * (0,18 + instanceColor.r)` |
+ * | `torchInfluence = local * ao` (por vértice)   | `instanceColor.g * color.r`                 |
+ * | `+= albedo * 0,86 * warm(torchInfluence * f)` | igual, com a mesma cintilação `f`           |
+ * | albedo capturado antes do `color_fragment`    | igual (`speleoAlbedo`)                      |
+ * | `exposure/sunFacing/uTerrainDay` no vértice   | `attachSpeleothemDaylight` (abaixo)         |
+ *
+ * `instanceColor` chega **normalizado em 0..1** (R = céu, G = bloco) e já com a
+ * média de canto que o mesher faz (`averageSpeleothemLight`): o shader aplica a
+ * curva uma vez só. Aplicá-la duas — ou pular o `0,18` — é o que fazia a formação
+ * destoar da pedra vizinha.
+ *
+ * Dois cuidados que evitam o "objeto fluorescente":
+ *  • o AO entra **dentro** do argumento da curva quente (`local * ao`), como no
+ *    `shade[3]` do mesher — e não multiplicando a emissão por fora, que é um
+ *    escurecimento linear e deixa a tocha estourar na raiz;
+ *  • sem `USE_INSTANCING_COLOR` (instância criada antes da primeira passada de
+ *    luz) o difuso cai no piso `ao * 0,18`, nunca no AO puro — que é 4,7× mais
+ *    claro que uma face de `STONE` no escuro.
+ *
+ * O tom quente/frio de sol do terreno entra à parte, por
+ * `attachSpeleothemDaylight` — o céu nasce depois dos assets de decoração.
  *
  * A `PointLight` da tocha na mão (`world-point-lights.js`) não passa por aqui:
  * ela entra pelo caminho Lambert normal do material, que é `lights: true`.
+ *
+ * @param {object} material Material `MeshLambertMaterial` com `vertexColors`.
  */
 export function configureSpeleothemLighting(material) {
     const compile = material.onBeforeCompile;
     const key = material.customProgramCacheKey();
-    material.customProgramCacheKey = () => `${key}-speleothem-light-v1`;
+    material.customProgramCacheKey = () => `${key}-speleothem-light-v2`;
     material.onBeforeCompile = function (shader, renderer) {
         compile?.call(this, shader, renderer);
         shader.uniforms.uSpeleoTorchTime = { value: 0 };
-        shader.vertexShader = shader.vertexShader
-            .replace('#include <common>',
-                '#include <common>\nvarying float vSpeleoTorch;\nvarying float vSpeleoAO;')
-            .replace('#include <color_vertex>', `#include <color_vertex>
+        // O bloco de vértice reproduz o mesher: difuso = ao * (0,18 + céu * 0,82)
+        // e influência de tocha = bloco * ao, que é o shade[3] do terreno. Sem luz
+        // de instância (formação criada antes da primeira passada de luz) o difuso
+        // cai no piso 0,18 do terreno — nunca no AO puro, que brilharia no escuro.
+        const vertexBody = `#include <color_vertex>
                 vSpeleoTorch = 0.0;
-                vSpeleoAO = color.r;
+                vColor.rgb = color * 0.18;
                 #ifdef USE_INSTANCING_COLOR
-                    // Mesmo critério do terreno: 0,18 + céu * 0,82.
+                    vSpeleoTorch = instanceColor.g * color.r;
                     vColor.rgb = color * (0.18 + 0.82 * instanceColor.r);
-                    vSpeleoTorch = instanceColor.g;
-                #endif`);
+                #endif
+                // __SPELEO_DAYLIGHT_SLOT__`;
+        shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying float vSpeleoTorch;')
+            .replace('#include <color_vertex>', vertexBody);
         shader.fragmentShader = shader.fragmentShader
             .replace('#include <common>',
-                `#include <common>\nvarying float vSpeleoTorch;\nvarying float vSpeleoAO;\nuniform float uSpeleoTorchTime;\n${WARM_LIGHT_GLSL}`)
+                `#include <common>\nvarying float vSpeleoTorch;\nuniform float uSpeleoTorchTime;\n${WARM_LIGHT_GLSL}`)
+            // O albedo do atlas **antes** da cor de vértice: como no terreno, o
+            // escurecimento de céu não pode apagar a resposta à tocha.
             .replace('#include <color_fragment>',
                 'vec3 speleoAlbedo = diffuseColor.rgb;\n#include <color_fragment>')
             .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
                 float speleoFlicker = 1.0 + vSpeleoTorch * (0.035 * sin(uSpeleoTorchTime * 8.7) + 0.02 * sin(uSpeleoTorchTime * 13.1 + 1.2));
-                totalEmissiveRadiance += speleoAlbedo * vSpeleoAO * (0.86 * voxelWarmLight(vSpeleoTorch * speleoFlicker));`);
+                totalEmissiveRadiance += speleoAlbedo * (0.86 * voxelWarmLight(vSpeleoTorch * speleoFlicker));`);
         material.userData.speleothemShader = shader;
     };
     return material;
@@ -293,12 +350,58 @@ export function configureSpeleothemLighting(material) {
  * `PointLight` da tocha na mão) pelo mesmo caminho e pelo mesmo custo. Um
  * `MeshStandardMaterial` aqui trocaria a leitura PBR do mundo inteiro por uma
  * família de malhas — e o projeto pede integração com a pedra existente.
+ *
+ * **Calibração da tocha na mão.** O Lambert ilumina com
+ * `BRDF_Lambert(diffuseColor) · N⋅L · corDaLuz · atenuação`, e
+ * `diffuseColor = albedo × vColor`. Como o albedo sai da mesma pedra do atlas
+ * (`STONE`, com as variações de raiz e de anel) e o `vColor` agora é a curva do
+ * terreno, a `PointLight` única de `world-point-lights.js` produz na formação o
+ * mesmo ganho relativo que produz na parede atrás dela — a proporção é a do
+ * material, não uma escolha por malha. `color` fica branco de propósito:
+ * qualquer tom ali multiplicaria o albedo e quebraria essa igualdade, e
+ * `emissive` fica no zero padrão porque a única emissão permitida é a quente do
+ * shader (a mesma do terreno). Sem isso, numa fenda estreita a formação devolvia
+ * mais luz que a rocha que a cerca e lia como objeto fluorescente.
  */
 export function createSpeleothemMaterial(THREE, texture) {
     const material = new THREE.MeshLambertMaterial({
-        map: texture, vertexColors: true, fog: true, side: THREE.FrontSide,
+        map: texture, vertexColors: true, color: 0xffffff, fog: true, side: THREE.FrontSide,
     });
     return configureSpeleothemLighting(material);
+}
+
+/**
+ * Liga ao material dos espeleotemas o mesmo tom quente/frio de sol que o terreno
+ * recebe em `configureTorchFlicker` — as contas são as do motor, e os `uniforms`
+ * são **os mesmos objetos** que o céu/água já atualiza, então não existe um
+ * segundo relógio para dessincronizar.
+ *
+ * Passo separado porque o céu nasce depois dos assets de decoração no `World`:
+ * chamar uma vez, antes do primeiro `render`, basta. O verde de `vColor` guarda a
+ * luminosidade de céu já com AO — o mesmo número que o terreno lê em `color.g`.
+ *
+ * @returns {object} o próprio material, inalterado quando não há céu.
+ */
+export function attachSpeleothemDaylight(material, skyUniforms) {
+    if (!material || !skyUniforms?.daylight || !skyUniforms?.lightDirection) return material;
+    const compile = material.onBeforeCompile;
+    const key = material.customProgramCacheKey();
+    material.customProgramCacheKey = () => `${key}-speleothem-daylight-v1`;
+    material.onBeforeCompile = function (shader, renderer) {
+        compile?.call(this, shader, renderer);
+        shader.uniforms.uTerrainDay = skyUniforms.daylight;
+        shader.uniforms.uTerrainSun = skyUniforms.lightDirection;
+        shader.vertexShader = shader.vertexShader
+            .replace('#include <common>',
+                '#include <common>\nuniform float uTerrainDay;\nuniform vec3 uTerrainSun;')
+            .replace('// __SPELEO_DAYLIGHT_SLOT__', `
+                float speleoExposure = smoothstep(0.18, 0.80, vColor.g) * (1.0 - vSpeleoTorch);
+                float speleoSunFacing = clamp(dot(normal, uTerrainSun), 0.0, 1.0);
+                vec3 speleoTint = mix(vec3(-0.045, 0.0, 0.095), vec3(0.095, 0.028, -0.045), speleoSunFacing);
+                vColor.rgb *= 1.0 + speleoTint * (uTerrainDay * speleoExposure);`);
+        material.userData.speleothemShader = shader;
+    };
+    return material;
 }
 
 /** Cintilação das tochas: um número por quadro, zero alocação. */

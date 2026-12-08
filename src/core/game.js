@@ -46,7 +46,7 @@ import { createZombieVisibilitySystem, createZombiePopulationSystem, updateZombi
 import { createMesher, configureSandConnection } from '../world/world-mesher-render.js';
 import { createMesherPool } from '../world/world-mesher-pool.js';
 import { sandConnectionMaskAt, extractChunkMeshSnapshot, buildChunkMeshBuffers, markChunkDirty, createDirtyMeshSelector, createMeshFrameBudget, MAX_MESH_UPLOADS_PER_FRAME, MESH_UPLOAD_BUDGET_MS } from '../world/world-mesher.js';
-import { rebuildSkyLightColumn, sampleVoxelLight, samplePlayerLightingAt, smoothPlayerLighting, daylightForObjects } from '../world/world-lighting.js';
+import { rebuildSkyLightColumn, sampleVoxelLight, samplePlayerLightingAt, smoothPlayerLighting, daylightForObjects, voxelOcclusionWeight } from '../world/world-lighting.js';
 import { createPlayerLighting } from '../player/player-lighting.js';
 import { createFallingBlocksSystem, resolveFallingBlockEntityOverlap, LANDING_CLEAR, LANDING_STEP } from '../world/world-falling-blocks.js';
 import { isGravityBlock } from '../world/world-catalog.js';
@@ -178,10 +178,11 @@ import {
     canPlantGlowMushroom, glowMushroomVariantAt, isCaveFeatureBlock, supportsGlowMushroom,
 } from '../world/world-cave-features.js';
 import {
-    isSpeleothemExtension, packInstanceLight, speleothemBatchKey, speleothemGrowthDirection,
-    speleothemPartnerCell, speleothemRollFromRun, speleothemRunBounds,
+    averageSpeleothemLight, isSpeleothemExtension, packInstanceLight, speleothemBatchKey,
+    speleothemCellWeights, speleothemGrowthDirection, speleothemPartnerCell,
+    speleothemRollFromRun, speleothemRunBounds,
 } from '../world/world-cave-speleothems.js';
-import { createCaveFeatureAssets, updateSpeleothemLighting } from '../world/world-cave-features-render.js';
+import { attachSpeleothemDaylight, createCaveFeatureAssets, updateSpeleothemLighting } from '../world/world-cave-features-render.js';
 
 async function loadThreeModules() {
     // A cópia em vendor/ evita depender de CDN (funciona offline e garante a
@@ -428,6 +429,11 @@ class World {
         configureTorchFlicker(this.itemCutoutMaterial, skyUniforms);
         configureTorchFlicker(this.chunkMaterial, skyUniforms);
         configureTorchFlicker(this.cutoutMaterial, skyUniforms);
+        // O tom quente/frio de sol que o terreno recebe vale também para as
+        // formações: mesma curva, **mesmos objetos de uniform** (por isso o passo
+        // separado — os assets de decoração nascem antes do céu). Sem ele, uma
+        // estalactite na boca da caverna ficaria neutra ao lado de pedra esquentada.
+        attachSpeleothemDaylight(this.caveFeatureAssets?.materials?.speleothem, skyUniforms);
         configureBlockSelection(this.chunkMaterial, selectionCenter);
         configureSandConnection(THREE,this.chunkMaterial);
         configureBlockSelection(this.cutoutMaterial, selectionCenter);
@@ -1160,10 +1166,13 @@ class World {
      * A estalactite já vem pendurada na própria geometria (o espaço local dela tem
      * `y = 0` no teto), então nenhuma instância gira em X.
      *
-     * `instanceColor` empacota a luz das células ocupadas como o capim faz:
-     * R = céu/15, G = luz de bloco/15. Na caverna o céu é zero e quem segura a
-     * visibilidade é a tocha; sem nenhuma fonte, os dois canais zeram e a
-     * formação some na mesma escuridão da parede ao lado.
+     * `instanceColor` empacota a luz como o capim faz: R = céu/15, G = luz de
+     * bloco/15. A diferença está em **como** esses níveis são obtidos: para o
+     * cogumelo, uma célula só; para a formação, a média de canto ponderada das
+     * células que ela ocupa (`speleothemLightFor`) — o mesmo número que o mesher
+     * dá à pedra vizinha. Na caverna o céu é zero e quem segura a visibilidade é
+     * a tocha; sem nenhuma fonte, os dois canais zeram e a formação some na mesma
+     * escuridão da parede ao lado.
      */
     addCaveFeatureInstance(chunk, lx, y, lz, type, batchX, batchZ) {
         const assets = this.caveFeatureAssets;
@@ -1211,9 +1220,16 @@ class World {
             const index = idx(lx, level, lz);
             if (index !== cell) lightCells.push(index);
         }
+        // `lightLevels`/`lightWeights` são a amostragem ponderada: o porte colunar
+        // atravessa duas células e cada uma vota pela altura que a formação tem
+        // dentro dela. `wx`/`wz` vão junto para o relight não precisar desfazer o
+        // índice da célula.
+        const lightLevels = roll.levels;
+        const lightWeights = speleothemCellWeights(roll);
         const id = this.decorations.addInstance(batch, [wx + 0.5, y, wz + 0.5],
-            [0, roll.quadrant * Math.PI * 0.5, 0], roll.scale, lightOf(lightCells));
-        return { type: batch, id, lightCells };
+            [0, roll.quadrant * Math.PI * 0.5, 0], roll.scale,
+            this.speleothemLightFor(chunk, wx, wz, lightLevels, lightWeights));
+        return { type: batch, id, lightCells, lightLevels, lightWeights, wx, wz };
     }
 
     /**
@@ -1256,6 +1272,11 @@ class World {
      * `skyLight`/`blockLight` das células que ocupa e recebe a cor nova. Não
      * remove nem recria nada — são três floats por instância, e o custo some
      * quando o chunk não tem decoração.
+     *
+     * Capim e cogumelo ocupam uma célula: o nível dela basta. Espeleotema ocupa
+     * até duas e tem volume, então refaz a média de canto ponderada — senão uma
+     * tocha acesa a três blocos atualizaria a pedra vizinha e deixaria a formação
+     * com a luz antiga, que é como nasce um degrau de brilho na junção.
      */
     refreshDecorationLight(chunk) {
         if (!this.decorations) return 0;
@@ -1264,19 +1285,69 @@ class World {
         const scratch = this.decorationLightScratch ??= [0, 0, 1];
         let updated = 0;
         for (const entry of entries) {
-            const cells = entry.lightCells;
-            if (!cells?.length) continue;
-            let sky = 0, block = 0;
-            for (const index of cells) {
-                const cellSky = chunk.skyLight?.[index] ?? 0;
-                const cellBlock = chunk.blockLight?.[index] ?? 0;
-                if (cellSky > sky) sky = cellSky;
-                if (cellBlock > block) block = cellBlock;
+            if (entry.lightLevels?.length) {
+                this.speleothemLightFor(chunk, entry.wx, entry.wz, entry.lightLevels, entry.lightWeights, scratch);
+            } else {
+                const cells = entry.lightCells;
+                if (!cells?.length) continue;
+                let sky = 0, block = 0;
+                for (const index of cells) {
+                    const cellSky = chunk.skyLight?.[index] ?? 0;
+                    const cellBlock = chunk.blockLight?.[index] ?? 0;
+                    if (cellSky > sky) sky = cellSky;
+                    if (cellBlock > block) block = cellBlock;
+                }
+                packInstanceLight(sky, block, scratch);
             }
-            packInstanceLight(sky, block, scratch);
             if (this.decorations.updateInstanceColor(entry.type, entry.id, scratch)) updated++;
         }
         return updated;
+    }
+
+    /**
+     * A luz de uma formação, amostrada **como o mesher amostra a de um vértice**.
+     *
+     * Para cada célula ocupada, lê os quatro vizinhos do plano horizontal (célula,
+     * dois lados e diagonal) e faz a mesma `averageCornerLight` do terreno; as
+     * células entram com o peso da altura que a formação tem dentro de cada uma.
+     * O resultado passa por `packInstanceLight` e cai no `instanceColor`.
+     *
+     * Três detalhes que importam para a junção com a pedra:
+     *  • a amostragem cruza a divisa de chunk (`getChunk` do vizinho), porque uma
+     *    formação encostada na borda tem metade dos vizinhos do outro lado; o chunk
+     *    dono entra por parâmetro — na primeira passada de decoração ele ainda pode
+     *    não estar no mapa de chunks;
+     *  • chunk ainda não carregado devolve `null` e a amostra repete o centro —
+     *    contar zero afundaria a formação no escuro só por estar na borda;
+     *  • um único objeto de trabalho e um único vizinho memoizado por chamada: são
+     *    até oito amostras por instância e o relight roda para o chunk inteiro.
+     */
+    speleothemLightFor(chunk, wx, wz, levels, weights, out = this.decorationLightScratch ??= [0, 0, 1]) {
+        const sample = this.decorationSampleScratch ??= { sky: 0, block: 0, occlusion: 0 };
+        const memo = this.decorationChunkMemo ??= { key: null, chunk: null };
+        const read = (x, y, z) => {
+            if (y < 0 || y >= WORLD_HEIGHT) return null;
+            const cx = floorDiv(x, CHUNK_SIZE), cz = floorDiv(z, CHUNK_SIZE);
+            let owner;
+            if (cx === chunk.cx && cz === chunk.cz) owner = chunk;
+            else {
+                const key = cx * 1e6 + cz;
+                if (memo.key === key) owner = memo.chunk;
+                else {
+                    owner = this.getChunk(cx, cz) ?? null;
+                    memo.key = key;
+                    memo.chunk = owner;
+                }
+                if (!owner) return null;
+            }
+            const index = idx(x - owner.cx * CHUNK_SIZE, y, z - owner.cz * CHUNK_SIZE);
+            sample.sky = owner.skyLight?.[index] ?? 0;
+            sample.block = owner.blockLight?.[index] ?? 0;
+            sample.occlusion = voxelOcclusionWeight(BLOCKS[owner.data[index]]);
+            return sample;
+        };
+        const average = averageSpeleothemLight({ read, x: wx, z: wz, levels, weights });
+        return packInstanceLight(average.sky, average.block, out);
     }
 
     /** Luz do céu numa célula do mundo (0 se o chunk não está carregado). */

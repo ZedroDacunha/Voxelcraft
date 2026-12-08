@@ -25,6 +25,10 @@
 // - quando o pé-direito permite, as duas se alinham na mesma coluna de gotejo
 //   (*dripstone pair*) e crescem com portes parecidos.
 import { hash2 } from '../../world-math.js';
+// A mesma média de canto que o mesher de chunks aplica na luz de cada vértice.
+// Reutilizar a função (e não reimplementar a fórmula) é o que garante que uma
+// formação e a pedra ao lado dela recebam o mesmo número para a mesma cena.
+import { averageCornerLight } from './world-lighting.js';
 
 /**
  * Papéis de textura de uma caixa.
@@ -54,6 +58,37 @@ export const SPELEOTHEM_ROLE = Object.freeze({
     /** Coroa úmida onde a gota cai, escurecendo para `v` alto (estalagmite). */
     COROA: 5,
 });
+
+/**
+ * Escada de oclusão de ambiente — **os mesmos quatro degraus do mesher de
+ * chunks**, que calcula `ao = 0.58 + level * 0.14` em `ambientOcclusionAt`
+ * (`src/world/world-mesher.js`).
+ *
+ * Usar a mesma escada é o que faz a junção entre a formação e a pedra desaparecer:
+ * se a raiz escurecesse num valor que o terreno nunca produz (0,70 solto, por
+ * exemplo), o olho lia um degrau na transição. `CONTATO` é o fundo do poço do
+ * motor inteiro — nenhum vértice de espeleotema pode ficar abaixo dele.
+ */
+export const SPELEOTHEM_AO = Object.freeze({
+    /**
+     * Canto fechado: os três oclusores juntos (rocha-mãe + reentrância de anel).
+     * É o fundo da escada do motor e o limite que nenhum vértice pode cruzar;
+     * na geometria de hoje a raiz para em `RECESSO`, porque as faces enterradas
+     * na rocha são descartadas antes de assar a cor.
+     */
+    CONTATO: 0.58,
+    /** Raiz encostada na rocha-mãe (o plano de pedra conta dois degraus). */
+    RECESSO: 0.72,
+    /** Oclusão direcional: face que aponta para longe da rocha (baixo, na estalactite). */
+    PASSO: 0.86,
+    /** Superfície exposta, sem oclusão. */
+    LIVRE: 1.0,
+});
+
+/** `ao = 0.58 + level * 0.14` — a fórmula do mesher, num lugar só. */
+export function speleothemAO(level) {
+    return 0.58 + Math.max(0, Math.min(3, level | 0)) * 0.14;
+}
 
 /**
  * A textura dos espeleotemas: células de 32 px num retângulo 4 × 2 (128 × 64).
@@ -375,20 +410,96 @@ export function speleothemRunBounds(cellAt, y, ID, { floorLimit = 0, ceilLimit =
 }
 
 /**
- * Cor de instância que carrega a luz das células ocupadas, no mesmo contrato do
- * capim e do terreno: R = luz do céu / 15, G = luz de bloco / 15, B = 1.
+ * Peso de cada célula ocupada pela formação, proporcional à altura que está
+ * dentro dela.
  *
- * Serve às três decorações (espeleotemas, cogumelos e capim) — por isso o nome
+ * O porte colunar (1,35–1,75 bloco) atravessa duas células: uma média simples
+ * daria à metade de cima o mesmo voto que à de baixo, mesmo quando só 0,35 do
+ * cone está lá. Ponderar pela altura é o que impede a luz de um voxel vizinho de
+ * dominar uma formação que mal encosta nele.
+ */
+export function speleothemCellWeights(roll) {
+    const cells = roll?.cells ?? 1;
+    if (cells < 2) return [1];
+    const height = Math.max(1e-6, roll.height);
+    // Um bloco inteiro fica na célula base; o que passar de 1, na continuação.
+    const dentro = Math.min(1, 1 / height);
+    return [dentro, 1 - dentro];
+}
+
+/**
+ * Amostra `skyLight` e `blockLight` nos voxels que a formação ocupa, com a
+ * **mesma** transferência do mesher de chunks.
+ *
+ * Para cada célula ocupada, a luz é a média de canto no plano horizontal
+ * (célula + dois lados + diagonal, pela `averageCornerLight` que o terreno usa,
+ * divisor 60 = 4 amostras × 15) e as células são combinadas pelo peso de altura.
+ * É o mesmo número que o mesher dá aos vértices da pedra vizinha, então os dois
+ * lados da junção entram na curva `ao * (0,18 + céu * 0,82)` com o mesmo céu.
+ *
+ * `read(x, y, z)` devolve `{ sky, block, occlusion }` com luz em 0..15 e
+ * `occlusion` no critério de `voxelOcclusionWeight`, ou `null` quando o chunk não
+ * está carregado. Amostras indisponíveis **não** contam como zero (o que escureceria
+ * a formação na divisa de chunk): a célula volta a votar no próprio valor.
+ *
+ * Sai em níveis 0..15 — a mesma escala dos arrays `skyLight`/`blockLight` —, que é
+ * o que `packInstanceLight` espera.
+ */
+export function averageSpeleothemLight({ read, x, z, levels, weights = null }) {
+    let sky = 0;
+    let block = 0;
+    let total = 0;
+    for (let i = 0; i < levels.length; i++) {
+        const y = levels[i];
+        const weight = weights?.[i] ?? 1;
+        if (!(weight > 0)) continue;
+        const center = read(x, y, z);
+        if (!center) continue;
+        // Cada amostra é consumida na hora, em escalares: o `read` do jogo reusa um
+        // único objeto de trabalho, então nada aqui pode guardar referência a ele.
+        // Amostra indisponível repete o centro em vez de votar zero — na divisa de
+        // chunk o vizinho ainda não carregou, e zero afundaria a formação no escuro.
+        const centerSky = center.sky;
+        const centerBlock = center.block;
+        const sideA = read(x + 1, y, z);
+        const skyA = sideA ? sideA.sky : centerSky;
+        const blockA = sideA ? sideA.block : centerBlock;
+        const opaqueA = sideA ? sideA.occlusion === 1 : false;
+        const sideB = read(x, y, z + 1);
+        const skyB = sideB ? sideB.sky : centerSky;
+        const blockB = sideB ? sideB.block : centerBlock;
+        const opaqueB = sideB ? sideB.occlusion === 1 : false;
+        const diagonal = read(x + 1, y, z + 1);
+        // A diagonal só é descartada atrás de dois vizinhos opacos — regra do mesher.
+        const skyD = diagonal ? diagonal.sky : centerSky;
+        const blockD = diagonal ? diagonal.block : centerBlock;
+        sky += weight * averageCornerLight(centerSky, skyA, skyB, skyD, opaqueA, opaqueB);
+        block += weight * averageCornerLight(centerBlock, blockA, blockB, blockD, opaqueA, opaqueB);
+        total += weight;
+    }
+    if (!total) return { sky: 0, block: 0 };
+    // `averageCornerLight` já devolve 0..1 (divisor 60 = 4 amostras × 15); volta
+    // para a escala dos arrays de luz.
+    return { sky: (sky / total) * 15, block: (block / total) * 15 };
+}
+
+/**
+ * Cor de instância que carrega a luz das células ocupadas, no mesmo contrato do
+ * capim e do terreno: R = luz do céu / 15, G = luz de bloco / 15, B = 1. Os dois
+ * primeiros saem **normalizados em 0..1**, que é a escala que a curva do shader
+ * consome (`ao * (0,18 + R * 0,82)` — o `shade[0]` do mesher).
+ *
+ * Serve às decorações de caverna (espeleotemas e cogumelos) — por isso o nome
  * genérico — e aceita um vetor de saída para o jogo reusar um só array no lugar
  * de alocar a cada atualização de luz.
  *
- * Numa caverna sem nenhuma fonte (`skyLight = 0`, `blockLight = 0`) os dois
- * canais vão a zero e o shader mergulha a formação na mesma escuridão da parede
- * ao lado — ela nunca fica "acesa no escuro".
+ * Numa caverna sem nenhuma fonte (`skyLight = 0`, `blockLight = 0`) os dois canais
+ * vão a zero e o shader fica em `ao * 0,18` — o exato piso escuro de uma face de
+ * `STONE` sem oclusão. Nunca "acesa no escuro".
  */
 export function packInstanceLight(skyLevel, blockLevel, out = [0, 0, 1]) {
-    out[0] = Math.max(0, Math.min(15, skyLevel | 0)) / 15;
-    out[1] = Math.max(0, Math.min(15, blockLevel | 0)) / 15;
+    out[0] = Math.max(0, Math.min(15, skyLevel)) / 15;
+    out[1] = Math.max(0, Math.min(15, blockLevel)) / 15;
     out[2] = 1;
     return out;
 }
