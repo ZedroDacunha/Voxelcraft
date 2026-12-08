@@ -31,7 +31,7 @@ O terreno usava uma escavação 2D estreita, sem câmaras amplas e sem um contra
 - Preview em [[cavernas-preview.html]] com cortes horizontal e vertical numa área de 8 × 8 chunks.
 - O codec continua no formato v1; os deltas de chunks salvos não são regenerados nem descartados.
 
-## Arquivos afetados
+## Correção posterior — pedras flutuantes\n\nA poda determinística de componentes subterrâneos pequenos é registrada em [[BUG-20261208-pedras-flutuando-cavernas]]. O passo executa após a escavação e antes da vegetação, preservando componentes ancorados e continuidade conservadora nas bordas de chunks.\n\n## Arquivos afetados
 
 - world-caves.js, world-math.js, world-terrain.js e world-terrain-worker.js.
 - world-audio.js, world-ambient-sounds.js, src/core/game.js e service-worker.js.
