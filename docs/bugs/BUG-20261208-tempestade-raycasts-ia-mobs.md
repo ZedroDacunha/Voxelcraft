@@ -25,11 +25,11 @@ O escalonamento temporal era local a cada entidade. Não havia orçamento global
 ## Solução Aplicada
 
 - Criado [[ai-sensor-budget.js]] com limites iniciais de 18 LOS e 2 varreduras volumétricas por frame; o reset ocorre no loop principal e é idempotente quando a atualização dos zumbis recebe o mesmo frame.
-- Zumbis passaram a reutilizar LOS por até 210 ms, condicionado à revisão do mundo e a um deslocamento inferior a 0,35 bloco; dano recebido invalida o cache imediatamente.
+- Zumbis passaram a reutilizar LOS por até 210 ms, condicionado à revisão do mundo e a deslocamentos inferiores a 0,35 bloco tanto do jogador quanto do observador; dano recebido invalida o cache imediatamente.
 - A busca por sombra consome orçamento volumétrico e roda em intervalos escalonados de 0,65–0,90 s; a caça a ovelhas consome orçamento de LOS.
 - Ovelhas passaram a escalonar a percepção de predadores em 0,25–0,35 s e a busca de recursos em 0,45–0,65 s, respeitando o orçamento compartilhado.
 - Líderes compartilham o destino de pasto/abrigo com as seguidoras, evitando buscas redundantes.
-- O cooldown de chamada de horda existente permanece em 5 s; alertas recebidos não são retransmitidos porque somente zumbis em patrulha são elegíveis.
+- O cooldown de chamada de horda é de 5 s também para os receptores; um zumbi alertado não retransmite o evento no mesmo ciclo.
 - Cache do service worker incrementado para garantir atualização da casca.
 
 ## Regra de Evolução para a IA
