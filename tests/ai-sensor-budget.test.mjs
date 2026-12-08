@@ -38,11 +38,12 @@ test('stagger distribui entidades e mantém intervalo determinístico',()=>{
 });
 
 test('cache LOS expira, respeita revisão e invalida por movimento ou dano',()=>{
-    assert.equal(isLosCacheValid(100,210,4,4,1,2,3,1.2,2.1,3.1),true);
-    assert.equal(isLosCacheValid(211,210,4,4,1,2,3,1,2,3),false);
-    assert.equal(isLosCacheValid(100,210,4,5,1,2,3,1,2,3),false);
-    assert.equal(isLosCacheValid(100,210,4,4,1,2,3,1.36,2,3),false);
-    assert.equal(isLosCacheValid(100,0,4,4,1,2,3,1,2,3),false);
+    assert.equal(isLosCacheValid(100,210,4,4,1,2,3,1.2,2.1,3.1,0,1,0,.1,1.1,.1),true);
+    assert.equal(isLosCacheValid(211,210,4,4,1,2,3,1,2,3,0,1,0,0,1,0),false);
+    assert.equal(isLosCacheValid(100,210,4,5,1,2,3,1,2,3,0,1,0,0,1,0),false);
+    assert.equal(isLosCacheValid(100,210,4,4,1,2,3,1.36,2,3,0,1,0,0,1,0),false);
+    assert.equal(isLosCacheValid(100,0,4,4,1,2,3,1,2,3,0,1,0,0,1,0),false);
+    assert.equal(isLosCacheValid(100,210,4,4,1,2,3,1,2,3,0,1,0,.36,1,0),false);
 });
 test('alerta recebido de horda não é retransmitido no mesmo ciclo',()=>{
     const make=id=>({state:{x:id,y:0,z:0,time:0,dying:false},ai:createZombieAI(id)});
