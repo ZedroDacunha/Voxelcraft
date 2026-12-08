@@ -34,6 +34,7 @@ import { createInventoryAssets } from '../inventory/inventory-assets.js';
 import { renderInventoryPlayer } from '../inventory/inventory-player-preview.js';
 import { createInventoryPlayerRotation } from '../inventory/inventory-player-rotation.js';
 import { createTextureTools } from '../textures/texture-atlas.js';
+import { createSuffocationFeedback, suffocationTextures } from './game-suffocation-feedback.js';
 import { createCrackCanvas } from '../textures/crack-textures.js';
 import { createSoundEngine } from '../audio/sound-engine.js';
 import { createHaptics } from '../audio/haptics.js';
@@ -89,7 +90,7 @@ import {
     isBedBlock, isBedFoot, supportsBed,
 } from '../../world-bed.js';
 import { DAWN_TIME, bedRespawnPoint, canSleepAt, sleepPhaseAt } from '../../world-sleep.js';
-import { collidesInWorld, movePlayerAxis, playerIntersectsBlock, unstickInWorld, isHeadSuffocating, advanceSuffocation } from '../player/player-physics.js';
+import { collidesInWorld, movePlayerAxis, playerIntersectsBlock, unstickInWorld, getSuffocatingBlockId, advanceSuffocation } from '../player/player-physics.js';
 import { canJumpFrom, createJumpState, updateJumpWindow } from '../player/player-jump.js';
 import { createFirstPersonArms } from '../player/player-first-person-arms.js';
 import { createPlayerModel } from '../player/player-model.js';
@@ -369,6 +370,7 @@ class World {
         this.nextTerrainJobId = 1;
         this.createTerrainWorker();
         const atlas = createAtlasTexture();
+        suffocationTextures.bake(atlas.image);
         this.material = new THREE.MeshLambertMaterial({ map: atlas });
         this.gravity = createFallingBlocksSystem({
             THREE, BLOCKS, ID, WORLD_HEIGHT, buildCubeGeo, material: this.material,
@@ -2375,6 +2377,8 @@ function chatCommandContext() {
             player.vel.set(0, 0, 0);
             player.fallDistance = 0;
             camera.position.set(x, y + player.eye, z);
+            clearSuffocationFeedback();
+            syncSuffocationFeedback(camera.position);
             return true;
         },
         setWeather(mode) {
@@ -3660,7 +3664,7 @@ const cameraRight = new THREE.Vector3();
 const jumpState = createJumpState();
 const waterAudio = createWaterAudioState();
 document.addEventListener('visibilitychange', () => {
-    if (document.hidden) audio.setRainLevel(0, false);
+    if (document.hidden) {audio.setRainLevel(0, false);clearSuffocationFeedback();}
 });
 // O `nextGrassStep` (escolha do arquivo de grama) vive no motor de áudio
 // (src/audio/sound-engine.js); aqui só se pré-carregam os arquivos.
@@ -3717,6 +3721,28 @@ let hungerStageShown = 'ok';
 const eat = { active: false, progress: 0, slot: -1, id: 0, lastStage: 0 };
 const pendingAppleCrumbBites = [];
 const hurtEl = document.getElementById('hurt');
+const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
+const suffocationFeedback=createSuffocationFeedback({overlay:document.getElementById('suffocation-overlay'),audio});
+function clearSuffocationFeedback(){
+    suffocationFeedback.clear();player.suffocationTimer=0;
+    hurtEl.style.opacity=GAME_SETTINGS.hurtFlash==='off'?'0':String(hurtFlash);
+}
+function syncSuffocationFeedback(visualEye){
+    if(dead||document.hidden||!worldSaveReady){suffocationFeedback.clear();return;}
+    const p=player.pos,eyeY=p.y+player.eye;
+    const id=getSuffocatingBlockId(world,visualEye.x,visualEye.y,visualEye.z);
+    const headId=getSuffocatingBlockId(world,p.x,eyeY,p.z);
+    const blockId=id??headId;
+    if(blockId===null){suffocationFeedback.clear();return;}
+    // Luz da célula opaca costuma ser zero; considera a vizinhança imediata.
+    const x=Math.floor(id!==null?visualEye.x:p.x),y=Math.floor(id!==null?visualEye.y:eyeY),z=Math.floor(id!==null?visualEye.z:p.z);
+    let light=0;
+    for(let i=0;i<7;i++){
+        const sample=readObjectLight(x+(i===1?1:i===2?-1:0),y+(i===3?1:i===4?-1:0),z+(i===5?1:i===6?-1:0));
+        if(sample)light=Math.max(light,sample.block,sample.sky*worldSky.day);
+    }
+    suffocationFeedback.setBlock(blockId,light/15,headId!==null);
+}
 const deathEl = document.getElementById('death');
 
 let prevTime = performance.now();
@@ -4048,8 +4074,8 @@ function addExhaustion(x) { if (!isCreative()) exhaustion += x; }
 function resetStats() {
     health = MAX_HEALTH; hunger = MAX_HUNGER; saturation = 5; exhaustion = 0;
     breath = MAX_BREATH; breathTimer = 0;
-    player.suffocationTimer=0;
     regenTimer = 0; starveTimer = 0; hurtFlash = 0;
+    clearSuffocationFeedback();
     hungerStageShown = 'ok';
     updateSurvivalUI();
 }
@@ -4068,13 +4094,16 @@ function takeDamage(amount, source = 'generic') {
     if (inventoryOpen) renderInventory();
     health = Math.max(0, health - reducedDamage);
     invuln = INVULN_TIME;
-    hurtFlash = 1;
+    if(source!=='suffocation')hurtFlash = 1;
     addExhaustion(0.1);
     updateSurvivalUI();
     // Som único para ferimento, queda, fome e afogamento; a morte tem o seu.
     // Dano bloqueado por invulnerabilidade sai antes, sem som.
     const sound = damageSoundFor({ damage: amount, dead: health <= 0 });
-    if (sound) audio.play(sound.name, { gainScale: sound.gainScale, rate: stepPitch() });
+    if(source==='suffocation'){
+        const id=getSuffocatingBlockId(world,player.pos.x,player.pos.y+player.eye,player.pos.z);
+        suffocationFeedback.tick(sound,stepPitch(),id,GAME_SETTINGS,reducedMotion.matches);
+    }else if (sound) audio.play(sound.name, { gainScale: sound.gainScale, rate: stepPitch() });
     haptic('hurt');
     if (health <= 0) die(source);
 }
@@ -4203,7 +4232,7 @@ function updateSurvival(dt) {
     if (isCreative() || dead) { player.suffocationTimer=0; return; }
 
     const suffocation=advanceSuffocation(player,dt,
-        isHeadSuffocating(world,player.pos.x,player.pos.y+player.eye,player.pos.z));
+        getSuffocatingBlockId(world,player.pos.x,player.pos.y+player.eye,player.pos.z)!==null);
     if(suffocation)takeDamage(suffocation,'suffocation');
     if(dead)return;
 
@@ -4974,6 +5003,7 @@ async function waitForWorldRegion(x, z, { driveUpdates = true, onProgress = null
 }
 
 function showWorldLoadError(error) {
+    clearSuffocationFeedback();
     online?.close();
     console.error('Falha ao preparar o mundo:', error);
     document.getElementById('world-loading-title').textContent = 'Não foi possível carregar o mundo';
@@ -5034,6 +5064,7 @@ async function init() {
     fxaa = createWorldFXAA(THREE, renderer);
     saveManager.bindPageLifecycle(window, document);
     window.addEventListener('pagehide', event => {
+        clearSuffocationFeedback();
         if(event.persisted)return; // BFCache mantém a sessão para pageshow.
         fxaa.dispose();world?.meshQueue?.dispose();playerLighting?.dispose();
         world?.terrainWorker?.terminate();
@@ -5286,7 +5317,7 @@ async function init() {
     const btnWorlds = document.getElementById('btn-worlds');
     if (onlineGuest) btnWorlds.textContent = 'Sair da partida online';
     btnWorlds.addEventListener('click', async () => {
-        if (onlineGuest) { online.leave(); location.reload(); return; }
+        if (onlineGuest) { clearSuffocationFeedback();online.leave(); location.reload(); return; }
         btnWorlds.disabled = true;
         btnWorlds.textContent = 'Salvando mundo...';
         const saved = await saveManager.flushAndRelease(false);
@@ -5297,6 +5328,7 @@ async function init() {
             if (leaveWithoutSaving) {
                 await saveManager.release();
                 await touchImmersive.release();
+                clearSuffocationFeedback();
                 location.reload();
                 return;
             }
@@ -5305,6 +5337,7 @@ async function init() {
             return;
         }
         await touchImmersive.release();
+        clearSuffocationFeedback();
         location.reload();
     });
     // Chat: Enter envia, Esc fecha sem enviar, ↑/↓ voltam o que já foi enviado.
@@ -5369,6 +5402,7 @@ async function init() {
         }
     });
     document.getElementById('btn-respawn').addEventListener('click', () => {
+        clearSuffocationFeedback();
         dead = false;
         deathEl.style.display = 'none';
         syncPauseMenu();
@@ -6089,10 +6123,7 @@ function animate() {
     updateWaterfall(dt);
     // Flash de dano desligado (opção Efeitos): o vermelho nunca aparece; a
     // contagem segue para o caso de religarem no meio da pancada.
-    if (hurtFlash > 0) {
-        hurtFlash = Math.max(0, hurtFlash - dt * 2);
-        hurtEl.style.opacity = GAME_SETTINGS.hurtFlash === 'off' ? '0' : String(hurtFlash);
-    }
+    hurtFlash = Math.max(0,hurtFlash-dt*2);
     const meshCamera=cameraView==='first'||sleep.active?camera:thirdCamera;
     meshCamera.updateMatrixWorld();
     meshFrustum.setFromProjectionMatrix(meshViewProjection.multiplyMatrices(meshCamera.projectionMatrix,meshCamera.matrixWorldInverse));
@@ -6121,7 +6152,7 @@ function animate() {
         : look.pitch < 0 && !sleep.active && !dead && !pauseMenuShown;
     if (thirdViewActive || playerModel.root.visible) updatePlayerBody(!thirdViewActive);
     updatePlayerVoxelLight(dt,!thirdViewActive);
-    let visualCamera = camera;
+    let visualCamera = thirdViewActive?thirdCamera:camera;
     if (!thirdViewActive && !sleep.active && (swimState.blend > 0 || currentEatPose.camNod > 0)) {
         // Só a imagem balança. A câmera original continua nos olhos e é usada
         // por mira, alcance, interação e controles; sem rotação do horizonte.
@@ -6130,6 +6161,16 @@ function animate() {
         if (currentEatPose.camNod > 0) swimCamera.rotateX(-currentEatPose.camNod);
         swimCamera.updateMatrixWorld();
         visualCamera = swimCamera;
+    }
+    // Depois da gravidade e mineração, antes de pintar o quadro.
+    syncSuffocationFeedback(visualCamera.position);
+    suffocationFeedback.advance(dt,GAME_SETTINGS,reducedMotion.matches);
+    hurtEl.style.opacity = GAME_SETTINGS.hurtFlash === 'off' ? '0' : String(Math.max(hurtFlash,suffocationFeedback.flash));
+    const jolt=suffocationFeedback.jolt;
+    if(!sleep.active&&(jolt.pitch!==0||jolt.roll!==0)){
+        if(visualCamera!==swimCamera)swimCamera.copy(visualCamera,false);
+        swimCamera.rotateX(jolt.pitch);swimCamera.rotateZ(jolt.roll);
+        swimCamera.updateMatrixWorld();visualCamera=swimCamera;
     }
     if (worldRunning && !dead && !document.hidden) {
         const quality = typeof gfx.mode === 'number' ? gfx.mode : gfx.scale;
@@ -6157,7 +6198,7 @@ function animate() {
     audio.setRainLevel(worldRunning && !dead && !document.hidden ? intensity : 0, sheltered);
     fxaa.begin();
     renderer.clear();
-    renderer.render(scene, thirdViewActive ? thirdCamera : visualCamera);
+    renderer.render(scene, visualCamera);
     renderer.clearDepth();
     // Pausado, a mão sai do quadro: o fundo do menu é o mundo, sem um braço
     // atravessado na frente.

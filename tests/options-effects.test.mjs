@@ -91,5 +91,5 @@ test('balanço da câmera desligado trava posição, rolagem e mão', () => {
 });
 
 test('flash de dano desligado zera a opacidade do overlay', () => {
-    assert.match(game, /hurtEl\.style\.opacity = GAME_SETTINGS\.hurtFlash === 'off' \? '0' : String\(hurtFlash\);/);
+    assert.match(game, /hurtEl\.style\.opacity = GAME_SETTINGS\.hurtFlash === 'off' \? '0' : String\(Math\.max\(hurtFlash,suffocationFeedback\.flash\)\);/);
 });

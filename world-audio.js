@@ -119,6 +119,10 @@ export const SOUND_RECIPES = Object.freeze({
     // Golpe num bicho: baque curto e abafado (não é pedra, não é madeira) — o
     // som que faltava para o clique ter resposta. A morte usa o mesmo som mais
     // grave e mais comprido, via `rate`, em vez de uma receita nova.
+    'suffocation-crush': Object.freeze({
+        kind: 'noise', cut: 820, cutTo: 230, q: 0.7, attack: 0.003, duration: 0.18, gain: 0.13,
+        thump: Object.freeze({ from: 115, to: 48, duration: 0.15, gain: 0.10 }),
+    }),
     'mob-hit': Object.freeze({
         kind: 'noise', cut: 1400, cutTo: 430, q: 1.1, attack: 0.001, duration: 0.13, gain: 0.17,
         thump: Object.freeze({ from: 190, to: 96, duration: 0.12, gain: 0.13 }),
@@ -273,6 +277,7 @@ export function createAudioSystem({
     const state = {
         context: null,
         master: null,
+        burialFilter: null, burialGain: null, directGain: null, buried: false,
         volume: clampVolume(volume),
         muted: false,
         failed: false,
@@ -298,12 +303,53 @@ export function createAudioSystem({
             state.master = state.context.createGain();
             state.master.gain.value = effectiveVolume();
             state.master.connect(state.context.destination);
+            if(state.buried)applyBurialRouting();
         } catch (error) {
             state.failed = true;
             warn('Falha ao criar o contexto de áudio:', error);
             return null;
         }
         return state.context;
+    }
+
+    // Master recebe todos os laços/sons já em execução. UI, dano e
+    // compressão têm saída direta com o mesmo volume durante o soterramento.
+    function applyBurialRouting(){
+        const context=state.context;
+        if(!context||!state.master)return;
+        if(state.buried){
+            if(!state.burialFilter){
+                state.burialFilter=context.createBiquadFilter();
+                state.burialFilter.type='lowpass';
+                state.burialGain=context.createGain();
+                state.directGain=context.createGain();
+                state.burialFilter.connect(state.burialGain);
+                state.burialGain.connect(context.destination);
+                state.directGain.connect(context.destination);
+                state.directGain.gain.value=effectiveVolume();
+            }
+            const when=context.currentTime??0;
+            const frequency=state.burialFilter.frequency,gain=state.burialGain.gain;
+            frequency.cancelScheduledValues?.(when);gain.cancelScheduledValues?.(when);
+            frequency.setValueAtTime(Math.min(20000,(context.sampleRate??44100)/2),when);
+            gain.setValueAtTime(1,when);
+            frequency.setTargetAtTime(650,when,.035);
+            gain.setTargetAtTime(.48,when,.035);
+            state.master.disconnect();
+            state.master.connect(state.burialFilter);
+        }else{
+            state.master.disconnect();
+            state.master.connect(context.destination);
+        }
+    }
+    function setSuffocating(value){
+        const buried=Boolean(value);
+        if(buried===state.buried)return false;
+        state.buried=buried;applyBurialRouting();return true;
+    }
+    function soundOutput(name){
+        return state.buried&&state.directGain&&(name.startsWith('ui-')||name==='hurt'||name==='death'||name==='suffocation-crush')
+            ?state.directGain:state.master;
     }
 
     async function unlock() {
@@ -320,18 +366,18 @@ export function createAudioSystem({
         return true;
     }
 
-    function playBuffer(buffer, gainScale = 1, rate = 1) {
+    function playBuffer(buffer, gainScale = 1, rate = 1, output = state.master) {
         const context = state.context;
         const source = context.createBufferSource();
         source.buffer = buffer;
         source.playbackRate.value = rate;
         if (gainScale === 1) {
-            source.connect(state.master);
+            source.connect(output);
         } else {
             const gain = context.createGain();
             gain.gain.value = gainScale;
             source.connect(gain);
-            gain.connect(state.master);
+            gain.connect(output);
         }
         source.start(0);
         return true;
@@ -350,7 +396,7 @@ export function createAudioSystem({
         return buffer;
     }
 
-    function playNoise(recipe, gainScale = 1, rate = 1) {
+    function playNoise(recipe, gainScale = 1, rate = 1, output = state.master) {
         const context = state.context;
         const when = context.currentTime ?? 0;
         const source = context.createBufferSource();
@@ -375,7 +421,7 @@ export function createAudioSystem({
         gain.gain.exponentialRampToValueAtTime(0.0001, when + recipe.duration);
         source.connect(filter);
         filter.connect(gain);
-        gain.connect(state.master);
+        gain.connect(output);
         source.start(when);
         source.stop(when + recipe.duration + 0.02);
         // Baque grave: dá corpo ao impacto, que o ruído sozinho não tem.
@@ -387,7 +433,7 @@ export function createAudioSystem({
                 attack: 0.002,
                 duration: recipe.thump.duration,
                 gain: recipe.thump.gain,
-            }, gainScale, 1);
+            }, gainScale, 1, 1, output);
         }
         return true;
     }
@@ -395,14 +441,14 @@ export function createAudioSystem({
     // Receitas de som podem pedir repetição (`repeat: 2, gap: 0.085`): o mesmo
     // tom toca de novo depois do intervalo. É o que transforma um bip em trinado
     // sem precisar de amostra.
-    function playTone(recipe, gainScale = 1, rate = 1, durationScale = 1) {
+    function playTone(recipe, gainScale = 1, rate = 1, durationScale = 1, output = state.master) {
         const count = Math.max(1, Math.round(recipe.repeat ?? 1));
         const gap = recipe.gap ?? 0;
-        for (let i = 0; i < count; i++) playToneOnce(recipe, gainScale, rate, i * gap * durationScale, durationScale);
+        for (let i = 0; i < count; i++) playToneOnce(recipe, gainScale, rate, i * gap * durationScale, durationScale, output);
         return true;
     }
 
-    function playToneOnce(recipe, gainScale, rate, offset = 0, durationScale = 1) {
+    function playToneOnce(recipe, gainScale, rate, offset = 0, durationScale = 1, output = state.master) {
         const context = state.context;
         const when = (context.currentTime ?? 0) + offset;
         const oscillator = context.createOscillator();
@@ -418,7 +464,7 @@ export function createAudioSystem({
         gain.gain.linearRampToValueAtTime(peak, when + recipe.attack * durationScale);
         gain.gain.exponentialRampToValueAtTime(0.0001, when + recipe.duration * durationScale);
         oscillator.connect(gain);
-        gain.connect(state.master);
+        gain.connect(output);
         oscillator.start(when);
         oscillator.stop(when + recipe.duration * durationScale + 0.02);
         return true;
@@ -683,13 +729,14 @@ export function createAudioSystem({
         }
         if (effectiveVolume() <= 0) return false;
         if (!ensureContext()) return false;
+        const output=soundOutput(name);
         const synth = recipe.kind === 'noise'
-            ? () => playNoise(recipe, gainScale, rate*pitch)
-            : () => playTone(recipe, gainScale, rate*pitch, 1/pitch);
+            ? () => playNoise(recipe, gainScale, rate*pitch,output)
+            : () => playTone(recipe, gainScale, rate*pitch, 1/pitch,output);
         if (assets.has(sample)) {
             const buffer = assets.get(sample);
             if (!buffer) return synth();
-            return pitch!==1?playBuffer(buffer,gainScale,rate*pitch):sample === name ? playBuffer(buffer) : playBuffer(buffer, gainScale, rate);
+            return pitch!==1?playBuffer(buffer,gainScale,rate*pitch,output):sample === name ? playBuffer(buffer,1,1,output) : playBuffer(buffer, gainScale, rate,output);
         }
         // ainda não sabe se existe arquivo: toca a síntese agora e busca em
         // segundo plano, para o próximo som já usar o arquivo
@@ -700,12 +747,14 @@ export function createAudioSystem({
     function setVolume(value) {
         state.volume = clampVolume(value, state.volume);
         if (state.master) state.master.gain.value = effectiveVolume();
+        if(state.directGain)state.directGain.gain.value=effectiveVolume();
         return state.volume;
     }
 
     function setMuted(value) {
         state.muted = Boolean(value);
         if (state.master) state.master.gain.value = effectiveVolume();
+        if(state.directGain)state.directGain.gain.value=effectiveVolume();
         return state.muted;
     }
 
@@ -728,6 +777,7 @@ export function createAudioSystem({
         ambientNodes.clear();
         state.context = null;
         state.master = null;
+        state.burialFilter=state.burialGain=state.directGain=null;state.buried=false;
         assets.clear();
         pending.clear();
     }
@@ -742,6 +792,7 @@ export function createAudioSystem({
         setAmbientLevels,
         setWaterfallLevel,
         setRainLevel,
+        setSuffocating,
         stopAmbient,
         setMuted,
         setVolume,

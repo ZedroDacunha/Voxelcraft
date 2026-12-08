@@ -89,7 +89,7 @@ test('integração preserva mouse, oferece orientação e aplica viewport seguro
     assert.match(game, /function beginTouchPlay\(\)[\s\S]*?touchImmersive\.enter\(\)/);
     assert.match(game, /Gire o celular para jogar na horizontal/);
     assert.match(game, /if \(!touchMode \|\| preferMouse\)/);
-    assert.match(game, /await touchImmersive\.release\(\);\s*location\.reload\(\)/);
+    assert.match(game, /await touchImmersive\.release\(\);\s*clearSuffocationFeedback\(\);\s*location\.reload\(\)/);
     assert.match(html, /viewport-fit=cover/);
 });
 

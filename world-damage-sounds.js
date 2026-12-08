@@ -1,3 +1,4 @@
+import { ID } from './world-catalog.js';
 // Sons de dano: o golpe que dói e o fim da linha.
 //
 // Todo dano do jogo passa por `takeDamage()`, então a decisão de som cabe em uma
@@ -19,4 +20,10 @@ export function damageSoundFor({ damage = 0, dead = false } = {}) {
     if (dead) return { name: 'death', gainScale: 1 };
     if (!(damage > 0)) return null;
     return { name: 'hurt', gainScale: hurtGain(damage) };
+}
+
+/** Compressão granular complementa, sem substituir, o som de dano. */
+export function suffocationImpactFor(blockId){
+    return {name:'suffocation-crush',gainScale:blockId===ID.SAND?.8:1,
+        rate:blockId===ID.SAND?.85:blockId===ID.GRAVEL?1.08:.72};
 }

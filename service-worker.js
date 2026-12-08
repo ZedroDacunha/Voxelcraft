@@ -25,7 +25,7 @@
 // versões antigas do cache.
 
 const CACHE_PREFIX = 'voxel-sandbox';
-const CACHE_VERSION = 'v58';
+const CACHE_VERSION = 'v59';
 const CACHE_NAME = `${CACHE_PREFIX}-${CACHE_VERSION}`;
 const OFFLINE_DOCUMENT = './index.html';
 const TOOLS_PATH = new URL('./tools/', self.location).pathname;
@@ -46,6 +46,7 @@ const MINIMUM_SHELL = [
     './menu-panorama.webp',
     './world-menu.js',
     './src/core/game.js',
+    './src/core/game-suffocation-feedback.js',
     './src/world/world-fxaa.js',
     './src/world/world-mesher-worker.js',
     './src/world/world-mesher-pool.js',
