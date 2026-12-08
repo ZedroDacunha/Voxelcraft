@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Voxel">
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
-<link rel="stylesheet" href="styles.css?v=a9c3802a20">
+<link rel="stylesheet" href="styles.css?v=eda3ba44f5">
 <link rel="stylesheet" href="inventory.css?v=a3c52e382b">
 <!-- importmap:start (gerado por tools/stamp-importmap.mjs; não editar à mão) -->
 <script type="importmap">
@@ -24,7 +24,8 @@
     "./src/audio/sound-engine.js": "./src/audio/sound-engine.js?v=07cc07e4a9",
     "./src/core/game-pause-menu.js": "./src/core/game-pause-menu.js?v=f625baba0f",
     "./src/core/game-pointer-lock.js": "./src/core/game-pointer-lock.js?v=0ebfb2822f",
-    "./src/core/game.js": "./src/core/game.js?v=65ca9af31c",
+    "./src/core/game-suffocation-feedback.js": "./src/core/game-suffocation-feedback.js?v=868a187eae",
+    "./src/core/game.js": "./src/core/game.js?v=74f9a5c2fd",
     "./src/entities/creature-entity.js": "./src/entities/creature-entity.js?v=8b6aad2406",
     "./src/entities/sheep-ai.js": "./src/entities/sheep-ai.js?v=ffe355de80",
     "./src/entities/sheep-entity.js": "./src/entities/sheep-entity.js?v=62284189fd",
@@ -68,7 +69,7 @@
     "./src/player/player-outfit-proposta-tunica-textura.js": "./src/player/player-outfit-proposta-tunica-textura.js?v=b9297d7f63",
     "./src/player/player-outfit-tecido-textura-preview.js": "./src/player/player-outfit-tecido-textura-preview.js?v=c2233e7413",
     "./src/player/player-outfit.js": "./src/player/player-outfit.js?v=bec56b859d",
-    "./src/player/player-physics.js": "./src/player/player-physics.js?v=f191e17620",
+    "./src/player/player-physics.js": "./src/player/player-physics.js?v=7526536c89",
     "./src/player/player-swim-animation.js": "./src/player/player-swim-animation.js?v=835bcddfd0",
     "./src/player/player-sword-animation.js": "./src/player/player-sword-animation.js?v=6994ea82db",
     "./src/player/player-third-person.js": "./src/player/player-third-person.js?v=eba87164cb",
@@ -99,7 +100,7 @@
     "./world-apple-model.js": "./world-apple-model.js?v=7316145bfe",
     "./world-armor-durability.js": "./world-armor-durability.js?v=e61dfcc416",
     "./world-armor-protection.js": "./world-armor-protection.js?v=ff2d1ad17a",
-    "./world-audio.js": "./world-audio.js?v=bbe301a799",
+    "./world-audio.js": "./world-audio.js?v=bce0a08b84",
     "./world-bed-hand.js": "./world-bed-hand.js?v=bbcfa37b5f",
     "./world-bed.js": "./world-bed.js?v=333e2bc08a",
     "./world-block-icons.js": "./world-block-icons.js?v=e4244dbb91",
@@ -120,7 +121,7 @@
     "./world-creature-base.js": "./world-creature-base.js?v=5fbcf258fb",
     "./world-creature-dust.js": "./world-creature-dust.js?v=f0d2d1296b",
     "./world-creature.js": "./world-creature.js?v=0ee95088f6",
-    "./world-damage-sounds.js": "./world-damage-sounds.js?v=5a298103dd",
+    "./world-damage-sounds.js": "./world-damage-sounds.js?v=e21cb3badb",
     "./world-diamond-armor-icons.js": "./world-diamond-armor-icons.js?v=0f08d2d633",
     "./world-door.js": "./world-door.js?v=00488042b1",
     "./world-faces.js": "./world-faces.js?v=e72c54bfa4",
@@ -130,7 +131,7 @@
     "./world-furnace-effects.js": "./world-furnace-effects.js?v=b5fc477140",
     "./world-furnace-rules.js": "./world-furnace-rules.js?v=195bb6a8fc",
     "./world-furnace-sounds.js": "./world-furnace-sounds.js?v=a844b58f3c",
-    "./world-gait.js": "./world-gait.js?v=59f38aef73",
+    "./world-gait.js": "./world-gait.js?v=cd3dfb739e",
     "./world-game-settings.js": "./world-game-settings.js?v=1bdfce1721",
     "./world-gold-armor-icons.js": "./world-gold-armor-icons.js?v=51c6342989",
     "./world-graphics-quality.js": "./world-graphics-quality.js?v=e633032862",
@@ -595,6 +596,7 @@
         </div>
     </div>
 </dialog>
+<div id="suffocation-overlay" aria-hidden="true" hidden></div>
 <div id="crosshair"></div>
 <div id="debug"></div>
 <div id="save-indicator" data-state="idle" role="status" aria-live="polite" hidden title="">

@@ -15,7 +15,20 @@
     @media (min-width: 1600px) and (min-height: 900px) { :root { --ui-scale: 1.6; } }
     @media (min-width: 2200px) and (min-height: 1200px) { :root { --ui-scale: 2; } }
     body { margin: 0; overflow: hidden; background-color: #87CEEB; font-family: sans-serif; }
-    #crosshair { position: absolute; top: 50%; left: 50%; width: 20px; height: 20px; margin-top: -10px; margin-left: -10px; pointer-events: none; }
+    /* Fundo opaco mesmo sem textura decodificada, sem capturar controles. */
+    #suffocation-overlay {
+        position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 3;
+        pointer-events: none; background-color: #201b16; background-repeat: repeat;
+        background-size: clamp(192px, 42vmin, 384px) clamp(192px, 42vmin, 384px);
+        background-position: center; image-rendering: crisp-edges; image-rendering: pixelated;
+        filter: brightness(var(--burial-light, .28));
+    }
+    #suffocation-overlay::after {
+        content: ''; position: absolute; inset: 0; pointer-events: none;
+        background: radial-gradient(ellipse at center, transparent 12%, rgba(0,0,0,.88) 100%);
+    }
+    #suffocation-overlay[hidden] { display: none; }
+    #crosshair { z-index: 4; position: absolute; top: 50%; left: 50%; width: 20px; height: 20px; margin-top: -10px; margin-left: -10px; pointer-events: none; }
     #crosshair::before, #crosshair::after { content: ''; position: absolute; background-color: white; box-shadow: 0 0 2px black; }
     #crosshair::before { top: 9px; left: 0; width: 20px; height: 2px; }
     #crosshair::after { top: 0; left: 9px; width: 2px; height: 20px; }

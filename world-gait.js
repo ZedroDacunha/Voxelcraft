@@ -113,3 +113,21 @@ export function gaitPose(gait) {
         handY: -dip,
     };
 }
+
+/** Tranco visual separado da mira e da caminhada. */
+export const SUFFOCATION_JOLT_SECONDS=.18;
+export function createDamageJolt(){return {time:SUFFOCATION_JOLT_SECONDS,sign:1,pitch:0,roll:0};}
+export function resetDamageJolt(jolt){jolt.time=SUFFOCATION_JOLT_SECONDS;jolt.pitch=jolt.roll=0;}
+export function triggerDamageJolt(jolt,enabled=true){
+    if(!enabled){resetDamageJolt(jolt);return;}
+    jolt.time=0;jolt.sign=-jolt.sign;jolt.pitch=.035;jolt.roll=jolt.sign*.06;
+}
+export function advanceDamageJolt(jolt,dt,enabled=true){
+    if(!enabled){resetDamageJolt(jolt);return;}
+    jolt.time=Math.min(SUFFOCATION_JOLT_SECONDS,jolt.time+Math.max(0,Number(dt)||0));
+    const t=jolt.time/SUFFOCATION_JOLT_SECONDS;
+    if(t>=1){resetDamageJolt(jolt);return;}
+    const envelope=(1-t)**2;
+    jolt.pitch=.035*envelope*Math.cos(t*Math.PI*2);
+    jolt.roll=jolt.sign*.06*envelope*Math.cos(t*Math.PI*3);
+}

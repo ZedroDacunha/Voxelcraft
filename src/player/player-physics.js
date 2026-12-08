@@ -9,7 +9,7 @@
 
 import { boxOverlapsXZ, woodDoorPart } from '../../world-door.js';
 import { bedCollisionBox, bedPart } from '../../world-bed.js';
-import { BLOCKS } from '../../world-catalog.js';
+import { BLOCKS, BlockCatalog } from '../../world-catalog.js';
 
 /** Raio horizontal do corpo do jogador (o voxel tem lado 1). */
 export const PLAYER_RADIUS = 0.3;
@@ -171,11 +171,14 @@ export const SUFFOCATION_INTERVAL=0.85;
 export const SUFFOCATION_DAMAGE=1;
 
 /** Cabeça/olhos dentro de voxel opaco completo, não água, folhas ou cama. */
-export function isHeadSuffocating(world,x,y,z) {
+export function getSuffocatingBlockId(world,x,y,z) {
     const bx=Math.floor(x),by=Math.floor(y),bz=Math.floor(z);
-    const type=world.getBlock(bx,by,bz),block=BLOCKS[type];
-    return Boolean(block&&type!==0&&block.solid!==false&&
-        (block.render==null||block.render==='opaque')&&isPhysicsCellSolid(world,bx,by,bz,type));
+    const type=world.getBlock(bx,by,bz);
+    return BlockCatalog.isOpaque(type)&&BLOCKS[type]?.solid!==false&&
+        isPhysicsCellSolid(world,bx,by,bz,type)?type:null;
+}
+export function isHeadSuffocating(world,x,y,z) {
+    return getSuffocatingBlockId(world,x,y,z)!==null;
 }
 
 /** Timer por entidade; um quadro longo jamais causa uma rajada de dano. */

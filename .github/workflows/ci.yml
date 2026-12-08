@@ -21,6 +21,10 @@ jobs:
           node-version: '22'
 
       # O projeto não tem dependências: nada de `npm install`.
+      - name: Verificar carimbo reproduzível
+        run: |
+          npm run stamp
+          git diff --exit-code -- index.html asset-versions.js
       - name: Testes
         run: npm test
 
