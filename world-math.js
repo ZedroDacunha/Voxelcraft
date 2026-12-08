@@ -68,3 +68,42 @@ export class Noise2D {
         return sum / norm;
     }
 }
+
+
+/** Hash 3D inteiro, estável entre chunks e independente da ordem de geração. */
+export function hash3(x, y, z, seed) {
+    let h = Math.imul(x | 0, 374761393)
+        ^ Math.imul(y | 0, 668265263)
+        ^ Math.imul(z | 0, 2246822519)
+        ^ Math.imul(seed | 0, 1274126177);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    h ^= h >>> 16;
+    return (h >>> 0) / 4294967296;
+}
+
+/** Ruído de valor 3D trilinear; sem buffers ou alocações por amostra. */
+export class Noise3D {
+    constructor(seed) { this.seed = Number(seed) | 0; }
+    static fade(t) { return t * t * (3 - 2 * t); }
+    static lerp(t, a, b) { return a + (b - a) * t; }
+    noise(x, y, z) {
+        const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+        const tx = Noise3D.fade(x - ix), ty = Noise3D.fade(y - iy), tz = Noise3D.fade(z - iz);
+        const s = this.seed;
+        const c000 = hash3(ix, iy, iz, s) * 2 - 1;
+        const c100 = hash3(ix + 1, iy, iz, s) * 2 - 1;
+        const c010 = hash3(ix, iy + 1, iz, s) * 2 - 1;
+        const c110 = hash3(ix + 1, iy + 1, iz, s) * 2 - 1;
+        const c001 = hash3(ix, iy, iz + 1, s) * 2 - 1;
+        const c101 = hash3(ix + 1, iy, iz + 1, s) * 2 - 1;
+        const c011 = hash3(ix, iy + 1, iz + 1, s) * 2 - 1;
+        const c111 = hash3(ix + 1, iy + 1, iz + 1, s) * 2 - 1;
+        const x00 = Noise3D.lerp(tx, c000, c100);
+        const x10 = Noise3D.lerp(tx, c010, c110);
+        const x01 = Noise3D.lerp(tx, c001, c101);
+        const x11 = Noise3D.lerp(tx, c011, c111);
+        return Noise3D.lerp(tz,
+            Noise3D.lerp(ty, x00, x10),
+            Noise3D.lerp(ty, x01, x11));
+    }
+}
