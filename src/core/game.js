@@ -1297,7 +1297,12 @@ function updateFurnaces(dt) {
         const chunk = coords ? world?.getChunk(coords.cx, coords.cz) : null;
         if (!chunk) continue;
 
+        if (onlineGuest) continue;
         const { changed, litChanged, smelted } = stepFurnace(f, dt);
+        if (changed && online?.host && station?.furnace === f && performance.now() >= nextFurnaceSyncAt) {
+            nextFurnaceSyncAt = performance.now() + 250;
+            publishLocalContainer('furnace', [...furnaces].find(([, value]) => value === f)?.[0]);
+        }
         if (changed && station && station.furnace === f) furnaceDirty = true;
         if (litChanged || smelted) {
             const sound = furnaceSoundFor({
@@ -1336,6 +1341,62 @@ function spillFurnace(x, y, z) {
 }
 
 const chests = new Map();
+let applyingOnlineContainer = false;
+let nextFurnaceSyncAt = 0;
+
+function onlineContainerPacket(type, key, kind, rev = 0) {
+    const [x, y, z] = key.split(',').map(Number);
+    const container = type === 'chest' ? chests.get(key) : furnaces.get(key);
+    if (!container) return null;
+    const packet = {
+        kind, type, x, y, z, rev,
+        slots: container.inv.slots.map(stack => stack ? { id: stack.id, count: stack.count, damage: stack.damage || 0 } : null),
+    };
+    if (type === 'furnace') Object.assign(packet, {
+        burn: container.burn, burnMax: container.burnMax, cook: container.cook,
+    });
+    return packet;
+}
+
+function applyOnlineContainer(packet) {
+    if (!online || packet.type === 'chest' && world.getBlock(packet.x, packet.y, packet.z) !== ID.CHEST ||
+        packet.type === 'furnace' && world.getBlock(packet.x, packet.y, packet.z) !== ID.FURNACE) return;
+    const key = `${packet.x},${packet.y},${packet.z}`;
+    let container = packet.type === 'chest' ? chests.get(key) : furnaces.get(key);
+    if (!container) {
+        container = packet.type === 'chest' ? { inv: new Inventory(27) }
+            : { inv: new Inventory(3), burn: 0, burnMax: 0, cook: 0 };
+        (packet.type === 'chest' ? chests : furnaces).set(key, container);
+    }
+    applyingOnlineContainer = true;
+    try {
+        container.inv.slots.splice(0, container.inv.slots.length,
+            ...packet.slots.map(stack => stack ? { ...stack } : null));
+        if (packet.type === 'furnace') {
+            container.burn = packet.burn;
+            container.burnMax = packet.burnMax;
+            container.cook = packet.cook;
+            furnaceDirty = true;
+        }
+        if (station && (packet.type === 'chest' && station.chest === container ||
+            packet.type === 'furnace' && station.furnace === container)) renderInventory();
+    } finally { applyingOnlineContainer = false; }
+}
+
+function publishLocalContainer(type, key) {
+    if (!online || applyingOnlineContainer) return;
+    const stateKey = { type, ...Object.fromEntries(key.split(',').map((v, i) => [['x', 'y', 'z'][i], Number(v)])) };
+    const current = online.state.readContainer(stateKey);
+    const packet = onlineContainerPacket(type, key, onlineGuest ? 'container:update' : 'container:update', current?.rev ?? 0);
+    if (!packet) return;
+    if (onlineGuest && !current) {
+        online.send({ ...packet, kind: 'container:request' });
+        return;
+    }
+    if (onlineGuest) { online.send(packet); return; }
+    const accepted = online.state.acceptContainer(packet);
+    if (accepted) online.send(accepted);
+}
 function setChestOpen(key, isOpen) {
     const changed = isOpen ? !openChests.has(key) : openChests.has(key);
     if (!changed) return;
@@ -1369,7 +1430,7 @@ function openStation(type, hit) {
     const key = `${hit.x},${hit.y},${hit.z}`;
     let f = furnaces.get(key);
     if (!f) { f = { inv: new Inventory(3), burn: 0, burnMax: 0, cook: 0 }; furnaces.set(key, f); }
-    openInventory({ type, furnace: f });
+    openInventory({ type, furnace: f, furnaceKey: key });
 }
 
 function otherDoorHalf(x, y, z, type) {
@@ -1501,6 +1562,8 @@ const spriteMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
 const ITEM_SIZE = 0.28;
 const itemEntities = [];
 const itemGeometryCache = {};
+let onlineDropSequence = 0;
+const pendingDropPickups = new Set();
 
 const _pickupCenter = new THREE.Vector3();
 const _pickupRay = new THREE.Vector3();
@@ -1519,7 +1582,12 @@ function getItemGeometry(itemId) {
 }
 
 function spawnItemEntity(id, count, pos, vel, delay = 0.5, damage = 0, opts = {}) {
-    if (ITEMS[id].maxStack > 1 && !opts.noMerge) {
+    if (onlineGuest && !opts.remote) {
+        online.send({ kind: 'drop:spawn', dropId: `request:${SEED}:${++onlineDropSequence}`,
+            itemId: id, count, damage, x: pos.x, y: pos.y, z: pos.z, vx: vel.x, vy: vel.y, vz: vel.z });
+        return;
+    }
+    if (!online && ITEMS[id].maxStack > 1 && !opts.noMerge) {
         for (const e of itemEntities) {
             if (e.id === id && e.pos.distanceToSquared(pos) < 1.0 && e.count + count <= ITEMS[id].maxStack) {
                 e.count += count;
@@ -1544,10 +1612,18 @@ function spawnItemEntity(id, count, pos, vel, delay = 0.5, damage = 0, opts = {}
     }
     mesh.position.copy(pos);
     scene.add(mesh);
-    itemEntities.push({ id, count, damage, pos: pos.clone(), vel: vel.clone(), mesh, age: opts.age || 0, ttl: opts.ttl || 300, delay, onGround: false, phase: Math.random() * 6.28 });
+    const dropId = opts.dropId ?? (online?.host && !opts.remote ? `${SEED}:${++onlineDropSequence}` : null);
+    itemEntities.push({ id, count, damage, dropId, pos: pos.clone(), vel: vel.clone(), mesh, age: opts.age || 0, ttl: opts.ttl || 300, delay, onGround: false, phase: Math.random() * 6.28 });
+    if (dropId && online?.host && !opts.remote) {
+        const packet = { kind: 'drop:spawn', dropId, itemId: id, count, damage, x: pos.x, y: pos.y, z: pos.z,
+            vx: vel.x, vy: vel.y, vz: vel.z };
+        online.state.registerDrop(packet);
+        online.send(packet);
+    }
 }
 
 function removeItemEntity(i) {
+    if (itemEntities[i].dropId) pendingDropPickups.delete(itemEntities[i].dropId);
     scene.remove(itemEntities[i].mesh);
     itemEntities.splice(i, 1);
 }
@@ -1656,10 +1732,29 @@ function updateItemEntities(dt) {
                 WORLD_RAYCAST_ACCESS
             );
             if (!blocked && d2 < 0.36) {
-                const left = inventory.add(e.id, e.count, 0, inventory.slots.length, e.damage);
-                updateHotbarUI();
-                if (left === 0) { removeItemEntity(i); continue; }
-                e.count = left;
+                if (onlineGuest) {
+                    if (e.dropId && !pendingDropPickups.has(e.dropId)) {
+                        pendingDropPickups.add(e.dropId);
+                        online.send({ kind: 'drop:pickup', dropId: e.dropId });
+                    }
+                } else {
+                    if (online && e.dropId && !online.state.collectDrop(e.dropId)) { removeItemEntity(i); continue; }
+                    const originalCount = e.count;
+                    const left = inventory.add(e.id, originalCount, 0, inventory.slots.length, e.damage);
+                    updateHotbarUI();
+                    if (online && e.dropId) {
+                        online.send({ kind: 'drop:remove', dropId: e.dropId,
+                            itemId: e.id, count: originalCount - left, damage: e.damage, collector: 'host' });
+                        online.state.removeDrop(e.dropId);
+                    }
+                    if (left === 0) { removeItemEntity(i); continue; }
+                    if (online) {
+                        removeItemEntity(i);
+                        spawnItemEntity(e.id, left, e.pos, e.vel, 0, e.damage);
+                        continue;
+                    }
+                    e.count = left;
+                }
             } else if (!blocked && d2 < 2.25) {
                 e.pos.x += dx / d * 6 * dt; e.pos.y += dy / d * 6 * dt; e.pos.z += dz / d * 6 * dt;
                 e.vel.set(0, 0, 0);
@@ -1735,8 +1830,14 @@ function breakBlock(x, y, z) {
     const harvest = canHarvest(type, held);
     const drop = type === ID.TALL_GRASS ? ID.WHEAT_SEEDS : BLOCKS[type].drop;
     const dropChance = type === ID.TALL_GRASS ? 0.12 : (BLOCKS[type].dropChance ?? 1);
-    if (type === ID.FURNACE) spillFurnace(x, y, z);
-    if (type === ID.CHEST) spillChest(x, y, z);
+    if (type === ID.FURNACE) {
+        if (onlineGuest) furnaces.delete(`${x},${y},${z}`);
+        else spillFurnace(x, y, z);
+    }
+    if (type === ID.CHEST) {
+        if (onlineGuest) { setChestOpen(`${x},${y},${z}`, false); chests.delete(`${x},${y},${z}`); }
+        else spillChest(x, y, z);
+    }
     const doorHalf = otherDoorHalf(x, y, z, type);
     if (doorHalf && woodDoorPart(world.getBlock(doorHalf.x, doorHalf.y, doorHalf.z))) {
         world.setBlock(doorHalf.x, doorHalf.y, doorHalf.z, 0);
@@ -2904,6 +3005,8 @@ function renderInventory() {
     updateInventoryFloaters();
     renderInventoryTouchHeld();
     updateHotbarUI();
+    if (station && (station.type === 'chest' || station.type === 'furnace'))
+        publishLocalContainer(station.type, station.type === 'chest' ? station.chestKey : station.furnaceKey);
     recipeBook?.refreshAvailability();
     if (inventoryOpen && !station && (inventory.slots[selectedSlot]?.id || 0) !== heldId) {
         inventoryPlayerRotation?.refresh();
@@ -5981,9 +6084,78 @@ function startOnlinePlay() {
     if (!online.connected) { disconnected(); return; }
     online.receive(packet => {
         if (packet.kind === 'block') {
+            if (packet.type === 0) {
+                const previousType = world.getBlock(packet.x, packet.y, packet.z);
+                if (online.host && previousType === ID.CHEST) spillChest(packet.x, packet.y, packet.z);
+                else if (onlineGuest && previousType === ID.CHEST) {
+                    setChestOpen(`${packet.x},${packet.y},${packet.z}`, false);
+                    chests.delete(`${packet.x},${packet.y},${packet.z}`);
+                }
+                if (online.host && previousType === ID.FURNACE) spillFurnace(packet.x, packet.y, packet.z);
+                else if (onlineGuest && previousType === ID.FURNACE) furnaces.delete(`${packet.x},${packet.y},${packet.z}`);
+            }
             world.applyOnlineBlock(packet);
             // O anfitrião ordena as edições, inclusive quando ambos mexem na mesma célula.
             if (online.host) online.send(packet);
+        } else if (packet.kind === 'drop:spawn' && online.host && packet.dropId.startsWith('request:')) {
+            const dropId = `${SEED}:${++onlineDropSequence}`;
+            const accepted = { ...packet, dropId };
+            online.state.registerDrop(accepted);
+            spawnItemEntity(packet.itemId, packet.count,
+                new THREE.Vector3(packet.x, packet.y, packet.z),
+                new THREE.Vector3(packet.vx, packet.vy, packet.vz), 0.5, packet.damage || 0, { dropId, remote: true, noMerge: true });
+            online.send(accepted);
+        } else if (packet.kind === 'drop:spawn' && onlineGuest) {
+            if (online.state.registerDrop(packet)) spawnItemEntity(packet.itemId, packet.count,
+                new THREE.Vector3(packet.x, packet.y, packet.z),
+                new THREE.Vector3(packet.vx, packet.vy, packet.vz), 0.5, packet.damage || 0,
+                { dropId: packet.dropId, remote: true, noMerge: true });
+        } else if (packet.kind === 'drop:pickup' && online.host) {
+            const index = itemEntities.findIndex(entity => entity.dropId === packet.dropId);
+            if (index >= 0 && online.state.collectDrop(packet.dropId)) {
+                const entity = itemEntities[index];
+                online.send({ kind: 'drop:remove', dropId: entity.dropId, itemId: entity.id,
+                    count: entity.count, damage: entity.damage, collector: 'guest' });
+                online.state.removeDrop(packet.dropId);
+                removeItemEntity(index);
+            }
+        } else if (packet.kind === 'drop:remove' && onlineGuest) {
+            const index = itemEntities.findIndex(entity => entity.dropId === packet.dropId);
+            if (index >= 0) {
+                const entity = itemEntities[index];
+                if (packet.collector === 'guest' && pendingDropPickups.has(packet.dropId)) {
+                    const left = inventory.add(packet.itemId ?? entity.id, packet.count ?? entity.count,
+                        0, inventory.slots.length, packet.damage ?? entity.damage);
+                    updateHotbarUI();
+                    if (left > 0) online.send({ kind: 'drop:spawn', dropId: `request:${SEED}:${++onlineDropSequence}`,
+                        itemId: entity.id, count: left, damage: entity.damage, x: entity.pos.x, y: entity.pos.y, z: entity.pos.z,
+                        vx: 0, vy: 1, vz: 0 });
+                }
+                online.state.removeDrop(packet.dropId);
+                removeItemEntity(index);
+            }
+        } else if (packet.kind === 'container:request' && online.host) {
+            const key = `${packet.x},${packet.y},${packet.z}`;
+            if (packet.type === 'chest' && !chests.has(key)) chests.set(key, { inv: new Inventory(27) });
+            if (packet.type === 'furnace' && !furnaces.has(key)) furnaces.set(key, { inv: new Inventory(3), burn: 0, burnMax: 0, cook: 0 });
+            const current = online.state.readContainer(packet);
+            let snapshot = onlineContainerPacket(packet.type, key, 'container:sync', current?.rev ?? 0);
+            if (!snapshot) {
+                const initial = onlineContainerPacket(packet.type, key, 'container:update', 0);
+                const accepted = initial && online.state.acceptContainer(initial);
+                snapshot = accepted;
+            }
+            if (snapshot) online.send(snapshot);
+        } else if (packet.kind === 'container:update' && online.host) {
+            const accepted = online.state.acceptContainer(packet);
+            if (accepted) { applyOnlineContainer(accepted); online.send(accepted); }
+            else {
+                const current = online.state.readContainer(packet);
+                if (current) online.send(current);
+            }
+        } else if (packet.kind === 'container:sync' && onlineGuest) {
+            online.state.acceptContainer(packet);
+            applyOnlineContainer(packet);
         } else if (packet.kind === 'weather' && online.host) {
             world.rain.weather.set(packet.mode);
         } else if (packet.kind === 'chat') {

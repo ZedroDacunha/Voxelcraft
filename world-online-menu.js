@@ -3,9 +3,10 @@ import { createOnlineRoom, readSignal } from './world-online.js';
 export function bindOnlineMenu({ randomSeed, launch }) {
     const el = name => document.getElementById('online-' + name);
     const dialog = el('dialog'), status = el('status'), input = el('input'), output = el('output');
-    let room, timeout, inGame = false, step;
+    let room, timeout, inGame = false, step, connectionIssue = null;
     function reset() {
         clearTimeout(timeout);
+        connectionIssue = null;
         const previous = room;
         room = null;
         previous?.close();
@@ -19,13 +20,19 @@ export function bindOnlineMenu({ randomSeed, launch }) {
     function watchConnection() {
         clearTimeout(timeout);
         timeout = setTimeout(() => {
+            connectionIssue = 'ice-timeout';
+            room?.close();
             reset();
-            status.textContent = 'A conexão expirou. Criem outro convite ou tentem outra rede.';
+            status.textContent = 'A conexão direta expirou. O NAT/firewall pode estar bloqueando o P2P; tentem outra rede ou Wi-Fi.';
         }, 120000);
     }
     function startRoom(host, seed) {
         const session = createOnlineRoom({
             host, seed,
+            onConnectionIssue(reason) {
+                connectionIssue = reason;
+                if (!inGame) status.textContent = 'A rede bloqueou a conexão direta P2P (ICE/NAT). Tentem outra rede ou Wi-Fi; algumas redes móveis exigem um servidor TURN.';
+            },
             async onOpen() {
                 if (room !== session) return;
                 clearTimeout(timeout);
@@ -43,8 +50,11 @@ export function bindOnlineMenu({ randomSeed, launch }) {
             onClose() {
                 if (room !== session) return;
                 if (inGame) { window.dispatchEvent(new Event('online-room-closed')); return; }
+                const reason = connectionIssue;
                 reset();
-                status.textContent = 'Não foi possível conectar. Criem outro convite ou tentem outra rede.';
+                status.textContent = reason
+                    ? 'A rede bloqueou a conexão direta P2P (ICE/NAT). Testem outra rede ou Wi-Fi; em algumas redes é necessário um servidor TURN.'
+                    : 'Não foi possível conectar. Criem outro convite ou tentem outra rede.';
             },
         });
         room = session;
