@@ -22,6 +22,7 @@ import {
 } from './world-tool-textures.js';
 import { createTorchSpritePixels } from './src/textures/item-textures.js';
 import { glowMushroomBoxes } from './src/world/world-cave-features.js';
+import { SPELEOTHEM_ROLE } from './src/world/world-cave-speleothems.js';
 
 /**
  * Cogumelo luminoso das cavernas.
@@ -74,6 +75,77 @@ function glowMushroomStemPixel(x, y) {
     const tone = MUSHROOM_STEM[Math.max(0, Math.min(MUSHROOM_STEM.length - 1, Math.round(level)))];
     const jitter = (grain - 0.5) * 7;
     return [tone[0] + jitter, tone[1] + jitter, tone[2] + jitter];
+}
+
+// ---- Espeleotemas (estalactites e estalagmites) --------------------------
+//
+// A textura é **a mesma pedra do mundo**: `stonePixel(u, v, 0)` é exatamente o
+// que o tile STONE desenha, então a raiz da formação se funde ao teto/piso em
+// vez de parecer um objeto colado de outro material. Por cima entram só os três
+// vestígios que a água deixa (GUIA-DE-ARTE.md §12 e §13.2):
+//
+// - caneluras verticais na raiz, onde o cone se ancora na rocha;
+// - faixas horizontais de calcita/sedimento, ±10 % de tom (o projeto pede de
+//   ±8 % a ±12 %): deposição em camadas, nunca banding de gradiente;
+// - um leve escurecimento úmido na ponta de gotejamento — escurece, nunca
+//   clareia, porque brilho branco estourado é proibido.
+//
+// As células vivem em `SPELEOTHEM_TEXTURE` (128 × 64, power-of-two), fora do
+// atlas do mundo: um bake só, nenhum canvas por instância.
+const SPELEOTHEM_BANDA = 0.10;
+const SPELEOTHEM_UMIDO = 0.17;
+// Caneluras da raiz: quatro vales largos por célula. A amplitude precisa vencer o
+// estrato da própria pedra (que já varia ~±9 níveis a cada 4 px), senão o olho não
+// lê o cone como canelado — e é a canelura que separa deposição mineral de bloco
+// liso (GUIA-DE-ARTE.md §12).
+const SPELEOTHEM_CANELA = 0.12;
+const SPELEOTHEM_ENCAIXE = 0.12;
+
+/**
+ * Pixel de uma célula de espeleotema.
+ *
+ * `role` vem de `SPELEOTHEM_ROLE`; `x`/`y` são coordenadas do canvas da célula
+ * (32 × 32). O eixo `v` de textura cresce para cima no mundo e o canvas desenha
+ * de cima para baixo, então `alto` é 1 no topo da célula e 0 na base — é ele que
+ * diz para que lado vai o gradiente de umidade e de encaixe na rocha.
+ */
+export function speleothemPixel(role, x, y) {
+    const cell = TILE_PX;
+    const u = ((x % cell) + cell) % cell;
+    const v = ((y % cell) + cell) % cell;
+    const alto = 1 - v / (cell - 1);
+    const base = stonePixel(u, v, 0);
+
+    // Faixas de deposição: camadas de ~2 px com ondulação suave, sortidas do
+    // mesmo hash determinístico que a pedra usa (nada de Math.random).
+    const camada = hash2(0, Math.floor(v / 2), 7103);
+    const ondula = 0.5 + 0.5 * Math.sin((v / cell) * Math.PI * 6 + camada * 2.4);
+    let fator = 1;
+    if (role === SPELEOTHEM_ROLE.FAIXA) fator += (ondula - 0.5) * 2 * SPELEOTHEM_BANDA;
+    else if (role === SPELEOTHEM_ROLE.CORPO) fator += (ondula - 0.5) * 2 * SPELEOTHEM_BANDA * 0.55;
+    else fator += (ondula - 0.5) * 2 * SPELEOTHEM_BANDA * 0.3;
+
+    // Caneluras da raiz: quatro vales verticais por célula.
+    if (role === SPELEOTHEM_ROLE.RAIZ_PISO || role === SPELEOTHEM_ROLE.RAIZ_TETO) {
+        const canela = 0.5 + 0.5 * Math.cos((u / cell) * Math.PI * 2 * 4);
+        fator -= SPELEOTHEM_CANELA * canela;
+        // O encaixe na rocha-mãe escurece: é a sombra de contato que impede a
+        // formação de parecer recortada e colada.
+        const contato = role === SPELEOTHEM_ROLE.RAIZ_TETO ? alto : 1 - alto;
+        fator -= SPELEOTHEM_ENCAIXE * Math.pow(contato, 1.6);
+    }
+
+    // Umidade na ponta de gotejamento (escurece; nunca estoura para o branco).
+    if (role === SPELEOTHEM_ROLE.PINGO) fator -= SPELEOTHEM_UMIDO * Math.pow(1 - alto, 1.4);
+    else if (role === SPELEOTHEM_ROLE.COROA) fator -= SPELEOTHEM_UMIDO * Math.pow(alto, 1.4);
+
+    const grao = hash2(u, v, 7129);
+    const jitter = (grao - 0.5) * 5;
+    return [
+        base[0] * fator + jitter,
+        base[1] * fator + jitter,
+        base[2] * fator + jitter * 0.8,
+    ];
 }
 
 /**

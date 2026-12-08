@@ -16,6 +16,7 @@
 //   coluna de sky light em `src/world/world-lighting.js`);
 // - nada é escrito em `y <= 2` (o fundo do mundo é intocável).
 import { hash2 } from '../../world-math.js';
+import { SPELEOTHEM_RULES, speleothemRollFromRun } from './world-cave-speleothems.js';
 import { CAVE_MUSHROOM_LIGHT, TILE } from '../../world-catalog.js';
 
 /**
@@ -23,17 +24,12 @@ import { CAVE_MUSHROOM_LIGHT, TILE } from '../../world-catalog.js';
  * receber tudo numa linha de `JSON.stringify`, sem uma constante solta por
  * regra — é o mesmo contrato de `HALO`/`MIN_ANCHORED_COMPONENT_SIZE` da poda.
  *
- * `spireHeights` são as três variações de comprimento (curta, média, alongada),
- * em fração de bloco: a geometria é uma só e a variação entra na escala Y da
- * instância, então as três custam **um** draw call.
+ * As regras de **porte, vão livre e densidade das formações** não estão aqui:
+ * elas pertencem a `SPELEOTHEM_RULES` (`world-cave-speleothems.js`), que é quem
+ * descreve a morfologia. Aqui ficam a câmara (o que conta como apoio) e os
+ * cogumelos.
  */
 export const CAVE_FEATURE_RULES = Object.freeze({
-    minHeadroom: 5,
-    minClearance: 3,
-    spireHeights: Object.freeze([0.38, 0.62, 0.86]),
-    // Densidade: fração das colunas elegíveis que realmente ganha formação.
-    // Calibrada para a câmara ficar decorada sem virar floresta de pedra.
-    spireDensity: 0.3,
     mushroomDensity: 0.04,
     mushroomMaxY: 28,
     mushroomClusterMax: 3,
@@ -44,13 +40,6 @@ export const CAVE_FEATURE_RULES = Object.freeze({
     // regras num lugar só.
     lightLevel: CAVE_MUSHROOM_LIGHT,
 });
-
-/** As três variações de comprimento, com o nome que a documentação usa. */
-export const CAVE_SPIRE_VARIANTS = Object.freeze([
-    Object.freeze({ name: 'curta', height: CAVE_FEATURE_RULES.spireHeights[0] }),
-    Object.freeze({ name: 'média', height: CAVE_FEATURE_RULES.spireHeights[1] }),
-    Object.freeze({ name: 'alongada', height: CAVE_FEATURE_RULES.spireHeights[2] }),
-]);
 
 /** As duas cores de chapéu, calibradas pelo GUIA-DE-ARTE (§14.3, anti-saturação). */
 export const GLOW_MUSHROOM_VARIANTS = Object.freeze([
@@ -66,25 +55,6 @@ const ENCAIXE = 0.5 / 16;
 /** Caixa em dezesseis-avos → caixa em 0..1, no formato que o mesher consome. */
 function box(x0, y0, z0, x1, y1, z1, tiles) {
     return { min: [x0 / 16, y0 / 16, z0 / 16], max: [x1 / 16, y1 / 16, z1 / 16], tiles };
-}
-
-const STONE_TILES = Object.freeze({ top: TILE.STONE, side: TILE.STONE, bottom: TILE.STONE_ALT });
-
-/**
- * Espira de pedra (estalagmite) em caixas voxel afiladas em degraus: base larga
- * na rocha, ponta fina no topo. Coordenadas locais `0..1`, base em `y = 0`.
- *
- * É **uma** geometria para as duas formações: a estalactite é a mesma espira
- * girada 180° em X e pendurada no teto. Mesmo material, mesmo lote, um draw
- * call — e a variação de comprimento entra na escala Y da instância.
- */
-export function caveSpireBoxes() {
-    return Object.freeze([
-        box(3.0, 0.0, 3.0, 13.0, 5.0 + 0.5, 13.0, STONE_TILES),
-        box(4.0, 4.5, 4.0, 12.0, 9.0 + 0.5, 12.0, STONE_TILES),
-        box(5.0, 8.5, 5.0, 11.0, 12.5 + 0.5, 11.0, STONE_TILES),
-        box(6.5, 12.0, 6.5, 9.5, 16.0, 9.5, STONE_TILES),
-    ]);
 }
 
 /**
@@ -106,9 +76,11 @@ export function glowMushroomBoxes(variant = 0) {
     ]);
 }
 
-/** O bloco é uma decoração de caverna (espira ou cogumelo)? */
+/** O bloco é uma decoração de caverna (espeleotema ou cogumelo)? */
 export function isCaveFeatureBlock(type, ID) {
-    return type === ID.STALACTITE || type === ID.STALAGMITE || type === ID.GLOW_MUSHROOM;
+    return type === ID.STALACTITE || type === ID.STALACTITE_TIP
+        || type === ID.STALAGMITE || type === ID.STALAGMITE_TOP
+        || type === ID.GLOW_MUSHROOM;
 }
 
 /**
@@ -129,12 +101,6 @@ export function canPlantGlowMushroom({ support, skyLight = 0, below = 0 } = {}, 
     if (!supportsGlowMushroom(support, ID)) return false;
     if (below !== 0) return false;
     return (skyLight | 0) === 0;
-}
-
-/** Variação de comprimento (0..2) de uma espira, sortida da seed do mundo. */
-export function caveSpireVariantAt(wx, y, wz, seed) {
-    const count = CAVE_FEATURE_RULES.spireHeights.length;
-    return Math.min(count - 1, Math.floor(hash2(wx * 3 + y, wz * 3 - y, seed + 41011) * count));
 }
 
 /** Variação de cor (0..1) de um cogumelo, sortida da seed do mundo. */
@@ -173,6 +139,75 @@ export function isMushroomAnchorAt(wx, wz, seed, density = CAVE_FEATURE_RULES.mu
 }
 
 /**
+ * Coloca a estalactite e/ou a estalagmite de uma corrida de ar.
+ *
+ * Regras, na ordem em que valem:
+ *
+ * 1. apoio de pedra dos dois lados e pé-direito >= `minHeadroom`;
+ * 2. cada família sorteia se nasce (densidade) e o porte — o colunar (1,35–1,75
+ *    bloco) só em salão com pé-direito >= `tallMinHeadroom`, senão rebaixa;
+ * 3. **par de gotejo**: quando as duas nascem na mesma coluna, costumam
+ *    compartilhar o porte, como na rocha real;
+ * 4. vão livre: sobram >= `minClearance` células entre as pontas, contando a
+ *    altura visual e as células ocupadas (a formação alta usa duas).
+ *
+ * Se o par não cabe, tenta cada uma sozinha — melhor uma estalagmite do que um
+ * salão vazio. Devolve quantas células foram decoradas.
+ */
+export function placeSpeleothems(data, plane, column, floorY, ceilY, wx, wz, seed, ID, rules = SPELEOTHEM_RULES) {
+    const headroom = ceilY - floorY + 1;
+    if (headroom < rules.minHeadroom) return 0;
+    if (floorY < 1 || ceilY + 1 >= data.length / plane) return 0;
+    const at = (y) => data[column + y * plane];
+    if (at(floorY - 1) !== ID.STONE || at(ceilY + 1) !== ID.STONE) return 0;
+
+    const querPiso = hash2(wx, wz, seed + 41031) < rules.density;
+    const querTeto = hash2(wz, wx, seed + 41047) < rules.density;
+    if (!querPiso && !querTeto) return 0;
+
+    // O porte (e o par de gotejo) vem do mesmo helper que o render usa para
+    // recuperar a formação: uma decisão só, nos dois lados.
+    const piso = querPiso ? speleothemRollFromRun('stalagmite', wx, floorY, wz, seed, headroom) : null;
+    const teto = querTeto ? speleothemRollFromRun('stalactite', wx, ceilY, wz, seed, headroom) : null;
+
+    // A formação alta ocupa duas células: a base (encostada na rocha-mãe) e a
+    // continuação do par, que cresce na direção oposta.
+    const niveis = (baseY, roll, growth) => {
+        const lista = [];
+        for (let step = 0; step < roll.cells; step++) lista.push(baseY + growth * step);
+        return lista;
+    };
+    const livre = (lista) => lista.every((y) => y >= floorY && y <= ceilY && at(y) === 0);
+    const niveisPiso = piso ? niveis(floorY, piso, 1) : null;
+    const niveisTeto = teto ? niveis(ceilY, teto, -1) : null;
+    const cabePiso = !!niveisPiso && livre(niveisPiso);
+    const cabeTeto = !!niveisTeto && livre(niveisTeto);
+    // Vão livre entre as pontas, em células.
+    const vao = cabePiso && cabeTeto
+        ? niveisTeto[niveisTeto.length - 1] - niveisPiso[niveisPiso.length - 1] - 1
+        : -1;
+    const par = cabePiso && cabeTeto
+        && vao >= rules.minClearance
+        && piso.height + teto.height + rules.minClearance <= headroom;
+
+    const escrever = (lista, baseId, extId) => {
+        lista.forEach((y, step) => { data[column + y * plane] = step === 0 ? baseId : extId; });
+        return lista.length;
+    };
+    if (par) {
+        return escrever(niveisPiso, ID.STALAGMITE, ID.STALAGMITE_TOP)
+            + escrever(niveisTeto, ID.STALACTITE, ID.STALACTITE_TIP);
+    }
+    if (cabePiso && piso.height + rules.minClearance <= headroom) {
+        return escrever(niveisPiso, ID.STALAGMITE, ID.STALAGMITE_TOP);
+    }
+    if (cabeTeto && teto.height + rules.minClearance <= headroom) {
+        return escrever(niveisTeto, ID.STALACTITE, ID.STALACTITE_TIP);
+    }
+    return 0;
+}
+
+/**
  * Gera estalactites, estalagmites e cogumelos luminosos de um chunk.
  *
  * Roda **depois** da poda iterativa de pedras flutuantes: as decorações são
@@ -192,7 +227,9 @@ export function generateCaveFeatures(chunk, terrain, heights = null) {
     const oz = chunk.cz * CHUNK_SIZE;
     const seed = terrain.caves ? terrain.caves.seed | 0 : 0;
     const hasHeight = typeof terrain.heightAt === 'function';
-    const heights3 = rules.spireHeights;
+    // Regras dos espeleotemas podem vir serializadas (o worker de terreno passa
+    // tudo como JSON); sem elas, valem as do módulo.
+    const speleothemRules = terrain.speleothemRules ?? SPELEOTHEM_RULES;
     let placed = 0;
 
     for (let lz = 0; lz < CHUNK_SIZE; lz++) {
@@ -218,26 +255,10 @@ export function generateCaveFeatures(chunk, terrain, heights = null) {
                 const ceilingType = runTop + 1 <= top ? data[column + (runTop + 1) * plane] : 0;
 
                 // --- Estalactites e estalagmites ---------------------------
-                if (headroom >= rules.minHeadroom && floorType === ID.STONE && ceilingType === ID.STONE) {
-                    const wantStalagmite = hash2(wx, wz, seed + 41031) < rules.spireDensity;
-                    const wantStalactite = hash2(wz, wx, seed + 41047) < rules.spireDensity;
-                    const floorVariant = caveSpireVariantAt(wx, y, wz, seed);
-                    const ceilVariant = caveSpireVariantAt(wx, runTop, wz, seed + 7);
-                    const floorHeight = heights3[floorVariant];
-                    const ceilHeight = heights3[ceilVariant];
-                    // Vão livre que sobra entre as duas pontas, em blocos.
-                    const bothClearance = headroom - floorHeight - ceilHeight;
-                    if (wantStalagmite && bothClearance >= rules.minClearance) {
-                        data[index] = ID.STALAGMITE;
-                        placed++;
-                    }
-                    if (wantStalactite) {
-                        const aloneClearance = headroom - ceilHeight - (data[index] === ID.STALAGMITE ? floorHeight : 0);
-                        if (aloneClearance >= rules.minClearance) {
-                            data[column + runTop * plane] = ID.STALACTITE;
-                            placed++;
-                        }
-                    }
+                // A morfologia, o porte e o par de gotejo vivem em
+                // `world-cave-speleothems.js`; aqui só entra a decisão de câmara.
+                if (headroom >= speleothemRules.minHeadroom && floorType === ID.STONE && ceilingType === ID.STONE) {
+                    placed += placeSpeleothems(data, plane, column, y, runTop, wx, wz, seed, ID, speleothemRules);
                 }
 
                 // --- Cogumelos luminosos -----------------------------------

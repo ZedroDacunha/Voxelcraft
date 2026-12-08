@@ -25,7 +25,7 @@
 // versões antigas do cache.
 
 const CACHE_PREFIX = 'voxel-sandbox';
-const CACHE_VERSION = 'v62';
+const CACHE_VERSION = 'v63';
 const CACHE_NAME = `${CACHE_PREFIX}-${CACHE_VERSION}`;
 const OFFLINE_DOCUMENT = './index.html';
 const TOOLS_PATH = new URL('./tools/', self.location).pathname;
@@ -57,6 +57,8 @@ const MINIMUM_SHELL = [
     // terreno (via world-terrain.js) e o de render, no do game.js.
     './src/world/world-cave-features.js',
     './src/world/world-cave-features-render.js',
+    './src/world/world-cave-speleothems.js',
+    './src/world/world-cave-speleothems-render.js',
     './world-save-worker.js',
     './world-terrain-worker.js',
     // Workers não herdam o importmap. Guarde os URLs sem query de todo
@@ -80,6 +82,7 @@ const MINIMUM_SHELL = [
     './world-caves.js',
     './world-ore-generation.js',
     './tools/cavernas-preview.html',
+    './tools/estalactites-preview.html',
     './world-terrain.js',
     './world-save-codec.js',
     './world-save-lock.js',

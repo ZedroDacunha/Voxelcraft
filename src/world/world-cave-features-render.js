@@ -14,7 +14,8 @@
 import { ATLAS_UV_PAD_PX, atlasUV } from '../../world-catalog.js';
 import { FACES } from '../../world-faces.js';
 import { WARM_LIGHT_GLSL } from '../../world-lighting-effects.js';
-import { GLOW_MUSHROOM_VARIANTS, caveSpireBoxes, glowMushroomBoxes } from './world-cave-features.js';
+import { GLOW_MUSHROOM_VARIANTS, glowMushroomBoxes } from './world-cave-features.js';
+import { createSpeleothemAssets, updateSpeleothemLighting } from './world-cave-speleothems-render.js';
 
 /**
  * A face de baixo de uma caixa está escondida por outra caixa do mesmo modelo?
@@ -86,11 +87,6 @@ export function buildCaveBoxesGeometry(THREE, boxes) {
     return geometry;
 }
 
-/** Espira de pedra: a mesma geometria serve de estalagmite e, girada, de estalactite. */
-export function createCaveSpireGeometry(THREE) {
-    return buildCaveBoxesGeometry(THREE, caveSpireBoxes());
-}
-
 /** Cogumelo luminoso de uma cor de chapéu (as UVs do tile entram na geometria). */
 export function createGlowMushroomGeometry(THREE, variant = 0) {
     return buildCaveBoxesGeometry(THREE, glowMushroomBoxes(variant));
@@ -144,23 +140,30 @@ export function createCaveFeatureMaterial(THREE, atlas, { glow = 0 } = {}) {
 }
 
 /**
- * Tudo o que o `World` precisa para desenhar a decoração: uma geometria de
- * espira (estalactite e estalagmite compartilham, girando 180°) e uma geometria
- * por cor de cogumelo, cada uma com o seu material.
+ * Tudo o que o `World` precisa para desenhar a decoração.
  *
- * Contas: 3 malhas instanciadas por lote de chunks — o mesmo número de draw
- * calls que o capim usa por variante, e bem menos do que um `THREE.Mesh` por
- * formação (centenas por chunk).
+ * Os espeleotemas vêm de `world-cave-speleothems-render.js`: **seis** geometrias
+ * mescladas (três portes de estalactite, três de estalagmite) com textura e
+ * material próprios, porque a morfologia e a luz deles são específicas (anéis de
+ * deposição, oclusão assada e resposta fiel à tocha). Os cogumelos continuam no
+ * atlas do terreno.
+ *
+ * Contas de draw call: 6 (espeleotemas) + 2 (cogumelos) por lote de 4×4 chunks,
+ * independentemente de quantas centenas de formações o lote tenha.
  */
-export function createCaveFeatureAssets(THREE, atlas, { mushroomLight = 0 } = {}) {
+export function createCaveFeatureAssets(THREE, atlas, { mushroomLight = 0, maxAnisotropy } = {}) {
     const glow = Math.max(0, Math.min(1, mushroomLight / 15));
+    const speleothems = createSpeleothemAssets(THREE, { maxAnisotropy });
     const geometries = {
-        spire: createCaveSpireGeometry(THREE),
+        speleothem: speleothems.geometries,
         mushroom: GLOW_MUSHROOM_VARIANTS.map((_, variant) => createGlowMushroomGeometry(THREE, variant)),
     };
     const materials = {
-        stone: createCaveFeatureMaterial(THREE, atlas),
+        speleothem: speleothems.material,
         mushroom: GLOW_MUSHROOM_VARIANTS.map(() => createCaveFeatureMaterial(THREE, atlas, { glow })),
     };
-    return { geometries, materials };
+    return { geometries, materials, speleothemTexture: speleothems.texture };
 }
+
+/** Cintilação das tochas nos espeleotemas: um uniform por quadro, zero alocação. */
+export { updateSpeleothemLighting };

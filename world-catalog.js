@@ -85,6 +85,11 @@ export const ID = { GRASS: 1, STONE: 2, LOG: 3, DIRT: 4, COBBLE: 5, PLANKS: 6, L
              // Os três são `render: 'instanced'` — o mesher os pula e quem os
              // desenha é o InstancedBlockManager, um draw call por lote.
              STALACTITE: 148, STALAGMITE: 149, GLOW_MUSHROOM: 150,
+             // A segunda célula do par de espeleotema. A formação alta
+             // (1,35–1,75 bloco) atravessa o voxel seguinte, que fica registrado
+             // como parte dela: quebrar qualquer metade derruba as duas, o mesmo
+             // contrato da cama e da porta.
+             STALACTITE_TIP: 151, STALAGMITE_TOP: 152,
              ...MEAT_IDS };
 
 /**
@@ -154,9 +159,16 @@ export const BLOCKS = {
     // Formações de pedra das cavernas. Quebram com picareta (rápido) ou à mão
     // (devagar) e não soltam item: o que o jogador ganha é o espaço liberado.
     // `solid: false` é o que garante o vão: elas nunca entram na colisão.
+    // A malha vem dos seis templates de `world-cave-speleothems-render.js`
+    // (três portes de cada família), nunca do mesher de chunks. `tiles` de pedra
+    // é o que faz as partículas de quebra saírem na paleta STONE.
     [ID.STALACTITE]: { name: 'Estalactite', hardness: 1.2, drop: null, collectible: false, tool: 'pickaxe',
         render: 'instanced', solid: false, opaque: false, tiles: allFaces(TILE.STONE) },
+    [ID.STALACTITE_TIP]: { name: 'Ponta de estalactite', hardness: 1.2, drop: null, collectible: false, tool: 'pickaxe',
+        render: 'instanced', solid: false, opaque: false, tiles: allFaces(TILE.STONE) },
     [ID.STALAGMITE]: { name: 'Estalagmite', hardness: 1.2, drop: null, collectible: false, tool: 'pickaxe',
+        render: 'instanced', solid: false, opaque: false, tiles: allFaces(TILE.STONE) },
+    [ID.STALAGMITE_TOP]: { name: 'Topo de estalagmite', hardness: 1.2, drop: null, collectible: false, tool: 'pickaxe',
         render: 'instanced', solid: false, opaque: false, tiles: allFaces(TILE.STONE) },
     // Cogumelo bioluminescente: luz 6, bem abaixo da tocha (14) — cria ponto de
     // interesse no fundo da galeria sem dispensar a tocha. O bloco não é

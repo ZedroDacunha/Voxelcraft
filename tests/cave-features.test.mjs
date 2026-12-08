@@ -8,11 +8,16 @@ import { BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS, WATER_LEVEL } from '../s
 import { TerrainGenerator } from '../world-terrain.js';
 import { createTerrainWorkerSource } from '../world-terrain-worker.js';
 import {
-    CAVE_FEATURE_RULES, CAVE_SPIRE_VARIANTS, GLOW_MUSHROOM_VARIANTS,
-    canPlantGlowMushroom, caveSpireBoxes, caveSpireVariantAt, columnHasNoSkylight,
+    CAVE_FEATURE_RULES, GLOW_MUSHROOM_VARIANTS,
+    canPlantGlowMushroom, columnHasNoSkylight,
     generateCaveFeatures, glowMushroomBoxes, glowMushroomVariantAt, isCaveFeatureBlock,
-    isMushroomAnchorAt, placeMushroomCluster, supportsGlowMushroom,
+    isMushroomAnchorAt, placeMushroomCluster, placeSpeleothems, supportsGlowMushroom,
 } from '../src/world/world-cave-features.js';
+// A morfologia das formações mudou de módulo: os testes de porte, par de gotejo,
+// vão livre e luz ficam em `tests/cave-speleothems.test.mjs`. Aqui continuam as
+// regras de câmara e tudo que é do cogumelo.
+import { SPELEOTHEM_RULES, speleothemRollFromRun, speleothemRunBounds } from '../src/world/world-cave-speleothems.js';
+import { withStubCanvas } from './helpers/texture-canvas.mjs';
 
 const CONFIG = Object.freeze({
     CHUNK_SIZE, WORLD_HEIGHT, WATER_LEVEL, ID, BIOME,
@@ -20,7 +25,14 @@ const CONFIG = Object.freeze({
 });
 const PLANE = CHUNK_SIZE * CHUNK_SIZE;
 const at = (x, y, z) => x + z * CHUNK_SIZE + y * PLANE;
+// Célula-base de cada família (a que encosta na rocha-mãe e vira instância).
 const SPIRES = [ID.STALACTITE, ID.STALAGMITE];
+// Todas as células de espeleotema, incluindo a continuação do par.
+const SPIRE_CELLS = [ID.STALACTITE, ID.STALACTITE_TIP, ID.STALAGMITE, ID.STALAGMITE_TOP];
+const FAMILIA = {
+    [ID.STALACTITE]: 'stalactite', [ID.STALACTITE_TIP]: 'stalactite',
+    [ID.STALAGMITE]: 'stalagmite', [ID.STALAGMITE_TOP]: 'stalagmite',
+};
 
 function runWorker(seed, cx, cz) {
     const source = createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CONFIG: CONFIG });
@@ -78,11 +90,17 @@ test('o worker serializa as regras e as funções da decoração', () => {
     const source = createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CONFIG: CONFIG });
     for (const dependency of [
         'const CAVE_FEATURE_RULES = {', 'generateCaveFeatures', 'placeMushroomCluster',
-        'columnHasNoSkylight', 'isMushroomAnchorAt', 'mushroomAnchorHash', 'caveSpireVariantAt',
-        `"minHeadroom":${CAVE_FEATURE_RULES.minHeadroom}`,
-        `"minClearance":${CAVE_FEATURE_RULES.minClearance}`,
+        'columnHasNoSkylight', 'isMushroomAnchorAt', 'mushroomAnchorHash',
+        // Espeleotemas: as regras, os seis templates e o sorteio do porte.
+        'const SPELEOTHEM_RULES = {', 'const SPELEOTHEM_TEMPLATES = [', 'placeSpeleothems',
+        'speleothemRollFromRun', 'speleothemPorteIndex', 'speleothemMaxPorte',
         `"mushroomMaxY":${CAVE_FEATURE_RULES.mushroomMaxY}`,
+        `"minHeadroom":${SPELEOTHEM_RULES.minHeadroom}`,
+        `"tallMinHeadroom":${SPELEOTHEM_RULES.tallMinHeadroom}`,
+        `"minClearance":${SPELEOTHEM_RULES.minClearance}`,
+        `"estalactite-alongada"`, `"estalagmite-broto"`,
     ]) assert.ok(source.includes(dependency), `worker sem ${dependency}`);
+    assert.ok(!source.includes('caveSpireVariantAt'), 'sobrou a espira antiga no worker');
 });
 
 test('estalactite pendura de teto de pedra e estalagmite apoia em piso de pedra', () => {
@@ -104,6 +122,13 @@ test('estalactite pendura de teto de pedra e estalagmite apoia em piso de pedra'
                         stalagmites++;
                         assert.equal(chunk.data[i - PLANE], ID.STONE,
                             `estalagmite sem piso de pedra em ${cx},${cz} ${lx},${y},${lz}`);
+                    } else if (type === ID.STALACTITE_TIP) {
+                        // A continuação do par só existe pendurada da base.
+                        assert.equal(chunk.data[i + PLANE], ID.STALACTITE,
+                            `ponta de estalactite órfã em ${cx},${cz} ${lx},${y},${lz}`);
+                    } else if (type === ID.STALAGMITE_TOP) {
+                        assert.equal(chunk.data[i - PLANE], ID.STALAGMITE,
+                            `topo de estalagmite órfão em ${cx},${cz} ${lx},${y},${lz}`);
                     }
                 }
             }
@@ -113,53 +138,64 @@ test('estalactite pendura de teto de pedra e estalagmite apoia em piso de pedra'
 });
 
 test('formações só nascem com pé-direito >= 5 e deixam vão livre >= 3 para o jogador', () => {
-    const rules = CAVE_FEATURE_RULES;
+    const rules = SPELEOTHEM_RULES;
     for (const [seed, cx, cz] of SAMPLES) {
-        const { chunk, heights, seed: worldSeed } = generate(seed, cx, cz);
+        const { chunk, seed: worldSeed } = generate(seed, cx, cz);
         let columns = 0;
         for (let lz = 0; lz < CHUNK_SIZE; lz++) {
             for (let lx = 0; lx < CHUNK_SIZE; lx++) {
                 const column = lx + lz * CHUNK_SIZE;
                 const wx = cx * CHUNK_SIZE + lx;
                 const wz = cz * CHUNK_SIZE + lz;
-                const top = Math.min(WORLD_HEIGHT - 2, heights[column] - 1);
-                for (let y = 3; y <= top; y++) {
-                    const type = chunk.data[column + y * PLANE];
-                    if (!SPIRES.includes(type)) continue;
-                    // Corrida de ar que contém a formação. A decoração é voxel
-                    // mas não é sólida: o jogador atravessa, então ela conta como
-                    // ar na corrida — que é exatamente o que a geração mede antes
-                    // de escrever a primeira célula.
-                    const walkable = cell => cell === 0 || isCaveFeatureBlock(cell, ID);
-                    let floor = y - 1;
-                    while (floor > 2 && walkable(chunk.data[column + floor * PLANE])) floor--;
-                    let ceiling = y + 1;
-                    while (ceiling <= top && walkable(chunk.data[column + ceiling * PLANE])) ceiling++;
-                    const headroom = ceiling - floor - 1;
-                    assert.equal(chunk.data[column + floor * PLANE], ID.STONE,
+                const cellAt = y => (y < 0 || y >= WORLD_HEIGHT ? -1 : chunk.data[column + y * PLANE]);
+                for (let y = 3; y < WORLD_HEIGHT - 1; y++) {
+                    if (!SPIRES.includes(cellAt(y))) continue;
+                    // Corrida de ar reconstruída do mundo: a decoração é voxel mas
+                    // não é sólida, então conta como ar — é exatamente o intervalo
+                    // que o gerador mediu antes de escrever a primeira célula.
+                    const run = speleothemRunBounds(cellAt, y, ID, {
+                        ceilLimit: WORLD_HEIGHT - 1,
+                        alsoFree: type => type === ID.GLOW_MUSHROOM,
+                    });
+                    assert.equal(cellAt(run.floorY - 1), ID.STONE,
                         `piso da corrida não é pedra em ${cx},${cz} ${lx},${y},${lz}`);
-                    assert.equal(chunk.data[column + ceiling * PLANE], ID.STONE,
+                    assert.equal(cellAt(run.ceilY + 1), ID.STONE,
                         `teto da corrida não é pedra em ${cx},${cz} ${lx},${y},${lz}`);
-                    assert.ok(headroom >= rules.minHeadroom,
-                        `pé-direito ${headroom} < ${rules.minHeadroom} em ${cx},${cz} ${lx},${y},${lz}`);
-                    // Vão que sobra entre as pontas, já descontando o comprimento
-                    // real de cada formação (a variação é determinística).
-                    const spireHeight = cell => {
-                        const kind = chunk.data[cell];
-                        if (!SPIRES.includes(kind)) return 0;
-                        const cellY = Math.floor(cell / PLANE);
-                        const variant = kind === ID.STALAGMITE
-                            ? caveSpireVariantAt(wx, cellY, wz, worldSeed)
-                            : caveSpireVariantAt(wx, cellY, wz, worldSeed + 7);
-                        return CAVE_SPIRE_VARIANTS[variant].height;
+                    assert.ok(run.headroom >= rules.minHeadroom,
+                        `pé-direito ${run.headroom} < ${rules.minHeadroom} em ${cx},${cz} ${lx},${y},${lz}`);
+
+                    // Pontas reais, medidas nas células que o mundo guarda.
+                    let topoPiso = -1, baseTeto = WORLD_HEIGHT;
+                    for (let level = run.floorY; level <= run.ceilY; level++) {
+                        const familia = FAMILIA[cellAt(level)];
+                        if (familia === 'stalagmite') topoPiso = Math.max(topoPiso, level);
+                        if (familia === 'stalactite') baseTeto = Math.min(baseTeto, level);
+                    }
+                    assert.ok(baseTeto - topoPiso - 1 >= rules.minClearance,
+                        `vão livre ${baseTeto - topoPiso - 1} < ${rules.minClearance} em ${cx},${cz} ${lx},${y},${lz}`);
+
+                    // E o vão também confere com a altura **visual** que o render
+                    // vai desenhar (o porte recuperado do mundo é o do gerador).
+                    const rollDe = (baseY, kind, extId) => {
+                        if (FAMILIA[cellAt(baseY)] !== kind || cellAt(baseY) === extId) return null;
+                        const dir = kind === 'stalagmite' ? 1 : -1;
+                        return speleothemRollFromRun(kind, wx, baseY, wz, worldSeed, run.headroom,
+                            { hasExtension: cellAt(baseY + dir) === extId });
                     };
-                    let used = 0;
-                    for (let level = floor + 1; level <= ceiling - 1; level++) {
-                        used += spireHeight(column + level * PLANE);
+                    const piso = rollDe(run.floorY, 'stalagmite', ID.STALAGMITE_TOP);
+                    const teto = rollDe(run.ceilY, 'stalactite', ID.STALACTITE_TIP);
+                    const usadas = (piso?.height ?? 0) + (teto?.height ?? 0);
+                    assert.ok(run.headroom - usadas >= rules.minClearance,
+                        `vão visual ${(run.headroom - usadas).toFixed(2)} < ${rules.minClearance} em ${cx},${cz} ${lx},${y},${lz}`);
+                    // O porte colunar (o único de duas células) exige salão alto.
+                    for (const roll of [piso, teto]) {
+                        if (!roll) continue;
+                        assert.ok(run.headroom >= roll.template.minHeadroom,
+                            `porte ${roll.template.porte} em pé-direito ${run.headroom}`);
+                        assert.equal(roll.cells, roll.template.cells);
                     }
                     columns++;
-                    assert.ok(headroom - used >= rules.minClearance,
-                        `vão livre ${(headroom - used).toFixed(2)} < ${rules.minClearance} em ${cx},${cz} ${lx},${y},${lz}`);
+                    y = run.ceilY;
                 }
             }
         }
@@ -314,36 +350,7 @@ test('replantio exige apoio de pedra ou terra e escuridão', () => {
     assert.ok(!canPlantGlowMushroom({ support: ID.STONE, skyLight: 0, below: ID.STONE }, ID), 'célula ocupada recusa');
 });
 
-test('as formações são caixas puras afiladas em degraus e cabem dentro do vão', () => {
-    const spire = caveSpireBoxes();
-    assert.ok(spire.length >= 3, 'afunilamento em pelo menos três degraus');
-    let previousWidth = Infinity;
-    let previousTop = -Infinity;
-    for (const part of spire) {
-        const width = part.max[0] - part.min[0];
-        assert.ok(width < previousWidth + 1e-9, 'a largura precisa afinar até a ponta');
-        assert.ok(part.max[1] > previousTop - 1e-9, 'os degraus sobem');
-        assert.equal(width, part.max[2] - part.min[2], 'degrau quadrado');
-        for (const axis of [0, 1, 2]) {
-            assert.ok(part.min[axis] >= 0 && part.max[axis] <= 1, 'caixa fora do voxel');
-        }
-        assert.ok(part.tiles.top !== undefined && part.tiles.side !== undefined, 'caixa sem tiles');
-        previousWidth = width;
-        previousTop = part.max[1];
-    }
-    assert.ok(previousWidth < 0.35, `a ponta continua larga (${previousWidth})`);
-    assert.equal(spire[0].min[1], 0, 'a base encosta no chão do voxel');
-    assert.equal(spire[spire.length - 1].max[1], 1, 'a ponta chega ao topo do voxel');
-
-    // As três variações de comprimento cabem juntas num pé-direito de 5 blocos
-    // sem fechar o vão mínimo de 3.
-    assert.equal(CAVE_SPIRE_VARIANTS.length, 3, 'curta, média e alongada');
-    const heights = CAVE_SPIRE_VARIANTS.map(variant => variant.height);
-    assert.ok(heights[0] < heights[1] && heights[1] < heights[2], 'comprimentos crescentes');
-    assert.ok(heights.every(height => height > 0 && height <= 1), 'cada variação cabe num voxel');
-    assert.ok(CAVE_FEATURE_RULES.minHeadroom - 2 * heights[2] >= CAVE_FEATURE_RULES.minClearance,
-        'as duas formações mais longas ainda deixam o vão mínimo');
-
+test('o cogumelo é feito de caixas puras dentro do voxel e não fecha o vão', () => {
     for (const part of glowMushroomBoxes(0)) {
         for (const axis of [0, 1, 2]) {
             assert.ok(part.min[axis] >= 0 && part.max[axis] <= 1, 'caixa do cogumelo fora do voxel');
@@ -359,12 +366,10 @@ test('as formações são caixas puras afiladas em degraus e cabem dentro do vã
     assert.equal(glowMushroomBoxes(1)[1].tiles.top, TILE.GLOW_MUSHROOM_CAP_AMBER);
 });
 
-test('variações são determinísticas e ficam dentro da faixa', () => {
+test('a cor do cogumelo é determinística e as duas aparecem no mundo', () => {
     for (const [wx, y, wz] of [[0, 12, 0], [-7, 20, 13], [123, 8, -45]]) {
-        const variant = caveSpireVariantAt(wx, y, wz, 18473);
-        assert.equal(variant, caveSpireVariantAt(wx, y, wz, 18473), 'mesma entrada, mesma variação');
-        assert.ok(variant >= 0 && variant < CAVE_SPIRE_VARIANTS.length);
         const color = glowMushroomVariantAt(wx, y, wz, 18473);
+        assert.equal(color, glowMushroomVariantAt(wx, y, wz, 18473), 'mesma entrada, mesma cor');
         assert.ok(color === 0 || color === 1);
     }
     // As duas cores de chapéu aparecem no mundo (nenhuma fica sem uso).
@@ -447,24 +452,31 @@ test('generateCaveFeatures é utilizável fora do TerrainGenerator e devolve qua
     const placed = generateCaveFeatures(chunk, terrain);
     assert.ok(placed > 0, 'o salão de teste não recebeu nenhuma formação');
     assert.deepEqual(chunk.data.slice(0, PLANE * 3), fundoAntes, 'y <= 2 foi tocado');
+    let pares = 0;
     for (let lz = 2; lz < 14; lz++) {
         for (let lx = 2; lx < 14; lx++) {
             const floor = chunk.data[at(lx, 10, lz)];
             const ceiling = chunk.data[at(lx, 16, lz)];
-            // O piso recebe estalagmite ou (no escuro) um cogumelo; o teto, estalactite.
-            assert.ok([0, ID.STALAGMITE, ID.GLOW_MUSHROOM].includes(floor),
+            // O piso recebe estalagmite (e a continuação do par logo acima) ou, no
+            // escuro, um cogumelo; o teto recebe estalactite (continuação abaixo).
+            assert.ok([0, ID.STALAGMITE, ID.STALAGMITE_TOP, ID.GLOW_MUSHROOM].includes(floor),
                 `bloco inesperado no piso do salão: ${floor}`);
-            assert.ok([0, ID.STALACTITE].includes(ceiling),
+            assert.ok([0, ID.STALACTITE, ID.STALACTITE_TIP].includes(ceiling),
                 `bloco inesperado no teto do salão: ${ceiling}`);
-            const stalagmite = floor === ID.STALAGMITE ? floor : 0;
-            const stalactite = ceiling;
-            if (stalagmite && stalactite) {
-                const gap = 7 - CAVE_SPIRE_VARIANTS[caveSpireVariantAt(lx, 10, lz, 4241)].height
-                    - CAVE_SPIRE_VARIANTS[caveSpireVariantAt(lx, 16, lz, 4248)].height;
-                assert.ok(gap >= CAVE_FEATURE_RULES.minClearance, `vão de ${gap.toFixed(2)} blocos`);
+            if (floor === ID.STALAGMITE && ceiling === ID.STALACTITE) {
+                pares++;
+                // Pé-direito de 7 células: o vão que sobra entre as pontas, já com
+                // a altura visual real de cada formação.
+                const piso = speleothemRollFromRun('stalagmite', lx, 10, lz, 4241, 7,
+                    { hasExtension: chunk.data[at(lx, 11, lz)] === ID.STALAGMITE_TOP });
+                const teto = speleothemRollFromRun('stalactite', lx, 16, lz, 4241, 7,
+                    { hasExtension: chunk.data[at(lx, 15, lz)] === ID.STALACTITE_TIP });
+                const gap = 7 - piso.height - teto.height;
+                assert.ok(gap >= SPELEOTHEM_RULES.minClearance, `vão de ${gap.toFixed(2)} blocos`);
             }
         }
     }
+    assert.ok(pares > 0, 'o salão de teste não produziu nenhum par de gotejo');
     // Salão raso (4 blocos) não ganha formação nenhuma: o jogador precisa do vão.
     const shallow = { cx: 0, cz: 0, maxY: 0, data: new Uint8Array(PLANE * WORLD_HEIGHT) };
     shallow.data.set(chunk.data);
@@ -482,7 +494,7 @@ test('generateCaveFeatures é utilizável fora do TerrainGenerator e devolve qua
     for (let y = 20; y <= 23; y++) {
         for (let lz = 2; lz < 14; lz++) {
             for (let lx = 2; lx < 14; lx++) {
-                assert.ok(!SPIRES.includes(shallow.data[at(lx, y, lz)]),
+                assert.ok(!SPIRE_CELLS.includes(shallow.data[at(lx, y, lz)]),
                     `formação em salão de 4 blocos (${lx},${y},${lz})`);
             }
         }
@@ -496,45 +508,6 @@ test('generateCaveFeatures é utilizável fora do TerrainGenerator e devolve qua
 // protege aqui é a conta de vértices/UV e o contrato do shader — nada disso
 // existe num stub. Nenhuma das funções abaixo toca em WebGL.
 // ---------------------------------------------------------------------------
-
-test('a espira vira uma geometria só, sem as faces que ficam escondidas na pedra', async () => {
-    const THREE = await import('../vendor/three/three.module.js');
-    const { ATLAS_UV_PAD_PX, atlasUV } = await import('../world-catalog.js');
-    const { createCaveSpireGeometry } = await import('../src/world/world-cave-features-render.js');
-    const geometry = createCaveSpireGeometry(THREE);
-    const boxes = caveSpireBoxes();
-    // Seis faces por caixa, menos uma por caixa: a base de cada degrau encosta no
-    // degrau de baixo (ou na pedra do chão) e desenhá-la causaria z-fighting.
-    const facesEsperadas = boxes.length * 6 - boxes.length;
-    const index = geometry.index.array;
-    assert.equal(index.length / 3, facesEsperadas * 2, 'contagem de triângulos');
-    const position = geometry.attributes.position.array;
-    assert.equal(position.length / 3, facesEsperadas * 4, 'quatro vértices por face, sem sobra');
-    for (let v = 0; v < position.length; v += 3) {
-        assert.ok(position[v] >= -0.5 - 1e-9 && position[v] <= 0.5 + 1e-9, 'x fora do voxel');
-        assert.ok(position[v + 1] >= -1e-9 && position[v + 1] <= 1 + 1e-9, 'y fora do voxel');
-        assert.ok(position[v + 2] >= -0.5 - 1e-9 && position[v + 2] <= 0.5 + 1e-9, 'z fora do voxel');
-    }
-    // Nenhuma normal aponta para baixo: as faces de baixo foram descartadas.
-    const normal = geometry.attributes.normal.array;
-    for (let v = 1; v < normal.length; v += 3) assert.ok(normal[v] >= 0, 'face virada para baixo');
-    // As UVs amostram o tile de pedra (a formação é mineral, não tem tile próprio).
-    const stone = atlasUV(TILE.STONE, ATLAS_UV_PAD_PX);
-    const uv = geometry.attributes.uv.array;
-    for (let v = 0; v < uv.length; v += 2) {
-        assert.ok(uv[v] >= stone.u0 - 1e-6 && uv[v] <= stone.u0 + stone.uWidth + 1e-6, 'u fora do tile');
-        assert.ok(uv[v + 1] >= stone.v0 - 1e-6 && uv[v + 1] <= stone.v0 + stone.vHeight + 1e-6, 'v fora do tile');
-    }
-    // O afunilamento aparece na geometria: a seção mais larga é a da base.
-    let baseWidth = 0, tipWidth = 0;
-    for (let v = 0; v < position.length; v += 3) {
-        const largura = Math.abs(position[v]) * 2;
-        if (position[v + 1] < 0.02) baseWidth = Math.max(baseWidth, largura);
-        if (position[v + 1] > 0.98) tipWidth = Math.max(tipWidth, largura);
-    }
-    assert.ok(baseWidth > tipWidth * 2, `base ${baseWidth} não é bem mais larga que a ponta ${tipWidth}`);
-    geometry.dispose();
-});
 
 test('cada cor de cogumelo tem a sua geometria com os tiles certos', async () => {
     const THREE = await import('../vendor/three/three.module.js');
@@ -602,7 +575,9 @@ test('toda a decoração de um lote cabe em um InstancedMesh por tipo, com swap-
     const { InstancedBlockManager } = await import('../world-instanced-manager.js');
     const { createCaveFeatureAssets } = await import('../src/world/world-cave-features-render.js');
     const atlas = new THREE.Texture();
-    const assets = createCaveFeatureAssets(THREE, atlas, { mushroomLight: CAVE_MUSHROOM_LIGHT });
+    // Os espeleotemas assam a própria textura (canvas), então o bake roda com o
+    // canvas falso do helper — o que se testa aqui é o lote instanciado.
+    const assets = await withStubCanvas(() => createCaveFeatureAssets(THREE, atlas, { mushroomLight: CAVE_MUSHROOM_LIGHT }));
     assert.equal(assets.geometries.mushroom.length, GLOW_MUSHROOM_VARIANTS.length);
     assert.equal(assets.materials.mushroom.length, GLOW_MUSHROOM_VARIANTS.length);
 
@@ -611,52 +586,61 @@ test('toda a decoração de um lote cabe em um InstancedMesh por tipo, com swap-
         if (at !== -1) this.children.splice(at, 1);
     } };
     const manager = new InstancedBlockManager(THREE, scene, { maxCapacity: 2000 });
-    // Estalactite e estalagmite compartilham o tipo: uma malha para as duas.
-    manager.registerType('cave-spire@0,0', assets.geometries.spire, assets.materials.stone, { maxCapacity: 256 });
+    // Um tipo por template de espeleotema e um por cor de cogumelo: é o que dá
+    // um draw call por variante, sem uma malha por formação.
+    const broto = assets.geometries.speleothem.get('estalagmite-broto');
+    manager.registerType('speleo-stalagmite-broto@0,0', broto, assets.materials.speleothem, { maxCapacity: 256 });
     manager.registerType('cave-mushroom-0@0,0', assets.geometries.mushroom[0], assets.materials.mushroom[0], { maxCapacity: 256 });
     assert.equal(scene.children.length, 2, 'um objeto de cena (um draw call) por tipo');
-    assert.equal(assets.geometries.spire, assets.geometries.mushroom[0] ? assets.geometries.spire : null);
 
     const ids = [];
     for (let n = 0; n < 40; n++) {
-        // Metade pendurada (rotação 180° em X), metade apoiada, com escala em Y.
-        const hanging = n % 2 === 0;
-        ids.push(manager.addInstance('cave-spire@0,0', [n, hanging ? 21 : 10, 3],
-            [hanging ? Math.PI : 0, 0, 0], [1, CAVE_SPIRE_VARIANTS[n % 3].height, 1], [0, 0.4, 1]));
+        // Rotação Y discreta e micro-escala, como o gerador sorteia.
+        ids.push(manager.addInstance('speleo-stalagmite-broto@0,0', [n, 10, 3],
+            [0, (n % 4) * Math.PI * 0.5, 0], [1, 1.08, 1], [0, 0.4, 1]));
     }
     for (let n = 0; n < 12; n++) {
         ids.push(manager.addInstance('cave-mushroom-0@0,0', [n, 12, 5], [0, n * 0.5, 0], 0.9, [0, 0, 1]));
     }
-    assert.equal(manager.getCount('cave-spire@0,0'), 40);
+    assert.equal(manager.getCount('speleo-stalagmite-broto@0,0'), 40);
     assert.equal(manager.getCount('cave-mushroom-0@0,0'), 12);
     assert.equal(scene.children.length, 2, 'nenhuma malha nova por instância');
 
     // Quebrar uma formação no meio do lote: a última instância ocupa o lugar
     // dela (swap-and-pop) e o count cai — sem buraco nem draw call extra.
-    const spireMesh = manager.getMesh('cave-spire@0,0');
+    const spireMesh = manager.getMesh('speleo-stalagmite-broto@0,0');
     const ultimaMatriz = spireMesh.instanceMatrix.array.slice((40 - 1) * 16, 40 * 16);
-    assert.ok(manager.removeInstance('cave-spire@0,0', ids[4]));
-    assert.equal(manager.getCount('cave-spire@0,0'), 39);
+    assert.ok(manager.removeInstance('speleo-stalagmite-broto@0,0', ids[4]));
+    assert.equal(manager.getCount('speleo-stalagmite-broto@0,0'), 39);
     assert.deepEqual(Array.from(spireMesh.instanceMatrix.array.slice(4 * 16, 5 * 16)),
         Array.from(ultimaMatriz), 'a última instância veio para o slot liberado');
     assert.ok(manager.removeInstance('cave-mushroom-0@0,0', ids[45]));
     assert.equal(manager.getCount('cave-mushroom-0@0,0'), 11);
 
-    // O instanceColor carrega a luz da célula (R = céu, G = bloco).
+    // O instanceColor carrega a luz da célula (R = céu, G = bloco) e pode ser
+    // reescrito no lugar quando a luz da vizinhança muda.
     const cor = manager.getMesh('cave-mushroom-0@0,0').instanceColor;
     assert.ok(cor, 'o lote tem instanceColor');
     assert.equal(cor.getX(0), 0);
     assert.equal(cor.getY(0), 0);
+    assert.ok(manager.updateInstanceColor('cave-mushroom-0@0,0', ids[40], [0, 14 / 15, 1]),
+        'a cor da instância é atualizável');
+    assert.ok(Math.abs(cor.getY(0) - 14 / 15) < 1e-6, 'a luz nova chegou no slot certo');
+    assert.equal(manager.updateInstanceColor('cave-mushroom-0@0,0', 999999, [1, 1, 1]), false,
+        'instância inexistente não atualiza nada');
     manager.dispose();
-    for (const geometry of [assets.geometries.spire, ...assets.geometries.mushroom]) geometry.dispose();
-    for (const material of [assets.materials.stone, ...assets.materials.mushroom]) material.dispose();
+    for (const geometry of assets.geometries.speleothem.values()) geometry.dispose();
+    for (const geometry of assets.geometries.mushroom) geometry.dispose();
+    assets.materials.speleothem.dispose();
+    for (const material of assets.materials.mushroom) material.dispose();
+    assets.speleothemTexture.dispose();
     atlas.dispose();
 });
 
 test('a decoração não muda a luz do mundo: não sólida, não opaca, não oclui', async () => {
     const { isAirLikeVegetation, rebuildSkyLightColumn, voxelOcclusionWeight } = await import('../src/world/world-lighting.js');
     const { idx } = await import('../world-grid.js');
-    for (const type of [ID.STALACTITE, ID.STALAGMITE, ID.GLOW_MUSHROOM]) {
+    for (const type of [ID.STALACTITE, ID.STALACTITE_TIP, ID.STALAGMITE, ID.STALAGMITE_TOP, ID.GLOW_MUSHROOM]) {
         assert.ok(isAirLikeVegetation(BLOCKS[type]), `${BLOCKS[type].name} precisa ser tratada como ar`);
         assert.equal(voxelOcclusionWeight(BLOCKS[type]), 0, 'decoração não faz sombra de canto');
     }
