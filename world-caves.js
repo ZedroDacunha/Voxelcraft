@@ -161,6 +161,7 @@ export function pruneFloatingCaveRocks(chunk, terrain) {
     const visited = caves.pruneVisited;
     const queue = caves.pruneQueue;
     visited.fill(0);
+    const state = { anchored: false, exposed: false, tail: 0 };
 
     for (let y = 3; y < WORLD_HEIGHT - 1; y++) {
         for (let z = 0; z < CHUNK_SIZE; z++) {
@@ -171,7 +172,6 @@ export function pruneFloatingCaveRocks(chunk, terrain) {
                 let head = 0, tail = 0, anchored = false, allExposed = true;
                 queue[tail++] = start;
                 visited[start] = 1;
-                const state = { anchored: false, exposed: false, tail: 0 };
                 while (head < tail && tail < 10 && !anchored) {
                     const index = queue[head++];
                     const py = Math.floor(index / plane);
