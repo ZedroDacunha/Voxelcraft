@@ -6,7 +6,7 @@ import { BLOCKS, ID } from '../world-catalog.js';
 import { CHUNK_SIZE, WORLD_HEIGHT } from '../world-save-settings.js';
 import { BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS, WATER_LEVEL } from '../src/world/world-constants.js';
 import { TerrainGenerator, findSpawn } from '../world-terrain.js';
-import { CaveGenerator, carveCavesForChunk, pruneUnsupportedCaveOres } from '../world-caves.js';
+import { CaveGenerator, carveCavesForChunk, pruneUnsupportedCaveOres, pruneFloatingCaveRocks } from '../world-caves.js';
 import { caveAmbienceLevel } from '../world-ambient-sounds.js';
 import { createTerrainWorkerSource } from '../world-terrain-worker.js';
 
@@ -156,4 +156,64 @@ test('world-caves é puro e não depende de aleatoriedade global, DOM ou Three.j
     assert.doesNotMatch(source, /Math\.random\s*\(/);
     assert.doesNotMatch(source, /from ['"]three(?:\/|['"])/);
     assert.doesNotMatch(source, /document|window|HTMLElement/);
+});
+
+
+test('poda ilhas subterrâneas pequenas e preserva componentes ancorados', () => {
+    const terrain = {
+        config: CONFIG,
+        caves: new CaveGenerator(7781, CONFIG),
+    };
+    const chunk = makeChunk(0, 0, 48);
+    const at = (x, y, z) => x + z * CHUNK_SIZE + y * CHUNK_SIZE * CHUNK_SIZE;
+    // Câmara de teste: vazio ao redor dos fragmentos.
+    for (let y = 4; y < 20; y++) {
+        for (let z = 2; z < 14; z++) {
+            for (let x = 2; x < 14; x++) chunk.data[at(x, y, z)] = 0;
+        }
+    }
+    chunk.data[at(5, 10, 5)] = ID.STONE;
+    chunk.data[at(7, 10, 5)] = ID.STONE;
+    chunk.data[at(8, 10, 5)] = ID.STONE;
+    chunk.data[at(9, 10, 5)] = ID.STONE;
+    chunk.data[at(10, 10, 5)] = ID.STONE;
+    chunk.data[at(11, 10, 5)] = ID.STONE;
+    // Dez blocos conectados atingem o limite e são preservados.
+    for (let x = 2; x < 12; x++) chunk.data[at(x, 14, 8)] = ID.STONE;
+    // Fragmento que alcança a borda do chunk representa continuidade no halo.
+    chunk.data[at(0, 10, 10)] = ID.STONE;
+
+    pruneFloatingCaveRocks(chunk, terrain);
+    assert.equal(chunk.data[at(5, 10, 5)], 0, 'ilha de um bloco removida');
+    for (let x = 7; x <= 11; x++) assert.equal(chunk.data[at(x, 10, 5)], 0, 'cacho pequeno removido');
+    for (let x = 2; x < 12; x++) assert.equal(chunk.data[at(x, 14, 8)], ID.STONE, 'componente >= 10 preservado');
+    assert.equal(chunk.data[at(0, 10, 10)], ID.STONE, 'fragmento na borda preservado pelo halo');
+});
+
+test('múltiplas seeds e chunks não geram pedras unitárias isoladas no interior das cavernas', () => {
+    const at = (data, x, y, z) => x + z * CHUNK_SIZE + y * CHUNK_SIZE * CHUNK_SIZE;
+    for (const seed of [18473, 991, 7781]) {
+        const generator = new TerrainGenerator(seed, CONFIG);
+        for (const [cx, cz] of [[0, 0], [1, 0], [0, 1], [-1, -1]]) {
+            const chunk = { cx, cz, maxY: 0, data: new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT) };
+            generator.fill(chunk);
+            for (let y = 3; y < 42; y++) {
+                for (let z = 1; z < CHUNK_SIZE - 1; z++) {
+                    for (let x = 1; x < CHUNK_SIZE - 1; x++) {
+                        const i = at(chunk.data, x, y, z);
+                        if (chunk.data[i] !== ID.STONE && chunk.data[i] !== ID.COAL_ORE
+                            && chunk.data[i] !== ID.COPPER_ORE && chunk.data[i] !== ID.IRON_ORE
+                            && chunk.data[i] !== ID.GOLD_ORE && chunk.data[i] !== ID.DIAMOND_ORE) continue;
+                        assert.ok(
+                            chunk.data[i - 1] !== 0 || chunk.data[i + 1] !== 0
+                            || chunk.data[i - CHUNK_SIZE] !== 0 || chunk.data[i + CHUNK_SIZE] !== 0
+                            || chunk.data[i - CHUNK_SIZE * CHUNK_SIZE] !== 0
+                            || chunk.data[i + CHUNK_SIZE * CHUNK_SIZE] !== 0,
+                            `bloco isolado na seed=${seed}, chunk=${cx},${cz}, pos=${x},${y},${z}`,
+                        );
+                    }
+                }
+            }
+        }
+    }
 });
