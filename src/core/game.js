@@ -4,7 +4,7 @@ import { createFirstPersonBody } from '../player/player-first-person-body.js';
 import { openDatabase as dbOpen, storeRequest as dbRun } from '../../world-storage.js';
 import { clamp01, hash2, mulberry32, Noise2D, smoothstep } from '../../world-math.js';
 import {
-    ATLAS_UV_PAD_PX, BLOCKS, FUEL, ID, ITEMS, atlasUV, matchRecipe, RECIPES, SMELT, TILE_PX,
+    ATLAS_UV_PAD_PX, BLOCKS, CAVE_MUSHROOM_LIGHT, FUEL, ID, ITEMS, atlasUV, matchRecipe, RECIPES, SMELT, TILE_PX,
 } from '../world/world-catalog.js';
 import { findSpawn, TerrainGenerator } from '../../world-terrain.js';
 import { createTerrainWorkerSource } from '../../world-terrain-worker.js';
@@ -174,6 +174,11 @@ import {
     TALL_GRASS_VARIANTS, createTallGrassGeometry, createTallGrassMaterial, tallGrassTextureUrl, configureTallGrassLighting, updateTallGrassLighting,
 } from '../../world-tall-grass.js';
 import { gammaForBrightness, installBrightnessToneMapping } from '../../world-brightness.js';
+import {
+    CAVE_SPIRE_VARIANTS, canPlantGlowMushroom, caveSpireVariantAt, glowMushroomVariantAt, isCaveFeatureBlock,
+    supportsGlowMushroom,
+} from '../world/world-cave-features.js';
+import { createCaveFeatureAssets } from '../world/world-cave-features-render.js';
 
 async function loadThreeModules() {
     // A cópia em vendor/ evita depender de CDN (funciona offline e garante a
@@ -374,6 +379,17 @@ class World {
         const atlas = createAtlasTexture();
         suffocationTextures.bake(atlas.image);
         this.material = new THREE.MeshLambertMaterial({ map: atlas });
+        // Decoração subterrânea (estalactites, estalagmites e cogumelos). Uma
+        // geometria de espira — a estalactite é a mesma malha girada 180° — e uma
+        // geometria por cor de chapéu, todas no atlas do terreno. Entra no
+        // `InstancedBlockManager`: um draw call por tipo, swap-and-pop na quebra.
+        this.caveFeatureAssets = createCaveFeatureAssets(THREE, atlas, {
+            mushroomLight: CAVE_MUSHROOM_LIGHT,
+        });
+        // As variações de comprimento/cor são sortidas da seed das cavernas: é a
+        // mesma que o gerador usou para reservar o vão livre, então o que se vê
+        // tem exatamente a altura que foi descontada do pé-direito.
+        this.caveSeed = this.generator?.caves?.seed ?? seed;
         this.gravity = createFallingBlocksSystem({
             THREE, BLOCKS, ID, WORLD_HEIGHT, buildCubeGeo, material: this.material,
             playSound: (name, opts) => audio.play(name, opts),
@@ -767,6 +783,10 @@ class World {
             this.rain?.ceilings.invalidate(x, z);
             if (type === ID.TALL_GRASS) chunk.tallGrassCount++;
             else if (oldType === ID.TALL_GRASS) chunk.tallGrassCount--;
+            // Decoração de caverna: o contador deixa `refreshChunkDecorations`
+            // pular a varredura inteira quando o chunk não tem nenhuma.
+            if (isCaveFeatureBlock(type, ID)) chunk.caveFeatureCount = (chunk.caveFeatureCount ?? 0) + 1;
+            else if (isCaveFeatureBlock(oldType, ID)) chunk.caveFeatureCount = (chunk.caveFeatureCount ?? 0) - 1;
         }
         // Blocos com frente **e** a cama guardam a direção: a cama não tem face
         // frontal, mas gira inteira — sem isto as duas metades voltavam para o
@@ -928,9 +948,14 @@ class World {
             }
         }
         // Vale também para o worker: conta uma vez, já com as edições do save.
+        // Uma passada só para o capim e para a decoração de caverna — os dois
+        // contadores existem para a varredura de instâncias ser pulada à toa.
         chunk.tallGrassCount = 0;
-        for (let i = chunk.data.indexOf(ID.TALL_GRASS); i !== -1; i = chunk.data.indexOf(ID.TALL_GRASS, i + 1)) {
-            chunk.tallGrassCount++;
+        chunk.caveFeatureCount = 0;
+        for (let i = 0; i < chunk.data.length; i++) {
+            const counted = chunk.data[i];
+            if (counted === ID.TALL_GRASS) chunk.tallGrassCount++;
+            else if (isCaveFeatureBlock(counted, ID)) chunk.caveFeatureCount++;
         }
         this.blockedDirtySize = -1;
         this.chunks.set(key, chunk);
@@ -1012,7 +1037,8 @@ class World {
         if (!this.decorations) return;
         const key = chunkKey(chunk.cx, chunk.cz);
         const previous = this.decorationsByChunk.get(key);
-        if (chunk.tallGrassCount === 0 && !previous?.length) return;
+        const caveFeatures = chunk.caveFeatureCount ?? 0;
+        if (chunk.tallGrassCount === 0 && caveFeatures === 0 && !previous?.length) return;
         for (const { type, id } of previous ?? []) {
             this.decorations.removeInstance(type, id);
         }
@@ -1020,11 +1046,25 @@ class World {
         const instanceIds = [];
         const batchX = floorDiv(chunk.cx, 4), batchZ = floorDiv(chunk.cz, 4);
         const ox = chunk.cx * CHUNK_SIZE, oz = chunk.cz * CHUNK_SIZE;
-        const scanTop = chunk.tallGrassCount === 0 ? -1 : chunk.maxY;
+        const scanTop = chunk.tallGrassCount === 0 && caveFeatures === 0 ? -1 : chunk.maxY;
         for (let y = 0; y <= scanTop; y++) {
             for (let lz = 0; lz < CHUNK_SIZE; lz++) {
                 for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-                    if (chunk.data[idx(lx, y, lz)] !== ID.TALL_GRASS) continue;
+                    const cellType = chunk.data[idx(lx, y, lz)];
+                    // Estalactite, estalagmite e cogumelo vão para o lote
+                    // instanciado; o capim mantém o caminho dele logo abaixo.
+                    if (isCaveFeatureBlock(cellType, ID)) {
+                        if (!this.caveFeatureSupported(chunk, lx, y, lz, cellType)) {
+                            // Minerou a pedra que segurava a formação: ela vai
+                            // junto, em vez de ficar pendurada no vazio.
+                            this.setBlock(ox + lx, y, oz + lz, 0);
+                            continue;
+                        }
+                        const feature = this.addCaveFeatureInstance(chunk, lx, y, lz, cellType, batchX, batchZ);
+                        if (feature) instanceIds.push(feature);
+                        continue;
+                    }
+                    if (cellType !== ID.TALL_GRASS) continue;
                     const wx = ox + lx, wz = oz + lz;
                     let supportY = y - 1;
                     const hasSolidSupport = level => {
@@ -1066,6 +1106,78 @@ class World {
             if (this.decorations.hasType(type)) this.decorations.computeBounds(type);
         }
         this.decorationsByChunk.set(key, instanceIds);
+    }
+
+    /**
+     * A formação ainda tem onde se segurar?
+     *
+     * Estalactite pendura do teto, estalagmite e cogumelo apoiam no chão. Quando
+     * o jogador minera a pedra, a decoração não pode ficar flutuando no vazio —
+     * o mesmo critério que o capim usa para se remover.
+     */
+    caveFeatureSupported(chunk, lx, y, lz, type) {
+        const supportY = type === ID.STALACTITE ? y + 1 : y - 1;
+        if (supportY < 0 || supportY >= WORLD_HEIGHT) return false;
+        const support = chunk.data[idx(lx, supportY, lz)];
+        if (support === 0) return false;
+        if (type === ID.GLOW_MUSHROOM) return supportsGlowMushroom(support, ID);
+        return BLOCKS[support]?.solid !== false;
+    }
+
+    /**
+     * Uma instância de decoração de caverna no lote instanciado.
+     *
+     * Estalactite e estalagmite compartilham a **mesma** malha: a primeira é a
+     * segunda girada 180° em X e pendurada no teto. O comprimento entra como
+     * escala em Y, então as três variações de tamanho não custam geometria nem
+     * material — custam um número na matriz. Um draw call por tipo e por lote de
+     * 4×4 chunks, exatamente como o capim.
+     */
+    addCaveFeatureInstance(chunk, lx, y, lz, type, batchX, batchZ) {
+        const assets = this.caveFeatureAssets;
+        if (!assets || !this.decorations) return null;
+        const wx = chunk.cx * CHUNK_SIZE + lx, wz = chunk.cz * CHUNK_SIZE + lz;
+        const cell = idx(lx, y, lz);
+        // instanceColor empacota a luz da célula como o capim faz: R = céu/15,
+        // G = luz de bloco/15. O shader dos materiais converte em brilho — na
+        // caverna o céu é zero e quem segura a visibilidade é a tocha.
+        const light = [(chunk.skyLight?.[cell] ?? 0) / 15, (chunk.blockLight?.[cell] ?? 0) / 15, 1];
+        const seed = this.caveSeed;
+        if (type === ID.GLOW_MUSHROOM) {
+            const variant = glowMushroomVariantAt(wx, y, wz, seed);
+            const batch = `cave-mushroom-${variant}@${batchX},${batchZ}`;
+            if (!this.decorations.hasType(batch)) {
+                this.decorations.registerType(batch, assets.geometries.mushroom[variant],
+                    assets.materials.mushroom[variant], { maxCapacity: 256 });
+            }
+            // Giro e escala sortidos da seed: o aglomerado não parece carimbo.
+            const rotation = hash2(wz, wx, seed + 941) * Math.PI * 2;
+            const scale = 0.86 + hash2(wx, wz, seed + 947) * 0.28;
+            const id = this.decorations.addInstance(batch, [wx + 0.5, y, wz + 0.5],
+                [0, rotation, 0], scale, light);
+            return { type: batch, id };
+        }
+        const hanging = type === ID.STALACTITE;
+        const batch = `cave-spire@${batchX},${batchZ}`;
+        if (!this.decorations.hasType(batch)) {
+            this.decorations.registerType(batch, assets.geometries.spire, assets.materials.stone,
+                { maxCapacity: 256 });
+        }
+        // A mesma variação que o gerador usou para reservar o vão livre.
+        const variant = caveSpireVariantAt(wx, y, wz, hanging ? seed + 7 : seed);
+        const rotation = [hanging ? Math.PI : 0, hash2(wz, wx, seed + 953) * Math.PI * 2, 0];
+        const id = this.decorations.addInstance(batch,
+            [wx + 0.5, hanging ? y + 1 : y, wz + 0.5], rotation,
+            [1, CAVE_SPIRE_VARIANTS[variant].height, 1], light);
+        return { type: batch, id };
+    }
+
+    /** Luz do céu numa célula do mundo (0 se o chunk não está carregado). */
+    skyLightAt(x, y, z) {
+        if (y < 0 || y >= WORLD_HEIGHT) return 0;
+        const chunk = this.getChunk(floorDiv(x, CHUNK_SIZE), floorDiv(z, CHUNK_SIZE));
+        if (!chunk) return 0;
+        return chunk.skyLight[idx(x - chunk.cx * CHUNK_SIZE, y, z - chunk.cz * CHUNK_SIZE)];
     }
 
     rebuildGenQueue(pcx, pcz) {
@@ -5683,6 +5795,19 @@ async function init() {
 
         // Se a posição para colocar o bloco contiver água, o bloco irá substituí-la normalmente!
         const blockAtTarget = world.getBlock(px, py, pz);
+        if (type === ID.GLOW_MUSHROOM) {
+            // Replantio: o cogumelo é criatura de caverna. Pega em pedra ou terra
+            // (grama, pedregulho e cascalho contam) e só no escuro — com luz do
+            // céu ele não vinga, então ninguém ilumina o jardim com ele.
+            if (!canPlantGlowMushroom({
+                support: world.getBlock(px, py - 1, pz),
+                skyLight: world.skyLightAt(px, py, pz),
+                below: WaterSystem.isBlock(blockAtTarget) ? 0 : blockAtTarget,
+            }, ID)) {
+                showToast('O cogumelo precisa de pedra ou terra, no escuro');
+                return;
+            }
+        }
         if (blockAtTarget !== 0 && !WaterSystem.isBlock(blockAtTarget) && BLOCKS[blockAtTarget]?.solid !== false) return;
 
         if (intersectsPlayer(px, py, pz)) return;

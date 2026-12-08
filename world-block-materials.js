@@ -11,10 +11,14 @@ const assign = (material, ids) => {
     for (const id of ids) MATERIAL_BY_BLOCK.set(id, material);
 };
 
-assign('grass', [ID.GRASS, ID.TALL_GRASS, ID.LEAVES]);
+// Cogumelo é macio e orgânico como a folhagem: passo abafado e quebra suave.
+assign('grass', [ID.GRASS, ID.TALL_GRASS, ID.LEAVES, ID.GLOW_MUSHROOM]);
 assign('dirt', [ID.DIRT]);
 assign('stone', [ID.STONE, ID.COBBLE, ID.FURNACE, ID.MOFIM_LANTERN,
-    ID.COAL_ORE, ID.IRON_ORE, ID.GOLD_ORE, ID.DIAMOND_ORE, ID.COPPER_ORE]);
+    ID.COAL_ORE, ID.IRON_ORE, ID.GOLD_ORE, ID.DIAMOND_ORE, ID.COPPER_ORE,
+    // Estalactite e estalagmite são a mesma rocha da caverna, afilada: quebram
+    // com o baque seco e mineral da pedra (e as partículas saem da pedra).
+    ID.STALACTITE, ID.STALAGMITE]);
 assign('wood', [ID.LOG, ID.PLANKS, ID.CRAFTING_TABLE, ID.CHEST,
     ID.WOOD_DOOR_BOTTOM, ID.WOOD_DOOR_TOP,
     ID.WOOD_DOOR_BOTTOM_OPEN, ID.WOOD_DOOR_TOP_OPEN]);

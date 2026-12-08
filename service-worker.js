@@ -25,7 +25,7 @@
 // versões antigas do cache.
 
 const CACHE_PREFIX = 'voxel-sandbox';
-const CACHE_VERSION = 'v61';
+const CACHE_VERSION = 'v62';
 const CACHE_NAME = `${CACHE_PREFIX}-${CACHE_VERSION}`;
 const OFFLINE_DOCUMENT = './index.html';
 const TOOLS_PATH = new URL('./tools/', self.location).pathname;
@@ -53,6 +53,10 @@ const MINIMUM_SHELL = [
     './src/world/world-mesher.js',
     './src/world/world-mesher-render.js',
     './src/world/world-sand-bits.js',
+    // Decoração das cavernas: o módulo puro entra no grafo do worker de
+    // terreno (via world-terrain.js) e o de render, no do game.js.
+    './src/world/world-cave-features.js',
+    './src/world/world-cave-features-render.js',
     './world-save-worker.js',
     './world-terrain-worker.js',
     // Workers não herdam o importmap. Guarde os URLs sem query de todo
