@@ -63,7 +63,7 @@ export function callZombieHorde(population,caller,x,y,z) {
         if(other===caller||other.state.dying||!other.ai||other.ai.mode!=='patrolling')continue;
         const o=other.state;
         if(Math.hypot(o.x-s.x,o.y-s.y,o.z-s.z)>ZOMBIE_HORDE_RADIUS)continue;
-        setGoal(other.ai,x,y,z,'horde',o.time);count++;
+        setGoal(other.ai,x,y,z,'horde',o.time);other.ai.nextHorde=Math.max(other.ai.nextHorde,o.time+5);count++;
     }
     return count;
 }
