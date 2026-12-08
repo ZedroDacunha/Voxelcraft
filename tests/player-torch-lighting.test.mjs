@@ -8,7 +8,7 @@ import { createPlayerArmor } from '../src/player/player-armor.js';
 import { createFirstPersonArms } from '../src/player/player-first-person-arms.js';
 import { rigLocomotion } from '../src/player/player-locomotion.js';
 import { ID } from '../world-catalog.js';
-import { createHeldPointLight, updateHeldPointLight } from '../world-point-lights.js';
+import { createHeldPointLight, updateHeldPointLight, heldLightFor, heldLightIntensity, HELD_LIGHT_WARMTH } from '../world-point-lights.js';
 import { configureTorchFlicker } from '../world-lighting-effects.js';
 
 test('amostragem nos olhos, torso e pés mantém luz artificial à noite, suave entre voxels',()=>{
@@ -78,4 +78,23 @@ test('item com material de terreno não herda atributos de chunk nem duplica a f
     assert.equal(shader.uniforms.uTorchTime,undefined);
     assert.ok(shader.uniforms.uVoxelObjectLight);
     lighting.clearHeld();mesh.geometry.dispose();terrain.map.dispose();terrain.dispose();
+});
+
+test('o braço de primeira pessoa recebe o tremor da chama sem saturar',()=>{
+    // Antes a candela (~1,05) vezes 0,66 já encostava no teto de 0,78 no pico do
+    // tremor: a manga congelava saturada. Agora o calor é a razão sobre o pico
+    // teórico dos itens, então o tremor atravessa e o teto nunca é atingido.
+    const lighting=createPlayerLighting(THREE);
+    const spec=heldLightFor(ID.TORCH);
+    let lo=Infinity,hi=-Infinity;
+    for(let i=0;i<2000;i++){
+        lighting.update({sky:0,block:0},heldLightIntensity(spec,i*0.005));
+        lo=Math.min(lo,lighting.uniform.value.y);hi=Math.max(hi,lighting.uniform.value.y);
+    }
+    assert.ok(lo>0.5,`a mão nunca apaga no breu (${lo.toFixed(3)})`);
+    assert.ok(hi<=HELD_LIGHT_WARMTH.max+1e-12,`e nunca satura no teto (${hi.toFixed(3)} de ${HELD_LIGHT_WARMTH.max})`);
+    assert.ok(hi-lo>0.02,`o tremor chega à manga e ao item (${(hi-lo).toFixed(3)})`);
+    lighting.update({sky:0,block:0},0);
+    assert.equal(lighting.uniform.value.y,0,'guardada a tocha, o calor some');
+    lighting.dispose();
 });

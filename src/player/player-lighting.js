@@ -1,4 +1,5 @@
 import { configureVoxelObjectLighting, setVoxelObjectLight, voxelObjectMaterial, syncVoxelMaterialMap } from '../../world-lighting-effects.js';
+import { heldLightWarmth } from '../../world-point-lights.js';
 
 /** Materiais do avatar são exclusivos do jogador e compartilhados com as
  * cópias da manga/armadura em primeira pessoa. Itens usam cópias isoladas,
@@ -51,9 +52,11 @@ export function createPlayerLighting(THREE) {
         first?.traverse(collect);third?.traverse(collect);
     }
     function update(light, heldIntensity=0){
-        // A contribuição direta da mão reaproveita a intensidade tremulante
-        // da PointLight real; não soma energia ilimitadamente.
-        const held=Math.min(0.78,Math.max(0,heldIntensity)*0.66);
+        // A contribuição direta da mão reaproveita a candela tremulante da
+        // PointLight real, normalizada pelo pico dos itens que iluminam: não
+        // soma energia ilimitadamente e não encosta no teto (o tremor do braço,
+        // da manga e do item continua visível em vez de congelar saturado).
+        const held=heldLightWarmth(heldIntensity);
         composed.sky=light.sky;
         composed.block=1-(1-light.block)*(1-held);
         setVoxelObjectLight(uniform,composed);
