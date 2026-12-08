@@ -229,13 +229,14 @@ export function updateZombiePopulation({
         if(!a)continue;
         const inCone=eligible&&!s.dying&&!s.jump&&!s.knock&&withinZombieVision(s,target.x,target.y,target.z,range);
         const cacheValid=isLosCacheValid(now,a.losUntil,a.losRevision,sightRevision,
-            a.losX,a.losY,a.losZ,target.x,target.y,target.z);
+            a.losX,a.losY,a.losZ,target.x,target.y,target.z,
+            a.losFromX,a.losFromY,a.losFromZ,s.x,s.y,s.z);
         if(!inCone)a.visible=false;
         else if(cacheValid)a.visible=a.losVisible;
         else if(tryConsumeSensorBudget('normal','los')) {
             a.visible=canSee(zombie,target,now,sightRevision);
             a.losVisible=a.visible;a.losX=target.x;a.losY=target.y;a.losZ=target.z;
-            a.losRevision=sightRevision;a.losUntil=now+210;
+            a.losRevision=sightRevision;a.losFromX=s.x;a.losFromY=s.y;a.losFromZ=s.z;a.losUntil=now+210;
         } else a.visible=false;
         if(a.visible)count++;
     }
