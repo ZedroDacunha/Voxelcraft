@@ -20,7 +20,7 @@ export function tryConsumeSensorBudget(priority = 'normal', kind = 'los') {
     if (kind !== 'los' && kind !== 'volume') return false;
     const limit = AI_SENSOR_BUDGET[kind];
     const used = kind === 'los' ? losUsed : volumeUsed;
-    const reserve = priority === 'critical' ? 0 : priority === 'high' ? Math.ceil(limit * .25) : 0;
+    const reserve = priority === 'critical' ? 0 : priority === 'high' ? Math.ceil(limit * .10) : Math.ceil(limit * .25);
     if (used >= limit - reserve) return false;
     if (kind === 'los') losUsed++;
     else volumeUsed++;
