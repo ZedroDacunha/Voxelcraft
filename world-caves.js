@@ -148,7 +148,10 @@ export function visitCavePruneNeighbor(index, nx, ny, nz, data, visited, queue, 
         if (type !== ID.WATER) state.anchored = true;
         return;
     }
-    if (visited[index]) return;
+    if (visited[index]) {
+        if (visited[index] === 2) state.anchored = true;
+        return;
+    }
     visited[index] = 1;
     queue[state.tail++] = index;
     if (state.tail >= MAX_COMPONENT_CHECK) state.anchored = true;
@@ -207,6 +210,11 @@ export function pruneFloatingCaveRocks(chunk, terrain) {
                 }
                 if (!anchored && tail < MAX_COMPONENT_CHECK && allExposed) {
                     for (let n = 0; n < tail; n++) data[queue[n]] = 0;
+                } else {
+                    // Propaga o estado ancorado aos voxels já enfileirados. Uma
+                    // busca posterior que alcance qualquer um deles também será
+                    // preservada, sem precisar percorrer a componente inteira.
+                    for (let n = 0; n < tail; n++) visited[queue[n]] = 2;
                 }
             }
         }
