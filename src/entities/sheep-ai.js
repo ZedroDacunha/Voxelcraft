@@ -1,13 +1,15 @@
 // Percepção e decisões locais. Nenhum vetor/array criado durante uma sondagem.
-export const AI_SCAN_MIN = .35;
-export const AI_SCAN_MAX = .50;
+export const AI_SCAN_MIN = .45;
+export const AI_SCAN_MAX = .65;
+export const AI_PREDATOR_SCAN_MIN = .25;
+export const AI_PREDATOR_SCAN_MAX = .35;
 export const AI_SEPARATION = 1.4;
 export const AI_LEADER_DISTANCE = 18;
 export const AI_PREDATOR_RADIUS = 9;
 export const AI_NIGHT = .25;
 export const AI_RAIN = .3;
 export function createSheepAI(id, at) {
-    return { nextScan: at + (id % 11) * .037, mode: '', goalX: 0, goalZ: 0,
+    return { nextScan: at + (id % 11) * .053, nextPredatorScan: at + (id % 7) * .041, mode: '', goalX: 0, goalZ: 0, sharedGoalX: 0, sharedGoalZ: 0, sharedMode: '', sharedUntil: 0,
         deadline: 0, fleeAt: Infinity, threat: { x: 0, z: 0 }, alarmUntil: 0,
         recentlyGrazedCoords: new Int32Array(18), memoryCount: 0, memoryNext: 0,
         steer: 0, steerUntil: 0, steerTargetX: NaN, steerTargetZ: NaN,
@@ -72,6 +74,15 @@ export function coveredAt(system,x,y,z,blocks,ids) {
         if(type===ids.LEAVES||system.isGround(type)&&!liquid(type,blocks))return true;
     }
     return false;
+}
+export function shareHerdGoal(leaderAI, followerAI, at) {
+    if (!leaderAI || !followerAI || leaderAI.sharedUntil <= at ||
+        (leaderAI.sharedMode !== 'forage' && leaderAI.sharedMode !== 'shelter')) return false;
+    followerAI.mode = leaderAI.sharedMode;
+    followerAI.goalX = leaderAI.sharedGoalX;
+    followerAI.goalZ = leaderAI.sharedGoalZ;
+    followerAI.deadline = leaderAI.deadline;
+    return true;
 }
 // Apenas líderes exploram. Destino escrito no objeto AI já alocado.
 export function findResource(system,e,mode,blocks,ids,skyLight=null) {

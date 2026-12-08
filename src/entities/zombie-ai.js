@@ -11,6 +11,7 @@ export function createZombieAI(id) {
     return {id,mode:'patrolling',source:'',goalX:0,goalY:0,goalZ:0,until:0,searchUntil:0,
         nextScan:(id%11)*.031,nextSound:0,nextRun:0,nextHorde:0,nextBurn:0,nextDoor:0,nextHunt:0,
         visible:false,burning:false,move:false,knocking:false,doorPhase:-1,
+        losUntil:0,losVisible:false,losX:0,losY:0,losZ:0,losFromX:0,losFromY:0,losFromZ:0,losRevision:-1,nextShadeScan:(id%13)*.061,
         door:{x:0,y:0,z:0},impactX:0,impactZ:0,impactAxis:0,prey:null,seen:false,
         heading:0,steerUntil:0,navX:NaN,navZ:NaN,flankX:0,flankZ:0,
         direction:{x:0,z:0},jumpPlan:{from:{x:0,y:0,z:0},to:{x:0,y:0,z:0},time:0,descending:false},queue:new Int16Array(CELLS),parents:new Int16Array(CELLS),
@@ -62,7 +63,7 @@ export function callZombieHorde(population,caller,x,y,z) {
         if(other===caller||other.state.dying||!other.ai||other.ai.mode!=='patrolling')continue;
         const o=other.state;
         if(Math.hypot(o.x-s.x,o.y-s.y,o.z-s.z)>ZOMBIE_HORDE_RADIUS)continue;
-        setGoal(other.ai,x,y,z,'horde',o.time);count++;
+        setGoal(other.ai,x,y,z,'horde',o.time);other.ai.nextHorde=Math.max(other.ai.nextHorde,o.time+5);count++;
     }
     return count;
 }

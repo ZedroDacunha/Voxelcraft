@@ -36,10 +36,11 @@ import { getSheepFaceTexture } from './src/textures/sheep-face-textures.js';
 import { getSheepLegTexture } from './src/textures/sheep-leg-textures.js';
 import { groundDustKind } from './world-creature-dust.js';
 import { ID as CATALOG_ID } from './world-catalog.js';
+import { tryConsumeSensorBudget } from './src/entities/ai-sensor-budget.js';
 import { createSheepAI, rememberGrazed, localFootY, safeDirection, safeHeading,
     coveredAt, findResource, nearestPredator, predatorAlert, advancePredator,
-    nearestAdult, electLeader, separatedHeading, AI_SCAN_MIN, AI_SCAN_MAX,
-    AI_NIGHT, AI_RAIN } from './src/entities/sheep-ai.js';
+    nearestAdult, electLeader, shareHerdGoal, separatedHeading, AI_SCAN_MIN, AI_SCAN_MAX,
+    AI_NIGHT, AI_RAIN, AI_PREDATOR_SCAN_MIN, AI_PREDATOR_SCAN_MAX } from './src/entities/sheep-ai.js';
 
 /** Quantas ovelhas cabem no mundo ao mesmo tempo. */
 export const SHEEP_LIMIT = 6;
@@ -1608,15 +1609,18 @@ export function createSheepSystemClass({
             if(!ai)return;
             advancePredator(e,at,SHEEP_FLEE_TIME);
             if(at>=e.fleeUntil)ai.panic=false;
-            if(at<ai.nextScan)return;
-            ai.nextScan=at+AI_SCAN_MIN+hash2(e.id,Math.floor(at*10),913)*(AI_SCAN_MAX-AI_SCAN_MIN);
-            const predator=nearestPredator(e,zombies,SHEEP_VIEW_MIN_DOT);
-            if(predator&&predatorAlert(this,e,at,predator,SHEEP_SCARE_SPREAD,
+            if(at>=ai.nextPredatorScan&&tryConsumeSensorBudget('normal','volume')) {
+                ai.nextPredatorScan=at+AI_PREDATOR_SCAN_MIN+hash2(e.id,Math.floor(at*10),917)*(AI_PREDATOR_SCAN_MAX-AI_PREDATOR_SCAN_MIN);
+                const predator=nearestPredator(e,zombies,SHEEP_VIEW_MIN_DOT);
+                if(predator&&predatorAlert(this,e,at,predator,SHEEP_SCARE_SPREAD,
                 SHEEP_CONTAGION_DELAY_MIN,SHEEP_CONTAGION_DELAY_MAX,hash2)) {
                 cancelSheepInterest(e);
                 e.lastBleatAt=at;
-                onBleat?.({reason:'alert',distance:distanceToPlayer,entity:e});
+                    onBleat?.({reason:'alert',distance:distanceToPlayer,entity:e});
+                }
             }
+            if(at<ai.nextScan||!tryConsumeSensorBudget('normal','volume'))return;
+            ai.nextScan=at+AI_SCAN_MIN+hash2(e.id,Math.floor(at*10),913)*(AI_SCAN_MAX-AI_SCAN_MIN);
             const leader=this.herdLeaderOf(e);
             ai.night=day<AI_NIGHT;ai.rain=rainIntensity>AI_RAIN;
             if(at<e.fleeUntil||at<e.alertUntil||e.curious||e.grazeT!==null)return;
@@ -1626,6 +1630,10 @@ export function createSheepSystemClass({
             }
             if(e.isBaby)return;
             if(leader) {
+                const shared=leader.ai;
+                if(shareHerdGoal(shared,ai,at)) {
+                    e.targetX=ai.goalX;e.targetZ=ai.goalZ;e.turnAt=Math.max(e.turnAt,at+1);
+                }
                 if(ai.rain&&leader.ai?.mode==='shelter') {
                     if(ai.mode!=='follow')e.turnAt=Math.min(e.turnAt,at+(e.id%5)*.09);
                     ai.mode='follow';
@@ -1639,6 +1647,7 @@ export function createSheepSystemClass({
                 }
                 if(findResource(this,e,'shelter',BLOCKS,ID,skyLight)) {
                     ai.mode='shelter';e.targetX=ai.goalX;e.targetZ=ai.goalZ;e.turnAt=at+1;
+                    ai.sharedMode='shelter';ai.sharedGoalX=ai.goalX;ai.sharedGoalZ=ai.goalZ;ai.sharedUntil=at+8;
                     return;
                 }
             }
@@ -1648,6 +1657,7 @@ export function createSheepSystemClass({
             if(this.world.getBlock(gx,Math.floor(e.y)-1,gz)===ID.GRASS)return;
             if(findResource(this,e,'forage',BLOCKS,ID,skyLight)) {
                 ai.mode='forage';ai.deadline=at+16;e.targetX=ai.goalX;e.targetZ=ai.goalZ;e.turnAt=ai.deadline;
+                ai.sharedMode='forage';ai.sharedGoalX=ai.goalX;ai.sharedGoalZ=ai.goalZ;ai.sharedUntil=at+8;
             }
         }
 

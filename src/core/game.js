@@ -1,3 +1,4 @@
+import { beginAiSensorFrame } from '../entities/ai-sensor-budget.js';
 import { createFirstPersonBody } from '../player/player-first-person-body.js';
 
 import { openDatabase as dbOpen, storeRequest as dbRun } from '../../world-storage.js';
@@ -6046,6 +6047,7 @@ function animate() {
         // de 1). Mansa, mas desconfiada: o jogador chegando rápido (e não
         // agachado) faz o bando parar e encarar.
         sheepFrame.day=worldSky.day;sheepFrame.heldItemId=inventory.slots[selectedSlot]?.id??0;
+        beginAiSensorFrame(Math.floor(now));
         sheepFrame.rainIntensity=world.rain?.weather.intensity??0;
         sheepFrame.zombies=zombiePopulation?.entities??null;
         sheepSystem.update(dt,mobFramePlayer,true,sheepFrame);
