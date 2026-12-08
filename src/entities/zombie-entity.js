@@ -1,5 +1,5 @@
 import { collidesAABB, stepOutOfOverlap, isHeadSuffocating, advanceSuffocation } from '../player/player-physics.js';
-import { beginAiSensorFrame, tryConsumeSensorBudget } from './ai-sensor-budget.js';
+import { beginAiSensorFrame, tryConsumeSensorBudget, isLosCacheValid } from './ai-sensor-budget.js';
 // Sistema de zumbis — integração com o jogo.
 //
 // A **lógica do zumbi** (modelo 3D, deteção/visão, perseguição, navegação,
@@ -228,8 +228,8 @@ export function updateZombiePopulation({
         const s=zombie.state,a=zombie.ai;
         if(!a)continue;
         const inCone=eligible&&!s.dying&&!s.jump&&!s.knock&&withinZombieVision(s,target.x,target.y,target.z,range);
-        const cacheValid=now<a.losUntil&&a.losRevision===sightRevision&&
-            Math.abs(a.losX-target.x)<.35&&Math.abs(a.losY-target.y)<.35&&Math.abs(a.losZ-target.z)<.35;
+        const cacheValid=isLosCacheValid(now,a.losUntil,a.losRevision,sightRevision,
+            a.losX,a.losY,a.losZ,target.x,target.y,target.z);
         if(!inCone)a.visible=false;
         else if(cacheValid)a.visible=a.losVisible;
         else if(tryConsumeSensorBudget('normal','los')) {
