@@ -11,6 +11,9 @@ export class CaveGenerator {
         this.config = config;
         this.tunnelA = new Noise3D(this.seed + 5021);
         this.tunnelB = new Noise3D(this.seed + 6073);
+        const volume = config.CHUNK_SIZE * config.CHUNK_SIZE * config.WORLD_HEIGHT;
+        this.pruneVisited = new Uint8Array(volume);
+        this.pruneQueue = new Int32Array(volume);
     }
     isTunnel(wx, y, wz, entrance = false, surfaceDepth = 0) {
         const frequency = 0.052;
@@ -84,6 +87,7 @@ export function carveCavesForChunk(chunk, terrain, heights = null, waterTops = n
         }
     }
     pruneUnsupportedCaveOres(chunk, terrain.config);
+    pruneFloatingCaveRocks(chunk, terrain);
 }
 
 /** Remove minério sem apoio junto ao vazio, mantendo minério exposto apoiado. */
@@ -113,6 +117,76 @@ export function pruneUnsupportedCaveOres(chunk, config) {
                 count(data[i - plane]);
                 count(data[i + plane]);
                 if (air > 0 && solid < 2) data[i] = ID.STONE;
+            }
+        }
+    }
+}
+
+
+/**
+ * Remove pequenos componentes de pedra/minério completamente expostos ao vazio
+ * da caverna. Componentes que alcançam 10 voxels ou a borda do chunk são
+ * preservados: a borda funciona como halo conservador para não cortar pilares
+ * e arcos que continuam no chunk vizinho.
+ */
+export function pruneFloatingCaveRocks(chunk, terrain) {
+    const { CHUNK_SIZE, WORLD_HEIGHT, ID } = terrain.config;
+    const caves = terrain.caves;
+    const data = chunk.data;
+    const plane = CHUNK_SIZE * CHUNK_SIZE;
+    const visited = caves.pruneVisited;
+    const queue = caves.pruneQueue;
+    const limit = 10;
+    visited.fill(0);
+
+    const isRock = type => type === ID.STONE
+        || type === ID.COAL_ORE || type === ID.COPPER_ORE || type === ID.IRON_ORE
+        || type === ID.GOLD_ORE || type === ID.DIAMOND_ORE;
+
+    for (let y = 3; y < WORLD_HEIGHT - 1; y++) {
+        for (let z = 0; z < CHUNK_SIZE; z++) {
+            for (let x = 0; x < CHUNK_SIZE; x++) {
+                const start = x + z * CHUNK_SIZE + y * plane;
+                if (visited[start] || !isRock(data[start])) continue;
+
+                let head = 0, tail = 0, anchored = false, allExposed = true;
+                queue[tail++] = start;
+                visited[start] = 1;
+                while (head < tail && tail < limit && !anchored) {
+                    const index = queue[head++];
+                    const py = Math.floor(index / plane);
+                    const rem = index - py * plane;
+                    const pz = Math.floor(rem / CHUNK_SIZE);
+                    const px = rem - pz * CHUNK_SIZE;
+                    if (px === 0 || px === CHUNK_SIZE - 1 || pz === 0 || pz === CHUNK_SIZE - 1) {
+                        anchored = true;
+                        break;
+                    }
+                    let exposed = false;
+                    const neighbors = [index - 1, index + 1, index - CHUNK_SIZE,
+                        index + CHUNK_SIZE, index - plane, index + plane];
+                    for (let n = 0; n < 6; n++) {
+                        const ni = neighbors[n];
+                        const nx = n === 0 ? px - 1 : n === 1 ? px + 1 : px;
+                        const ny = n === 4 ? py - 1 : n === 5 ? py + 1 : py;
+                        const nz = n === 2 ? pz - 1 : n === 3 ? pz + 1 : pz;
+                        if (ny <= 2 || ny >= WORLD_HEIGHT) { anchored = true; continue; }
+                        if (nx < 0 || nx >= CHUNK_SIZE || nz < 0 || nz >= CHUNK_SIZE) {
+                            anchored = true;
+                            continue;
+                        }
+                        const type = data[ni];
+                        if (type === 0) { exposed = true; continue; }
+                        if (!isRock(type) || visited[ni]) continue;
+                        visited[ni] = 1;
+                        queue[tail++] = ni;
+                        if (tail >= limit) { anchored = true; break; }
+                    }
+                    if (!exposed) allExposed = false;
+                }
+                if (!anchored && tail < limit && allExposed) {
+                    for (let n = 0; n < tail; n++) data[queue[n]] = 0;
+                }
             }
         }
     }
