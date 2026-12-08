@@ -215,8 +215,8 @@ export function updateZombiePopulation({
     zombiePopulation:pop,eyeTarget,canSee,player,now,sightRevision,
     dead,creative,PLAYER_RADIUS,crouching=false,running=false,torch=false,light=15,sheep=null,
 },dt,day,spawn) {
-    if(!pop)return;
     beginAiSensorFrame(Math.floor(now));
+    if(!pop)return;
     pop.spawnOptions.spawn=spawn;pop.update(dt,player.pos,day,pop.spawnOptions);
     const target=eyeTarget.set(player.pos.x,player.pos.y+player.eye,player.pos.z);
     const eligible=!dead&&!creative;
