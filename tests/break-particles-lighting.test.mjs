@@ -1,58 +1,132 @@
 // Luz dinâmica das partículas de quebra e das lascas de batida.
 //
 // Estes testes travam o contrato de [[world-particle-lighting.js]] +
-// [[world-break-particles.js]]: os três canais separados (céu tintado pelo ciclo
-// do dia, luz artificial quente das tochas colocadas e a tocha segurada pela
-// distância), a reiluminação contínua em voo, o nascimento sem estilhaço preto e
-// o pool sem nenhuma alocação em regime.
+// [[world-break-particles.js]] e a regressão de
+// [[BUG-20261209-particulas-claras-caverna-fechada]]: o fragmento desenha com
+// `MeshBasicMaterial` (nenhuma luz da cena chega nele), então **toda** a luz é
+// calculada aqui — e ela tem de dar o mesmo número que a parede de onde o
+// fragmento saiu.
 //
-// Os números vêm de `PARTICLE_LIGHT_TUNING`, `HIT_CHIP_TUNING` e das funções
-// puras — nada decorado aqui. Dois cuidados de método:
-// - a luz injetada é a **mesma** função que o jogo injeta (`sampleVoxelLight` com
-//   um `read` de voxels), então o teste percorre o caminho real de amostragem;
+// Três cuidados de método:
+// - as luzes da cena vêm do **céu real do jogo** (`createWorldSkySystem`), não de
+//   números inventados: meio-dia, crepúsculo e noite são os valores que o
+//   terreno Lambert recebe naquele instante, com chuva e mergulho inclusive;
+// - a referência da parede é recalculada no teste a partir da fórmula do
+//   `world-mesher.js` (cujo piso/vão são lidos do fonte) e do `BRDF_Lambert` do
+//   three r160 — se o pool divergir, aparece;
 // - quando o assunto é a **tonalidade da luz**, o albedo é branco (a cor do
 //   material passa a ser exatamente o vetor de luz); quando o assunto é a
-//   paleta, compara-se com `baseColorAt`, a cor base pura que o pool guarda.
+//   paleta, compara-se com a cor base pura que o pool guarda.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from '../vendor/three/three.module.js';
 
-import { createBreakParticleSystem, HIT_CHIP_TUNING } from '../world-break-particles.js';
 import {
-    brightestExposedLight, heldTorchWarmthAt, PARTICLE_LIGHT_TUNING, particleLightInto,
+    chipPaletteFor, createBreakParticleSystem, HIT_CHIP_TUNING,
+} from '../world-break-particles.js';
+import {
+    brightestExposedLight, heldTorchWarmthAt, NEUTRAL_SCENE_LIGHTS,
+    PARTICLE_LIGHT_TUNING, particleLightInto, sceneAmbientInto,
 } from '../world-particle-lighting.js';
 import {
     TORCH_FLICKER, warmLightRGB, WARM_LIGHT_GLSL, WARM_LIGHT_WEIGHT,
 } from '../world-lighting-effects.js';
-import { skyDaylightAt, skyLightTintInto, skyTwilightAt } from '../world-sky.js';
+import { createWorldSkySystem } from '../world-sky.js';
 import { heldLightFor, heldLightIntensity } from '../world-point-lights.js';
-import { daylightForObjects, sampleVoxelLight } from '../src/world/world-lighting.js';
+import { sampleVoxelLight } from '../src/world/world-lighting.js';
+import { clamp01, mulberry32, smoothstep } from '../world-math.js';
 import { ID } from '../world-catalog.js';
 
 const ler = arquivo => readFileSync(new URL(`../${arquivo}`, import.meta.url), 'utf8');
 const luminancia = cor => 0.2126 * cor.r + 0.7152 * cor.g + 0.0722 * cor.b;
+/** `BRDF_Lambert` do three r160: `RECIPROCAL_PI * diffuseColor`. */
+const RECIPROCAL_PI = 1 / Math.PI;
 const TEMPO = 12.5;
 const PONTO = { x: 4.5, y: 7.0, z: 8.5 };
-const MEIO_DIA = 0.958;      // elevação do sol no zênite (a trajetória tem z = 0.3)
-const MEIA_NOITE = -0.958;
 const SOL_ESPEC = heldLightFor(ID.TORCH);
+/** Horas do dia do `world-clock.js`: 0,25 é o meio-dia, 0 o sol no horizonte. */
+const HORA = Object.freeze({ MANHA: 0.03, MEIO_DIA: 0.25, POENTE: 0.5, NOITE: 0.75 });
+
+// O piso e o vão do canal celeste não são deste arquivo: são os do mesher. Se
+// alguém mexer lá, a partícula tem de acompanhar — e este teste cobra.
+const [, PISO_MESHER, VAO_MESHER] = ler('src/world/world-mesher.js')
+    .match(/ao \* \(([\d.]+) \+ sky \* ([\d.]+)\)/);
+
+/** sRGB 0..1 → linear, pelo próprio three (nada de curva decorada aqui). */
+function srgbParaLinear(value) {
+    return new THREE.Color().setRGB(value, value, value, THREE.SRGBColorSpace).r;
+}
+
+/** 8 bits na tela: o que o jogador vê depois da codificação sRGB de saída. */
+function naTela(cor) {
+    return [cor.getHex() >> 16 & 255, cor.getHex() >> 8 & 255, cor.getHex() & 255];
+}
+
+/**
+ * O céu real do jogo numa hora do dia: devolve as luzes que o terreno recebe
+ * (`HemisphereLight` + `DirectionalLight`) e o estado do ciclo.
+ */
+function ceuReal(worldTime, { underwater = false, rainIntensity = 0 } = {}) {
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.Fog(0, 1, 100);
+    scene.background = new THREE.Color();
+    const sky = createWorldSkySystem({
+        THREE, clamp01, smoothstep, mulberry32, skyColor: 0x87ceeb,
+        renderDistance: 8, chunkSize: 16,
+    });
+    sky.create(scene);
+    const hemi = new THREE.HemisphereLight();
+    const sun = new THREE.DirectionalLight();
+    sky.update({
+        scene, camera: new THREE.PerspectiveCamera(), hemiLight: hemi, sunLight: sun,
+        worldTime, underwater, rainIntensity,
+    });
+    return { lights: { hemi, sun }, hemi, sun, sky };
+}
+
+/**
+ * Irradiância média que um cubo girando no ar recebe das luzes da cena, já no
+ * espaço de um material sem luzes: hemisférica na média das seis orientações
+ * (`0.5·dotNL + 0.5` → 0.5) e sol/lua com o peso do hemisfério visível, tudo
+ * vezes o `1/π` do `BRDF_Lambert`.
+ */
+function irradianciaMedia(lights) {
+    const { hemiMix, sunWeight } = PARTICLE_LIGHT_TUNING;
+    const hemi = lights.hemi, sun = lights.sun;
+    const meio = (a, b) => a + (b - a) * hemiMix;
+    return {
+        r: (meio(hemi.groundColor.r, hemi.color.r) * hemi.intensity + sun.color.r * sun.intensity * sunWeight) * RECIPROCAL_PI,
+        g: (meio(hemi.groundColor.g, hemi.color.g) * hemi.intensity + sun.color.g * sun.intensity * sunWeight) * RECIPROCAL_PI,
+        b: (meio(hemi.groundColor.b, hemi.color.b) * hemi.intensity + sun.color.b * sun.intensity * sunWeight) * RECIPROCAL_PI,
+    };
+}
+
+/**
+ * A parede de referência: `world-mesher.js` grava `vColor = ao * (piso + sky*vão)`
+ * e o material é Lambert, então a face termina em `albedo × vColor × irradiância`.
+ * Um fragmento solto não tem canto para ocluir (`ao = 1`) e gira no ar.
+ */
+function luzDaParede(albedoLinear, skyNormalizado, lights) {
+    const { skyFloor, skySpan } = PARTICLE_LIGHT_TUNING;
+    const shade = skyFloor + skySpan * skyNormalizado;
+    const irr = irradianciaMedia(lights);
+    return { r: albedoLinear.r * shade * irr.r, g: albedoLinear.g * shade * irr.g, b: albedoLinear.b * shade * irr.b };
+}
 
 /**
  * Sistema de partículas sobre um mundo de luz de brinquedo.
  *
  * `skyAt`/`blockAt` devolvem o nível 0..15 do voxel (a escala dos chunks) e
- * `solidAt` diz se a face está selada. Os três podem fechar sobre variáveis do
- * teste, e `clock`/`held` são objetos vivos: o mundo muda entre quadros sem
- * recriar o sistema.
+ * `solidAt` diz se a face está selada. `clock`, `held` e `lights` são objetos
+ * vivos: o mundo muda entre quadros sem recriar o sistema.
  */
 function makeSystem({
     skyAt = () => 15,
     blockAt = () => 0,
     solidAt = () => false,
-    day = 1,
-    elevation = MEIO_DIA,
+    lights = null,
     blockColor = 0xffffff,
     enabled = () => true,
     three = THREE,
@@ -60,8 +134,8 @@ function makeSystem({
     const scene = new THREE.Scene();
     const cell = { sky: 0, block: 0 };
     const clock = { value: TEMPO };
-    const skyState = { day, elevation };
     const held = { active: false, x: 0, y: 0, z: 0, intensity: 0, distance: SOL_ESPEC.distance, decay: SOL_ESPEC.decay };
+    const chamadas = { luzes: 0 };
     const readLight = (x, y, z, out) => sampleVoxelLight(x, y, z, (vx, vy, vz) => {
         cell.sky = skyAt(vx, vy, vz);
         cell.block = blockAt(vx, vy, vz);
@@ -75,7 +149,7 @@ function makeSystem({
         isSolidAt: solidAt,
         enabled,
         readLight,
-        getSkyState: () => skyState,
+        getSceneLights: () => { chamadas.luzes += 1; return lights; },
         getHeldLight: () => held,
         getTime: () => clock.value,
     });
@@ -87,42 +161,250 @@ function makeSystem({
         return held;
     }
     function apagarTocha() { held.active = false; held.intensity = 0; }
-    return { scene, particles, skyState, clock, held, readLight, tochaNaMao, apagarTocha };
+    return { scene, particles, clock, held, lights, readLight, chamadas, tochaNaMao, apagarTocha };
+}
+
+/** A malha de um fragmento: a cena pode ganhar luzes de teste no caminho. */
+function malhas(mundo) {
+    return mundo.scene.children.filter(filho => filho.material?.color);
 }
 
 /** Quebra um bloco de albedo branco: a cor do material é o próprio vetor de luz. */
 function luzDe(mundo, x = 4, y = 7, z = 8) {
     mundo.particles.spawn(x, y, z, ID.STONE);
-    return mundo.scene.children[0].material.color;
+    return malhas(mundo)[0].material.color;
 }
 
+// ------------------------------------------------- paridade com a parede (bug)
+test('a partícula é a parede: mesma curva do mesher, mesma irradiância da cena', () => {
+    assert.equal(PARTICLE_LIGHT_TUNING.skyFloor, Number(PISO_MESHER),
+        `o piso celeste tem de ser o do world-mesher.js (${PISO_MESHER})`);
+    assert.equal(PARTICLE_LIGHT_TUNING.skySpan, Number(VAO_MESHER),
+        `o vão celeste tem de ser o do world-mesher.js (${VAO_MESHER})`);
+
+    const branco = { r: 1, g: 1, b: 1 };
+    for (const [hora, worldTime] of Object.entries(HORA)) {
+        const { lights } = ceuReal(worldTime);
+        for (const [cenario, nivel] of [['caverna fechada', 0], ['superfície', 15]]) {
+            const mundo = makeSystem({ lights, skyAt: () => nivel });
+            const cor = luzDe(mundo).clone();
+            const parede = luzDaParede(branco, nivel / 15, lights);
+            for (const canal of ['r', 'g', 'b']) {
+                assert.ok(Math.abs(cor[canal] - parede[canal]) < 1e-6,
+                    `${hora} ${cenario}: ${canal} ${cor[canal].toFixed(5)} ≠ parede ${parede[canal].toFixed(5)}`);
+            }
+        }
+    }
+});
+
+test('caverna fechada sem tocha não é clara em nenhuma hora do dia', () => {
+    // A regressão: com um piso fixo de 0.20 e a paleta em sRGB cru, o farelo
+    // saía 2,5× mais claro que a parede ao meio-dia e ~14× à noite.
+    const noite = ceuReal(HORA.NOITE);
+    const mundo = makeSystem({ lights: noite.lights, skyAt: () => 0, blockAt: () => 0 });
+    const cor = luzDe(mundo).clone();
+    assert.ok(luminancia(cor) < 0.003, `breu da noite: ${luminancia(cor).toFixed(5)} ainda é claro`);
+    // À noite a parede é quase preta; ao meio-dia ela recebe o sol indireto.
+    const dia = ceuReal(HORA.MEIO_DIA);
+    const mundoDia = makeSystem({ lights: dia.lights, skyAt: () => 0, blockAt: () => 0 });
+    const corDia = luzDe(mundoDia).clone();
+    assert.ok(luminancia(corDia) < 0.05, `breu do meio-dia: ${luminancia(corDia).toFixed(5)}`);
+    assert.ok(luminancia(corDia) > luminancia(cor) * 4, 'a caverna acompanha a hora do dia');
+    // E continua sendo o breu da pedra, não preto de bug: a lua e o céu difuso
+    // existem, então há um resto azulado — exatamente o da parede.
+    assert.ok(cor.b > cor.r, 'o resto de luz na caverna é frio, como a parede');
+    const parede = luzDaParede({ r: 1, g: 1, b: 1 }, 0, noite.lights);
+    assert.ok(Math.abs(luminancia(cor) - luminancia(parede)) < 1e-6, 'é o número da parede, não um piso próprio');
+
+    // As lascas do mesmo cenário: a paleta em linear, não em sRGB cru.
+    mundo.particles.clear();
+    mundo.particles.spawnHitChips({ point: PONTO, ny: 1, type: ID.STONE, strikes: 1, toolMatch: true });
+    assert.ok(mundo.scene.children.length >= HIT_CHIP_TUNING.countMin, 'as lascas nasceram');
+    for (const mesh of malhas(mundo)) {
+        assert.ok(luminancia(mesh.material.color) < 0.0025,
+            `lasca clara no breu: ${naTela(mesh.material.color)}`);
+    }
+});
+
+test('nenhuma luz da cena vaza para o fragmento: material básico, sem vertexColors', () => {
+    const { lights } = ceuReal(HORA.NOITE);
+    const mundo = makeSystem({ lights, skyAt: () => 0 });
+    const semVazamento = luzDe(mundo).clone();
+    const material = malhas(mundo)[0].material;
+    assert.ok(material.isMeshBasicMaterial,
+        'só MeshBasicMaterial: a hemisférica/direcional e a PointLight da mão não chegam');
+    assert.equal(material.vertexColors, false, 'a cor vem do material, não de atributo');
+    assert.equal(material.emissive, undefined, 'material básico não tem emissivo próprio');
+    assert.equal(material.map, null, 'e não há textura para trazer luz de outro lugar');
+    mundo.particles.clear();
+
+    // Luzes fortes jogadas na cena (mas fora do retrato que o pool lê): se o
+    // material recebesse luz da cena, a caverna fechada acenderia.
+    mundo.scene.add(new THREE.HemisphereLight(0xffffff, 0xffffff, 5));
+    mundo.scene.add(new THREE.DirectionalLight(0xffffff, 8));
+    mundo.scene.add(new THREE.AmbientLight(0xffffff, 3));
+    mundo.scene.add(new THREE.PointLight(0xffcf87, 40, 30, 1));
+    const comLuzesNaCena = luzDe(mundo).clone();
+    for (const canal of ['r', 'g', 'b']) {
+        assert.ok(Math.abs(comLuzesNaCena[canal] - semVazamento[canal]) < 1e-9,
+            `a cena vazou luz pelo canal ${canal}`);
+    }
+});
+
+test('sem as luzes da cena o canal celeste é escuro — nunca um fallback diurno', () => {
+    assert.deepEqual(sceneAmbientInto(null, { r: 0, g: 0, b: 0 }), { r: 0, g: 0, b: 0 });
+    assert.deepEqual(sceneAmbientInto({ hemi: null, sun: null }, { r: 0, g: 0, b: 0 }), { r: 0, g: 0, b: 0 });
+    // `skyLight` 15 no voxel (superfície) sem luzes na cena: o fragmento não
+    // inventa sol. Antes do ajuste, o piso fixo devolvia 0.20 aqui.
+    const mundo = makeSystem({ lights: null, skyAt: () => 15 });
+    const cor = luzDe(mundo).clone();
+    assert.equal(luminancia(cor), 0, `fallback diurno: ${luminancia(cor)}`);
+    // As luzes neutras dos testes valem exatamente 1: o canal celeste fica sendo
+    // só a curva do mesher, sem hora do dia.
+    assert.deepEqual(sceneAmbientInto(NEUTRAL_SCENE_LIGHTS, { r: 0, g: 0, b: 0 }), { r: 1, g: 1, b: 1 });
+});
+
+test('leitura de luz fora dos limites, ausente ou não propagada vira 0', () => {
+    const { lights } = ceuReal(HORA.MEIO_DIA);
+    const parede = luzDaParede({ r: 1, g: 1, b: 1 }, 0, lights);
+    const lixo = [NaN, Infinity, -Infinity, undefined, null, -3, 7, '15', {}];
+    for (const valor of lixo) {
+        const scene = new THREE.Scene();
+        // Um `readLight` quebrado: escreve lixo (ou nada) no `out`. O pool não
+        // pode confiar nele — célula ausente, luz ainda não propagada ou chunk
+        // descarregado não podem virar sol do meio-dia.
+        const particles = createBreakParticleSystem({
+            THREE, getScene: () => scene, getBlockColor: () => 0xffffff,
+            getImmersionAt: () => 0, isSolidAt: () => false,
+            readLight: (x, y, z, out) => { out.sky = valor; out.block = valor; return out; },
+            getSceneLights: () => lights, getTime: () => TEMPO,
+        });
+        particles.spawn(4, 7, 8, ID.STONE);
+        const cor = scene.children.find(filho => filho.material).material.color;
+        for (const canal of ['r', 'g', 'b']) {
+            assert.ok(Number.isFinite(cor[canal]) && Math.abs(cor[canal] - parede[canal]) < 1e-6,
+                `leitura ${String(valor)} virou ${canal} ${cor[canal]} (parede ${parede[canal].toFixed(5)})`);
+        }
+        // O mesmo vale para a lasca, que amostra no ponto de nascimento.
+        particles.spawnHitChips({ point: PONTO, ny: 1, type: ID.STONE, strikes: 1, toolMatch: true });
+        for (const mesh of scene.children.filter(filho => filho.material)) {
+            assert.ok(Number.isFinite(luminancia(mesh.material.color)), 'lasca com cor não numérica');
+            assert.ok(luminancia(mesh.material.color) <= luminancia(parede) + 1e-6,
+                `lasca acima do breu com leitura ${String(valor)}`);
+        }
+    }
+    // Um `readLight` que não escreve nada: a leitura anterior não sobrevive.
+    const scene = new THREE.Scene();
+    const mudo = createBreakParticleSystem({
+        THREE, getScene: () => scene, getBlockColor: () => 0xffffff,
+        getImmersionAt: () => 0, isSolidAt: () => false,
+        readLight: () => {},
+        getSceneLights: () => lights, getTime: () => TEMPO,
+    });
+    mudo.spawn(4, 7, 8, ID.STONE);
+    const corMuda = scene.children.find(filho => filho.material).material.color;
+    assert.ok(Math.abs(luminancia(corMuda) - luminancia(parede)) < 1e-6, 'leitura ausente herdou luz');
+    // Sem leitor nenhum, a amostragem de nascimento devolve escuridão — nunca um
+    // nível diurno.
+    const semLeitor = brightestExposedLight(null, null, 4, 7, 8, { sky: 1, block: 1 }, { sky: 1, block: 1 });
+    assert.deepEqual(semLeitor, { sky: 0, block: 0 }, 'sem leitor, nada de nível diurno');
+});
+
+test('a cor é escrita antes de o fragmento entrar na cena, e o material novo nasce preto', () => {
+    const { lights } = ceuReal(HORA.NOITE);
+    const mundo = makeSystem({ lights, skyAt: () => 0 });
+    // Antes de qualquer spawn, o pré-aquecimento já deixa materiais prontos na
+    // GPU: nenhum deles pode ser o branco padrão do three.
+    for (const material of mundo.particles.warmupMaterials()) {
+        assert.deepEqual([material.color.r, material.color.g, material.color.b], [0, 0, 0],
+            'material do pré-aquecimento nasceu branco');
+    }
+    const aoEntrar = [];
+    const addOriginal = mundo.scene.add.bind(mundo.scene);
+    mundo.scene.add = (...objetos) => {
+        for (const objeto of objetos) {
+            if (objeto.material?.color) aoEntrar.push(objeto.material.color.clone());
+        }
+        return addOriginal(...objetos);
+    };
+    mundo.particles.spawn(4, 7, 8, ID.STONE);
+    mundo.particles.spawnHitChips({ point: PONTO, ny: 1, type: ID.STONE, strikes: 1, toolMatch: true });
+    assert.ok(aoEntrar.length >= 13, `fragmentos entraram na cena: ${aoEntrar.length}`);
+    for (const [i, cor] of aoEntrar.entries()) {
+        assert.ok(!(cor.r === 1 && cor.g === 1 && cor.b === 1), `o fragmento ${i} entrou branco na cena`);
+        const final = malhas(mundo)[i].material.color;
+        assert.deepEqual([cor.r, cor.g, cor.b], [final.r, final.g, final.b],
+            `o fragmento ${i} foi pintado depois de entrar na cena`);
+    }
+});
+
+test('a paleta das lascas entra em linear: sem a inflação sRGB do ColorManagement', () => {
+    const mundo = makeSystem({ lights: NEUTRAL_SCENE_LIGHTS, skyAt: () => 15 });
+    mundo.readLight = null;
+    // Sem `readLight` injetado o pool não reilumina; com luz neutra 1 e
+    // `sky = 1` o vetor de luz é exatamente (1,1,1), então a cor do material é o
+    // albedo da lasca — dá para comparar com a paleta sem ruído.
+    const sistema = createBreakParticleSystem({
+        THREE, getScene: () => mundo.scene, getBlockColor: () => 0x6aa84f,
+        getImmersionAt: () => 0, isSolidAt: () => false,
+        getSceneLights: () => NEUTRAL_SCENE_LIGHTS, getTime: () => TEMPO,
+    });
+    const paleta = chipPaletteFor(ID.GRASS, 'top');
+    const vistas = new Set();
+    for (let rodada = 0; rodada < 40; rodada++) {
+        sistema.clear();
+        sistema.spawnHitChips({ point: PONTO, ny: 1, type: ID.GRASS, strikes: 1, toolMatch: true, light: { sky: 1, block: 0 } });
+        for (const mesh of mundo.scene.children) {
+            const { r, g, b } = mesh.material.color;
+            const achou = paleta.find(([pr, pg, pb]) => Math.abs(r - srgbParaLinear(pr / 255)) < 1e-6
+                && Math.abs(g - srgbParaLinear(pg / 255)) < 1e-6
+                && Math.abs(b - srgbParaLinear(pb / 255)) < 1e-6);
+            assert.ok(achou, `cor ${naTela(mesh.material.color)} não é nenhum texel da paleta em linear`);
+            // O valor cru (sRGB tratado como linear) é o que o ColorManagement
+            // elevava na tela: 0,04 virava ~0,23. Tem de estar ausente.
+            const inflada = paleta.some(([pr, pg, pb]) => Math.abs(r - pr / 255) < 1e-6
+                && Math.abs(g - pg / 255) < 1e-6 && Math.abs(b - pb / 255) < 1e-6);
+            const jaELinear = paleta.some(([pr]) => Math.abs(pr / 255 - srgbParaLinear(pr / 255)) < 1e-6);
+            assert.ok(!inflada || jaELinear, 'a lasca gravou sRGB cru no espaço linear');
+            vistas.add(achou.join(','));
+        }
+    }
+    assert.ok(vistas.size >= 2, `só ${vistas.size} cores de paleta apareceram`);
+    // O mesmo vale para o hex do catálogo: `setHex` já converte de sRGB.
+    sistema.clear();
+    sistema.spawn(4, 7, 8, ID.STONE);
+    const base = sistema.baseColorAt(0);
+    assert.ok(Math.abs(base.r - srgbParaLinear(0x6a / 255)) < 1e-6, `albedo do bloco em linear: ${base.r}`);
+    assert.ok(base.r < 0x6a / 255, 'e não o valor sRGB cru, que é maior');
+});
+
 // ------------------------------------------------------- os três canais de luz
-test('dia, noite, tocha na parede e tocha na mão têm tonalidade e intensidade próprias', () => {
-    // Dia: céu aberto ao meio-dia — a tinta é neutra, então a luz é o branco de
-    // sempre (o jogo no meio-dia não muda).
-    const dia = luzDe(makeSystem({ skyAt: () => 15, day: 1, elevation: MEIO_DIA })).clone();
-    assert.ok(Math.abs(dia.r - 1) < 1e-6 && Math.abs(dia.g - 1) < 1e-6 && Math.abs(dia.b - 1) < 1e-6,
-        `ao meio-dia a luz é neutra: ${dia.r.toFixed(3)} ${dia.g.toFixed(3)} ${dia.b.toFixed(3)}`);
+test('céu, luz artificial quente e tocha da mão têm tonalidade e intensidade próprias', () => {
+    const dia = ceuReal(HORA.MEIO_DIA);
+    // Superfície ao meio-dia: a luz é a irradiância da cena, neutra.
+    const sol = luzDe(makeSystem({ lights: dia.lights, skyAt: () => 15 })).clone();
+    assert.ok(luminancia(sol) > 0.2, `ao meio-dia a luz é forte: ${luminancia(sol).toFixed(3)}`);
+    const irr = irradianciaMedia(dia.lights);
+    assert.ok(Math.abs(sol.r - irr.r) < 1e-6 && Math.abs(sol.b - irr.b) < 1e-6, 'é a irradiância da cena');
 
-    // Noite sem tocha: escuro **azulado** (tinta lunar), não cinza chapado.
-    const noite = luzDe(makeSystem({ skyAt: () => 15, day: 0, elevation: MEIA_NOITE })).clone();
-    assert.ok(luminancia(noite) < luminancia(dia) * 0.5, 'a noite escurece de verdade');
-    assert.ok(noite.b > noite.r && noite.b > noite.g, 'a noite é azul-fria');
-    assert.ok(luminancia(noite) > 0, 'e não é preta: o piso celeste continua lá');
+    // Noite a céu aberto: muito menos luz, e fria (a hemisférica e a lua são azuis).
+    const noite = ceuReal(HORA.NOITE);
+    const luar = luzDe(makeSystem({ lights: noite.lights, skyAt: () => 15 })).clone();
+    assert.ok(luminancia(luar) < luminancia(sol) * 0.25, 'a noite escurece de verdade');
+    assert.ok(luar.b > luar.r && luar.b > luar.g, 'a noite é azul-fria');
+    assert.ok(luminancia(luar) > 0, 'e não é preta: o céu difuso continua lá');
 
-    // Breu de caverna: mais escuro que a noite a céu aberto, ainda azulado.
-    const breu = luzDe(makeSystem({ skyAt: () => 0, day: 0, elevation: MEIA_NOITE })).clone();
-    assert.ok(luminancia(breu) < luminancia(noite), 'a caverna é mais escura que a noite aberta');
+    // Caverna fechada: mais escura que a noite aberta.
+    const breu = luzDe(makeSystem({ lights: noite.lights, skyAt: () => 0 })).clone();
+    assert.ok(luminancia(breu) < luminancia(luar), 'a caverna é mais escura que a noite aberta');
 
     // Tocha colocada na parede: o âmbar do projeto domina e levanta o breu.
-    const tocha = luzDe(makeSystem({
-        skyAt: () => 0, blockAt: () => 14, day: 0, elevation: MEIA_NOITE,
-    })).clone();
+    const tocha = luzDe(makeSystem({ lights: noite.lights, skyAt: () => 0, blockAt: () => 14 })).clone();
     assert.ok(tocha.r > tocha.g && tocha.g > tocha.b, 'a tocha colocada é quente');
     assert.ok(luminancia(tocha) > luminancia(breu) * 2.5, 'e muito mais clara que o breu');
 
     // Tocha segurada no mesmo breu: ilumina o que voa à frente do jogador.
-    const mundo = makeSystem({ skyAt: () => 0, day: 0, elevation: MEIA_NOITE });
+    const mundo = makeSystem({ lights: noite.lights, skyAt: () => 0 });
     const semMao = luzDe(mundo).clone();
     assert.ok(Math.abs(luminancia(semMao) - luminancia(breu)) < 1e-9, 'sem tocha, o breu é o mesmo');
     mundo.particles.clear();
@@ -137,7 +419,7 @@ test('dia, noite, tocha na parede e tocha na mão têm tonalidade e intensidade 
     assert.ok(Math.abs(luminancia(longe) - luminancia(semMao)) < 1e-9, 'a 20 blocos a mão não alcança');
 });
 
-test('a tocha da mão cai com a distância e nunca satura a lasca', () => {
+test('a guarda da tocha da mão é estrita: só tocha acesa e ativa ilumina', () => {
     const calor = d => heldTorchWarmthAt(
         { active: true, x: 0, y: 0, z: 0, intensity: heldLightIntensity(SOL_ESPEC, TEMPO),
             distance: SOL_ESPEC.distance, decay: SOL_ESPEC.decay },
@@ -150,97 +432,90 @@ test('a tocha da mão cai com a distância e nunca satura a lasca', () => {
     // O teto é o do avatar: a mão nunca encosta em 1 nem apaga de vez.
     assert.ok(calor(0.5) <= 0.72 && calor(0.5) > 0.4, `calor ${calor(0.5).toFixed(3)} no teto do avatar`);
     assert.ok(calor(12) > 0, 'a 12 blocos ainda há um resto de calor');
-    assert.equal(heldTorchWarmthAt({ active: false, x: 0, y: 0, z: 0, intensity: 2 }, 1, 0, 0), 0,
-        'tocha apagada não ilumina');
-    assert.equal(heldTorchWarmthAt(null, 1, 0, 0), 0);
-});
 
-test('o céu empresta a tinta: meio-dia neutro, crepúsculo dourado, noite lunar', () => {
-    const out = { r: 0, g: 0, b: 0 };
-    skyLightTintInto(skyDaylightAt(MEIO_DIA), skyTwilightAt(MEIO_DIA), out);
-    assert.deepEqual(out, { r: 1, g: 1, b: 1 }, 'ao meio-dia a tinta é exatamente branca');
-    skyLightTintInto(skyDaylightAt(0), skyTwilightAt(0), out);
-    assert.ok(out.r > out.g && out.g > out.b, 'no crepúsculo a tinta é dourada');
-    skyLightTintInto(skyDaylightAt(MEIA_NOITE), skyTwilightAt(MEIA_NOITE), out);
-    assert.ok(out.b > out.r && out.b > out.g, 'na noite a tinta é azul-fria');
-    assert.ok(out.r > 0.4 && out.g > 0.4, 'azul lunar, não um filtro preto');
-
-    // Uma fonte só: o céu usa as mesmas constantes e as mesmas curvas.
-    const ceu = ler('world-sky.js');
-    assert.match(ceu, /export const SKY_SUNSET_HEX = 0xffb070;/, 'o dourado é o do sol baixo do céu');
-    assert.match(ceu, /export const SKY_MOON_HEX = 0x8fa6ff;/, 'o azul é o da lua do céu');
-    assert.match(ceu, /new THREE\.Color\(SKY_SUNSET_HEX\)/, 'o céu pinta com a constante exportada');
-    assert.match(ceu, /new THREE\.Color\(SKY_MOON_HEX\)/);
-    assert.match(ceu, /const day = skyDaylightAt\(elevation\);/, 'a curva de dia é a mesma função');
-    assert.match(ceu, /const twilight = skyTwilightAt\(elevation\);/);
+    // Guarda estrita: item que não é tocha (`intensity` 0), tocha guardada
+    // (`active` falso), mergulhada ou retrato ausente não iluminam nada — mesmo
+    // com candela alta registrada no objeto.
+    for (const held of [
+        { active: false, x: 0, y: 0, z: 0, intensity: 2, distance: 13.5, decay: 0.82 },
+        { active: true, x: 0, y: 0, z: 0, intensity: 0, distance: 13.5, decay: 0.82 },
+        { active: undefined, x: 0, y: 0, z: 0, intensity: 2, distance: 13.5, decay: 0.82 },
+        { active: 1, x: 0, y: 0, z: 0, intensity: 2, distance: 13.5, decay: 0.82 },
+        null, undefined,
+    ]) {
+        assert.equal(heldTorchWarmthAt(held, 1, 0, 0), 0, `guarda falhou para ${JSON.stringify(held)}`);
+    }
 });
 
 test('a temperatura quente em JS é a do shader, termo a termo', () => {
     const out = { r: 0, g: 0, b: 0 };
-    // Os marcos explícitos do GLSL: o núcleo #ffcf87 em 1.0 e o zero em 0.
+    // O núcleo da curva é o #ffcf87 do GLSL; em 0 não há calor nenhum.
     assert.deepEqual(warmLightRGB(1, out), { r: 1, g: 0.624, b: 0.242 });
     assert.deepEqual(warmLightRGB(0, out), { r: 0, g: 0, b: 0 }, 'sem luz artificial, sem calor');
     let anterior = -1;
-    for (let nivel = 0; nivel <= 1.0001; nivel += 0.05) {
+    for (let nivel = 0.05; nivel <= 1.0001; nivel += 0.05) {
         warmLightRGB(nivel, out);
-        const brilho = luminancia(out);
-        assert.ok(brilho >= anterior - 1e-9, `a curva não pode voltar em ${nivel.toFixed(2)}`);
-        anterior = brilho;
-        if (nivel > 0.05) assert.ok(out.r > out.g && out.g > out.b, `âmbar em ${nivel.toFixed(2)}`);
+        assert.ok(out.r > out.g && out.g > out.b, `âmbar em ${nivel.toFixed(2)}`);
+        assert.ok(luminancia(out) >= anterior - 1e-9, 'a curva quente é monotônica');
+        anterior = luminancia(out);
     }
-    assert.equal(WARM_LIGHT_WEIGHT, 0.86, 'o peso do emissivo é o do shader de objetos');
-    assert.ok(WARM_LIGHT_GLSL.includes('vec3(1.0, 0.624, 0.242)'), 'o GLSL tem o mesmo núcleo');
-    assert.ok(WARM_LIGHT_GLSL.includes('t * (0.72 + 0.28 * t)'), 'e o mesmo ganho');
-
-    // O tremor das tochas colocadas existe nos dois lados, com os mesmos números.
-    const efeitos = ler('world-lighting-effects.js');
-    assert.ok(efeitos.includes(`${TORCH_FLICKER.a} * sin(uTorchTime * ${TORCH_FLICKER.wa})`),
-        'o shader tremula com os coeficientes exportados');
-    assert.ok(efeitos.includes(`${TORCH_FLICKER.b} * sin(uTorchTime * ${TORCH_FLICKER.wb} + ${TORCH_FLICKER.phase})`));
-    const envelope = [];
-    for (let t = 0; t < 10; t += 0.05) {
-        warmLightRGB(0.9 * (1 + (TORCH_FLICKER.a * Math.sin(t * TORCH_FLICKER.wa)
-            + TORCH_FLICKER.b * Math.sin(t * TORCH_FLICKER.wb + TORCH_FLICKER.phase))), out);
-        envelope.push(luminancia(out));
+    assert.equal(PARTICLE_LIGHT_TUNING.warmWeight, WARM_LIGHT_WEIGHT, 'o peso vem do shader');
+    assert.equal(WARM_LIGHT_WEIGHT, 0.86, 'o 0.86 do emissivo de objetos e do terreno');
+    // Os dois lados amarrados: marcos, ganho e peso existem no GLSL, e os
+    // coeficientes do tremor são os do shader do terreno.
+    for (const trecho of ['0.392, 0.091, 0.014', '0.888, 0.319, 0.068', '1.0, 0.624, 0.242', 't * (0.72 + 0.28 * t)']) {
+        assert.ok(WARM_LIGHT_GLSL.includes(trecho), `o GLSL perdeu ${trecho}`);
     }
-    const minimo = Math.min(...envelope), maximo = Math.max(...envelope);
-    assert.ok(maximo > minimo, 'a chama respira');
-    assert.ok(maximo - minimo < 0.12, 'e respira sutilmente, sem piscar');
+    for (const trecho of ['0.035 * sin(uTorchTime * 8.7)', '0.02 * sin(uTorchTime * 13.1 + 1.2)']) {
+        assert.ok(ler('world-lighting-effects.js').includes(trecho), `o shader do terreno perdeu ${trecho}`);
+    }
+    assert.equal(TORCH_FLICKER.a, 0.035);
+    assert.equal(TORCH_FLICKER.wa, 8.7);
+    assert.equal(TORCH_FLICKER.b, 0.02);
+    assert.equal(TORCH_FLICKER.wb, 13.1);
+    assert.equal(TORCH_FLICKER.phase, 1.2);
+    // Envelope sutil: ±5%, e a variação total num segundo não passa de 0,12.
+    let menor = Infinity, maior = -Infinity;
+    for (let t = 0; t < 10; t += 0.01) {
+        const valor = 1 + TORCH_FLICKER.a * Math.sin(t * TORCH_FLICKER.wa) + TORCH_FLICKER.b * Math.sin(t * TORCH_FLICKER.wb + TORCH_FLICKER.phase);
+        menor = Math.min(menor, valor); maior = Math.max(maior, valor);
+    }
+    assert.ok(menor > 0.94 && maior < 1.06, `tremor ${menor.toFixed(4)}..${maior.toFixed(4)}`);
+    assert.ok(maior - menor < 0.12, 'o tremor é sutil');
 });
 
-test('a luz composta é a do shader de objetos: piso celeste + emissivo quente, com teto que guarda a matiz', () => {
+test('a luz composta tem piso do mesher e teto que guarda a matiz', () => {
     const out = { r: 0, g: 0, b: 0 };
-    const tuning = PARTICLE_LIGHT_TUNING;
-    // Sem luz artificial e com o céu a pino: `0.20 + 0.80·sky`, a curva de
-    // `setVoxelObjectLight`, devolve o neutro.
-    particleLightInto({ sky: 1, block: 0, day: 1, elevation: MEIO_DIA, time: TEMPO, held: null }, out);
-    assert.ok(Math.abs(out.r - 1) < 1e-9 && Math.abs(out.g - 1) < 1e-9 && Math.abs(out.b - 1) < 1e-9);
-    particleLightInto({ sky: 0, block: 0, day: 1, elevation: MEIO_DIA, time: TEMPO, held: null }, out);
-    assert.ok(Math.abs(out.r - tuning.skyFloor) < 1e-9, 'o piso celeste é o dos objetos soltos');
-    assert.equal(tuning.skyFloor + tuning.skySpan, 1, 'piso + vão = 1, como no shader');
-    // Só luz artificial: o emissivo quente entra com o peso do shader.
-    particleLightInto({ sky: 0, block: 1, day: 1, elevation: MEIO_DIA, time: 0, held: null }, out);
+    const neutro = { r: 1, g: 1, b: 1 };
+    // Sem luz artificial, o canal celeste é só a curva do mesher vezes a
+    // irradiância: no breu, o piso.
+    particleLightInto({ sky: 0, block: 0, ambient: neutro, time: 0, held: null }, out);
+    assert.deepEqual(out, { r: PARTICLE_LIGHT_TUNING.skyFloor, g: PARTICLE_LIGHT_TUNING.skyFloor, b: PARTICLE_LIGHT_TUNING.skyFloor });
+    assert.equal(PARTICLE_LIGHT_TUNING.skyFloor + PARTICLE_LIGHT_TUNING.skySpan, 1, 'a curva vai do piso a 1');
+    particleLightInto({ sky: 1, block: 0, ambient: neutro, time: 0, held: null }, out);
+    assert.deepEqual(out, { r: 1, g: 1, b: 1 }, 'no sol a curva fecha em 1');
+    // Só luz artificial: o emissivo quente, sem o céu.
+    particleLightInto({ sky: 0, block: 1, ambient: { r: 0, g: 0, b: 0 }, time: 0, held: null }, out);
     const quente = { ...out };
-    assert.ok(quente.r > quente.g && quente.g > quente.b, 'a tocha domina o neutro');
-    // Céu claro + tocha na parede + tocha na mão passa de 1: o teto escala os
-    // três canais juntos e a matiz quente sobrevive (nada de estourar em branco).
-    particleLightInto({
-        sky: 1, block: 1, day: 1, elevation: MEIO_DIA, time: 0,
-        held: { active: true, x: 0, y: 0, z: 0, intensity: heldLightIntensity(SOL_ESPEC, 0),
-            distance: SOL_ESPEC.distance, decay: SOL_ESPEC.decay },
-        x: 0.5, y: 0, z: 0,
-    }, out);
-    assert.ok(Math.max(out.r, out.g, out.b) <= tuning.ceiling + 1e-9, 'não estoura o teto');
-    assert.ok(out.r > out.g && out.g > out.b, 'e continua quente no teto');
-    assert.ok(luminancia(out) > luminancia(quente) * 0.9, 'duas fontes quentes ainda somam');
+    assert.ok(quente.r > quente.g && quente.g > quente.b, 'a tocha é âmbar');
+    assert.ok(Math.abs(quente.r - WARM_LIGHT_WEIGHT) < 1e-6, 'o teto do emissivo é o peso 0.86');
+    // Céu + parede + mão juntos estourariam o teto: os três canais escalam
+    // juntos e a matiz quente sobrevive em vez de virar branco.
+    const mundo = makeSystem({ lights: ceuReal(HORA.MEIO_DIA).lights, skyAt: () => 15, blockAt: () => 15 });
+    mundo.tochaNaMao(4.5, 7.5, 8.5, 0.5);
+    const estourado = luzDe(mundo).clone();
+    const pico = Math.max(estourado.r, estourado.g, estourado.b);
+    assert.ok(pico <= PARTICLE_LIGHT_TUNING.ceiling + 1e-6, `pico ${pico}`);
+    assert.ok(estourado.r > estourado.g && estourado.g > estourado.b, 'o teto guarda a matiz quente');
 });
 
-// --------------------------------------------------------- reiluminação em voo
+// ------------------------------------------------------- reiluminação em voo
 test('o estilhaço escurece em voo ao cair da entrada iluminada para o poço', () => {
+    const { lights } = ceuReal(HORA.MEIO_DIA);
     const mundo = makeSystem({
+        lights,
         skyAt: (x, y, z) => (y >= 8 ? 15 : 0),
         solidAt: (x, y, z) => y < 0,
-        day: 1, elevation: MEIO_DIA,
     });
     mundo.particles.spawn(4, 12, 8, ID.STONE);
     const mesh = mundo.scene.children[0];       // i = 0 é remanescente: vida longa
@@ -252,22 +527,26 @@ test('o estilhaço escurece em voo ao cair da entrada iluminada para o poço', (
         trilha.push(luminancia(material.color));
     }
     assert.ok(mesh.material === material, 'a cor é reescrita no mesmo material, não trocada');
-    assert.ok(trilha[0] > luminancia(base) * 0.85, 'nasce iluminado na entrada da caverna');
+    assert.ok(trilha[0] > luminancia(base) * 0.2, 'nasce iluminado na entrada da caverna');
     const minima = Math.min(...trilha);
-    assert.ok(minima < trilha[0] * 0.45, `escurece no poço: ${trilha[0].toFixed(3)} → ${minima.toFixed(3)}`);
+    assert.ok(minima < trilha[0] * 0.45, `escurece no poço: ${trilha[0].toFixed(4)} → ${minima.toFixed(4)}`);
     // A transição passa por valores intermediários: não é um salto de um quadro.
-    const distintos = new Set(trilha.map(valor => valor.toFixed(4)));
+    const distintos = new Set(trilha.map(valor => valor.toFixed(5)));
     assert.ok(distintos.size >= 3, `a luz muda em tempo real (${distintos.size} valores)`);
-    assert.ok(minima > 0, 'e no poço a partícula existe: piso celeste, nunca preto');
+    // No poço a partícula é o breu da parede daquele lugar — não preto de bug,
+    // nem o piso antigo.
+    const paredePoco = luzDaParede(base, 0, lights);
+    assert.ok(Math.abs(minima - luminancia(paredePoco)) < 1e-3,
+        `no poço: ${minima.toFixed(5)} vs parede ${luminancia(paredePoco).toFixed(5)}`);
 });
 
 test('a luz do mundo que muda sem a partícula se mover entra no intervalo de reamostragem', () => {
     let nivel = 0;
     const mundo = makeSystem({
+        lights: ceuReal(HORA.NOITE).lights,
         skyAt: () => 0,
         blockAt: () => nivel,
         solidAt: (x, y, z) => y < 6,            // o estilhaço para no chão já no primeiro quadro
-        day: 0, elevation: MEIA_NOITE,
     });
     mundo.particles.spawn(4, 6, 8, ID.STONE);
     const mesh = mundo.scene.children[0];
@@ -277,7 +556,7 @@ test('a luz do mundo que muda sem a partícula se mover entra no intervalo de re
     nivel = 14;
     for (let frame = 0; frame < quadros; frame++) mundo.particles.update(1 / 60);
     const acesa = luminancia(mesh.material.color);
-    assert.ok(acesa > semLuz * 1.6, `a tocha nova chega: ${semLuz.toFixed(3)} → ${acesa.toFixed(3)}`);
+    assert.ok(acesa > semLuz * 1.6, `a tocha nova chega: ${semLuz.toFixed(4)} → ${acesa.toFixed(4)}`);
     assert.ok(acesa <= 1, 'e não estoura');
     // Apaga: volta ao breu pelo mesmo caminho.
     nivel = 0;
@@ -286,105 +565,73 @@ test('a luz do mundo que muda sem a partícula se mover entra no intervalo de re
 });
 
 test('a tocha da mão reilumina a cada quadro, pela posição — não pelo voxel', () => {
-    const mundo = makeSystem({
-        skyAt: () => 0, blockAt: () => 0,
-        solidAt: (x, y, z) => y < 6,
-        day: 0, elevation: MEIA_NOITE,
-    });
+    const mundo = makeSystem({ lights: ceuReal(HORA.NOITE).lights, skyAt: () => 0, solidAt: (x, y, z) => y < 6 });
     mundo.particles.spawn(4, 6, 8, ID.STONE);
     const mesh = mundo.scene.children[0];
-    const material = mesh.material;
-    const breu = luminancia(material.color);
-    // A chama se aproxima: o estilhaço não muda de voxel, mas a distância até a
-    // tocha muda — e a cor acompanha, quadro a quadro.
-    const trilhas = [];
-    for (let passo = 10; passo >= 1; passo--) {
-        mundo.tochaNaMao(mesh.position.x, mesh.position.y, mesh.position.z, passo);
+    const breu = luminancia(mesh.material.color);
+    mundo.tochaNaMao(4.5, 6.5, 8.5, 10);
+    const trilha = [];
+    // A chama caminha até a partícula sem que ela saia do voxel: a cada quadro a
+    // distância muda, então a cor tem de mudar junto — não só no intervalo de
+    // reamostragem do voxel.
+    for (let passo = 0; passo < 9; passo++) {
+        mundo.held.x = 4.5 + 10 - passo;
         mundo.particles.update(1 / 60);
-        trilhas.push({ passo, luz: luminancia(material.color), cor: material.color.clone() });
+        trilha.push(luminancia(mesh.material.color));
     }
-    for (let i = 1; i < trilhas.length; i++) {
-        assert.ok(trilhas[i].luz >= trilhas[i - 1].luz - 1e-9,
-            `a ${trilhas[i].passo} blocos deveria ser mais escuro que a ${trilhas[i - 1].passo}`);
+    for (let i = 1; i < trilha.length; i++) {
+        assert.ok(trilha[i] >= trilha[i - 1] - 1e-6, `a chama se aproximando não escurece (${i})`);
     }
-    assert.ok(trilhas.at(-1).luz > breu * 1.5, 'a um bloco da chama o estilhaço acende');
-    assert.ok(trilhas.at(-1).cor.r > trilhas.at(-1).cor.b, 'e acende quente');
-    assert.ok(mesh.material === material, 'nenhum material novo no caminho');
-
-    // O tremor da chama aparece na cor com o relógio andando, sem a partícula se
-    // mover: a luz é refeita de verdade a cada quadro.
-    mundo.tochaNaMao(mesh.position.x, mesh.position.y, mesh.position.z, 2);
-    const oscilacao = new Set();
-    for (let frame = 0; frame < 30; frame++) {
+    assert.ok(trilha[trilha.length - 1] > trilha[0] * 1.5, 'perto da chama clareia de verdade');
+    assert.ok(new Set(trilha.map(v => v.toFixed(5))).size >= 5, 'a cor acompanha a posição a cada quadro');
+    // O tremor da chama respira na cor, com o relógio andando no mesmo lugar.
+    mundo.held.x = 5.5;
+    const respiro = new Set();
+    for (let frame = 0; frame < 40; frame++) {
         mundo.clock.value += 1 / 60;
         mundo.particles.update(1 / 60);
-        oscilacao.add(luminancia(material.color).toFixed(5));
+        respiro.add(luminancia(mesh.material.color).toFixed(6));
     }
-    assert.ok(oscilacao.size > 3, 'a cor respira com a chama da mão');
-    // E apagar a tocha devolve o estilhaço ao breu.
+    assert.ok(respiro.size > 5, `a chama respira na partícula (${respiro.size} valores)`);
+    // Apagar a tocha devolve exatamente o breu da parede.
     mundo.apagarTocha();
     mundo.particles.update(1 / 60);
-    assert.ok(Math.abs(luminancia(material.color) - breu) < 1e-6, 'apagou a tocha, voltou ao breu');
+    assert.ok(Math.abs(luminancia(mesh.material.color) - breu) < 1e-6, 'apagou, voltou ao breu');
 });
 
-// ------------------------------------------------------- nascimento sem preto
-test('a quebra não nasce preta: o voxel recém-liberado herda a luz das faces expostas', () => {
-    // O voxel (4,7,8) acabou de virar ar e a propagação regional ainda não
-    // chegou: ele lê 0, mas os vizinhos estão num campo ensolarado.
+test('a quebra não nasce escura demais: o voxel recém-liberado herda as faces expostas', () => {
+    // Só os vizinhos de cima e de lado estão no sol; o voxel quebrado (4,7,8)
+    // ainda tem luz 0 porque a propagação regional não rodou neste quadro.
+    const { lights } = ceuReal(HORA.MEIO_DIA);
     const mundo = makeSystem({
-        skyAt: (x, y, z) => (x === 4 && y === 7 && z === 8 ? 0 : 15),
-        day: 1, elevation: MEIO_DIA,
+        lights,
+        skyAt: (vx, vy, vz) => (vx === 4 && vy === 7 && vz === 8 ? 0 : 15),
     });
     mundo.particles.spawn(4, 7, 8, ID.STONE);
-    assert.equal(mundo.scene.children.length, 12, 'a quebra continua com doze estilhaços');
+    assert.equal(mundo.particles.count, 12, 'a quebra solta o punhado cheio');
     for (const mesh of mundo.scene.children) {
-        const cor = mesh.material.color;
-        assert.ok(luminancia(cor) > 0.8, `estilhaço escuro demais no sol: ${luminancia(cor).toFixed(3)}`);
-        assert.notDeepEqual([cor.r, cor.g, cor.b], [0, 0, 0], 'nunca preto');
+        assert.ok(luminancia(mesh.material.color) > 0.1, `estilhaço escuro no sol: ${naTela(mesh.material.color)}`);
     }
-
-    // A função pura: o máximo das faces expostas, e a face selada não conta.
-    const scratch = { sky: 0, block: 0 };
-    const out = { sky: 0, block: 0 };
-    const luzDoVizinho = 14 / 15;
-    // `readLight` recebe coordenadas de mundo (o centro do voxel (i,j,k) é
-    // (i+0.5, j+0.5, k+0.5)), como o `sampleVoxelLight` do jogo.
-    const read = (x, y, z, destino) => {
-        destino.sky = (Math.floor(x - 0.5) === 4 && Math.floor(y - 0.5) === 7 && Math.floor(z - 0.5) === 8)
-            ? 0 : luzDoVizinho;
-        destino.block = 0;
-        return destino;
+    // A função pura: herda o vizinho exposto, respeita a face selada e não
+    // inventa luz quando tudo está fechado.
+    const out = { sky: 0, block: 0 }, scratch = { sky: 0, block: 0 };
+    // O contrato de `readLight` é o nível **normalizado** 0..1 (é o que
+    // `sampleVoxelLight` devolve); nível cru de chunk sai da escala e vira 0.
+    const read = (x, y, z, alvo) => {
+        alvo.sky = y > 7.5 ? 1 : 0;
+        alvo.block = 0;
+        return alvo;
     };
     brightestExposedLight(read, () => false, 4, 7, 8, out, scratch);
-    assert.ok(Math.abs(out.sky - luzDoVizinho) < 1e-9, 'herda o vizinho exposto');
-    brightestExposedLight(read, () => true, 4, 7, 8, out, scratch);
-    assert.equal(out.sky, 0, 'caverna selada continua escura — sem inventar luz');
-    // Sem `readLight`, o contrato de inspeção: luz neutra cheia.
-    brightestExposedLight(null, () => false, 4, 7, 8, out, scratch);
-    assert.deepEqual(out, { sky: 1, block: 0 });
+    assert.equal(out.sky, 1, 'herda o céu do vizinho de cima');
+    brightestExposedLight(read, (x, y, z) => y > 7, 4, 7, 8, out, scratch);
+    assert.equal(out.sky, 0, 'face selada não empresta luz');
+    const fechado = { sky: 0, block: 0 };
+    brightestExposedLight((x, y, z, alvo) => { alvo.sky = 0; alvo.block = 0; return alvo; },
+        () => false, 4, 7, 8, fechado, scratch);
+    assert.deepEqual(fechado, { sky: 0, block: 0 }, 'caverna selada continua escura: nada de luz inventada');
 });
 
-test('no breu absoluto a partícula existe: piso celeste, nunca (0, 0, 0)', () => {
-    const mundo = makeSystem({
-        skyAt: () => 0, blockAt: () => 0, solidAt: () => true,
-        day: 0, elevation: MEIA_NOITE, blockColor: 0x745238,
-    });
-    mundo.particles.spawn(4, 7, 8, ID.STONE);
-    mundo.particles.spawnHitChips({ point: PONTO, ny: 1, type: ID.GRASS });
-    assert.ok(mundo.scene.children.length >= 12 + HIT_CHIP_TUNING.countMin);
-    for (let i = 0; i < mundo.scene.children.length; i++) {
-        const cor = mundo.scene.children[i].material.color;
-        const base = mundo.particles.baseColorAt(i);
-        assert.ok(luminancia(cor) > 0, 'alguma luz sempre chega');
-        assert.notDeepEqual([cor.r, cor.g, cor.b], [0, 0, 0], 'nunca (0, 0, 0)');
-        assert.ok(luminancia(cor) < luminancia(base) * 0.3,
-            `no breu fica sombra: ${luminancia(cor).toFixed(3)} de ${luminancia(base).toFixed(3)}`);
-    }
-    for (let frame = 0; frame < 30; frame++) mundo.particles.update(1 / 60);
-    for (const mesh of mundo.scene.children) assert.ok(luminancia(mesh.material.color) > 0);
-});
-
-// ------------------------------------------------- pool sem alocação em regime
 test('em regime o pool não aloca: malhas, materiais, vetores e cores são reutilizados', () => {
     const contagem = {};
     const embrulho = Base => class extends Base {
@@ -400,7 +647,8 @@ test('em regime o pool não aloca: malhas, materiais, vetores e cores são reuti
         MeshBasicMaterial: embrulho(THREE.MeshBasicMaterial),
         Color: embrulho(THREE.Color),
     };
-    const mundo = makeSystem({ three: threeContado, elevation: MEIA_NOITE, day: 0, skyAt: () => 0 });
+    const { lights } = ceuReal(HORA.NOITE);
+    const mundo = makeSystem({ three: threeContado, lights, skyAt: () => 0 });
     mundo.tochaNaMao(4.5, 12.5, 8.5, 2);
     const malhas = new Set(), materiais = new Set();
     // Satura o pool de propósito: com o teto de fragmentos vivos, todas as malhas
@@ -421,6 +669,7 @@ test('em regime o pool não aloca: malhas, materiais, vetores e cores são reuti
     }
     for (let i = 0; i < 40; i++) rodada();
     const teto = { ...contagem };
+    const luzesAntes = mundo.chamadas.luzes;
     for (let i = 0; i < 60; i++) rodada();
     for (const [classe, antes] of Object.entries(teto)) {
         assert.equal(contagem[classe], antes, `${classe} foi alocado em regime`);
@@ -433,105 +682,121 @@ test('em regime o pool não aloca: malhas, materiais, vetores e cores são reuti
         assert.notEqual(material.toneMapped, false, 'o Brilho (gama do renderer) continua valendo');
     }
     assert.ok(mundo.particles.freeSlotCount > 0, 'a morte devolve o fragmento ao pool');
+    // A irradiância da cena é lida uma vez por quadro, não uma vez por partícula.
+    const quadros = 60 * 40;
+    const leituras = mundo.chamadas.luzes - luzesAntes;
+    assert.ok(leituras <= quadros + 180, `getSceneLights chamado ${leituras} vezes em ${quadros} quadros`);
 });
 
 test('a luz das lascas é amostrada do lado de fora da face atingida', () => {
     // Só o voxel (5,7,8) está no sol; o bloco mirado (4,7,8) e o resto do mundo
-    // estão no breu. A lasca herda a luz do lado em que a face foi atingida.
-    const mundo = makeSystem({
-        skyAt: (x, y, z) => (x === 5 && y === 7 && z === 8 ? 15 : 0),
-        day: 1, elevation: MEIO_DIA,
-    });
-    mundo.particles.spawnHitChips({ point: { x: 4.98, y: 7.5, z: 8.5 }, nx: 1, ny: 0, nz: 0, type: ID.STONE });
-    const clara = mundo.scene.children.map(mesh => luminancia(mesh.material.color));
-    mundo.particles.clear();
-    mundo.particles.spawnHitChips({ point: { x: 4.02, y: 7.5, z: 8.5 }, nx: -1, ny: 0, nz: 0, type: ID.STONE });
-    const escura = mundo.scene.children.map(mesh => luminancia(mesh.material.color));
-    assert.ok(clara.length >= HIT_CHIP_TUNING.countMin && clara.length <= HIT_CHIP_TUNING.countMax);
-    assert.ok(escura.length >= HIT_CHIP_TUNING.countMin && escura.length <= HIT_CHIP_TUNING.countMax);
-    assert.ok(Math.min(...clara) > Math.max(...escura) * 1.5,
-        `a face voltada para o sol lasca clara: ${Math.min(...clara).toFixed(3)} × ${Math.max(...escura).toFixed(3)}`);
-    // A base (paleta do tile) não tem luz nenhuma dentro: é o albedo puro.
-    const base = mundo.particles.baseColorAt(0);
-    assert.ok(luminancia(base) > luminancia(mundo.scene.children[0].material.color),
-        'no breu a cor fica abaixo do albedo');
+    // estão no breu. A lasca nasce fora da face +X, então herda o sol.
+    const { lights } = ceuReal(HORA.NOITE);
+    const dia = ceuReal(HORA.MEIO_DIA).lights;
+    const FACE_SOL = { x: 4.97, y: 7.5, z: 8.5 };   // contato quase na divisa com o voxel 5
+    const ensolarado = makeSystem({ lights: dia, skyAt: vx => (vx === 5 ? 15 : 0) });
+    ensolarado.particles.spawnHitChips({ point: FACE_SOL, nx: 1, ny: 0, nz: 0, type: ID.STONE, strikes: 1, toolMatch: true });
+    assert.ok(ensolarado.scene.children.length >= HIT_CHIP_TUNING.countMin, 'as lascas nasceram');
+    const clara = malhas(ensolarado).map(m => luminancia(m.material.color));
+    assert.ok(clara.every(v => v > 0.02), `a lasca do lado do sol é clara: ${clara.map(v => v.toFixed(4))}`);
+
+    // A mesma face, o mesmo bloco e a mesma paleta, agora com o sol do outro
+    // lado: a lasca herda o breu.
+    const sombra = makeSystem({ lights: dia, skyAt: () => 0 });
+    sombra.particles.spawnHitChips({ point: FACE_SOL, nx: 1, ny: 0, nz: 0, type: ID.STONE, strikes: 1, toolMatch: true });
+    const escura = malhas(sombra).map(m => luminancia(m.material.color));
+    // A contagem de lascas é sorteada (3–6) e a paleta tem mais de um tom, então
+    // a comparação é entre os extremos dos dois lados, não índice a índice.
+    assert.ok(Math.max(...escura) < Math.min(...clara) * 0.6,
+        `sombra ${Math.max(...escura).toFixed(4)} vs sol ${Math.min(...clara).toFixed(4)}`);
+    assert.ok(Math.min(...clara) > Math.max(...escura) * 1.8, 'o lado do sol é bem mais claro');
+    // O offset na normal está no tuning: nunca nascem presas no voxel.
+    assert.ok(HIT_CHIP_TUNING.offsetMin > 0 && HIT_CHIP_TUNING.offsetMax > HIT_CHIP_TUNING.offsetMin);
 });
 
-test('o ciclo do dia inteiro muda a luz das partículas: manhã, meio-dia, poente e noite', () => {
-    const cores = [];
-    for (const elevacao of [0.06, MEIO_DIA, 0.02, MEIA_NOITE]) {
-        const mundo = makeSystem({
-            skyAt: () => 15, day: skyDaylightAt(elevacao), elevation: elevacao,
-        });
-        cores.push(luzDe(mundo).clone());
+test('o ciclo do dia inteiro muda a luz: manhã, meio-dia, poente e noite', () => {
+    const cores = {};
+    for (const [hora, worldTime] of Object.entries(HORA)) {
+        const { lights } = ceuReal(worldTime);
+        const mundo = makeSystem({ lights, skyAt: () => 15 });
+        cores[hora] = luzDe(mundo).clone();
     }
-    const [manha, meioDia, poente, noite] = cores;
-    assert.ok(luminancia(meioDia) > luminancia(manha), 'o meio-dia é o mais claro');
-    assert.ok(luminancia(manha) > luminancia(noite), 'e a noite o mais escuro');
-    assert.ok(manha.r > manha.b, 'sol baixo é dourado');
-    assert.ok(poente.r > poente.b, 'o poente também');
-    assert.ok(noite.b > noite.r, 'a noite é azul-fria');
-    // O fator solar/lunar continua sendo o do resto dos objetos do mundo.
-    const esperado = PARTICLE_LIGHT_TUNING.skyFloor
-        + PARTICLE_LIGHT_TUNING.skySpan * daylightForObjects(skyDaylightAt(MEIA_NOITE));
-    assert.ok(esperado < 0.4, 'a noite vem do fator lunar do repo');
-    assert.ok(Math.abs(luminancia(noite) - esperado * luminancia({ r: 0.601, g: 0.66, b: 1 })) < 0.02,
-        'e a tinta lunar entra na conta');
+    const { MANHA, MEIO_DIA, POENTE, NOITE } = cores;
+    assert.ok(luminancia(NOITE) < luminancia(POENTE), 'a noite é mais escura que o poente');
+    assert.ok(luminancia(POENTE) < luminancia(MANHA), 'o poente é mais escuro que a manhã');
+    assert.ok(luminancia(MANHA) < luminancia(MEIO_DIA), 'a manhã é mais escura que o meio-dia');
+    assert.ok(luminancia(NOITE) < luminancia(MEIO_DIA) * 0.25, 'a noite é muito mais escura');
+    // Tonalidade: o poente é quente, a noite é fria, o meio-dia é neutro.
+    assert.ok(POENTE.r > POENTE.b, 'o poente é dourado');
+    assert.ok(NOITE.b > NOITE.r, 'a noite é azul-fria');
+    assert.ok(Math.abs(MEIO_DIA.r - MEIO_DIA.b) < 0.02, 'o meio-dia é neutro');
+    assert.ok(MANHA.r > MANHA.b, 'a manhã de sol baixo já é quente');
+    // As quatro horas são distinguíveis na tela, não só nos decimais.
+    const tela = Object.values(cores).map(naTela);
+    for (let i = 1; i < tela.length; i++) {
+        assert.notDeepEqual(tela[i], tela[i - 1], 'cada hora tem a sua cor');
+    }
 });
 
+test('o clima entra na luz das partículas: chuva e mergulho usam as luzes reais', () => {
+    const limpo = ceuReal(HORA.MEIO_DIA);
+    const chuva = ceuReal(HORA.MEIO_DIA, { rainIntensity: 1 });
+    const mergulho = ceuReal(HORA.MEIO_DIA, { underwater: true });
+    const luz = lights => luminancia(luzDe(makeSystem({ lights, skyAt: () => 15 })).clone());
+    assert.ok(luz(chuva.lights) < luz(limpo.lights) * 0.8, 'a tempestade escurece o farelo');
+    assert.ok(luz(mergulho.lights) !== luz(limpo.lights), 'o mergulho muda a tinta');
+    const corMergulho = luzDe(makeSystem({ lights: mergulho.lights, skyAt: () => 15 })).clone();
+    assert.ok(corMergulho.b > corMergulho.r, 'debaixo d’água a luz é azul');
+});
+
+// ------------------------------------------------------------- opções e contrato
 test('partículas desligadas não nascem nem gastam luz', () => {
-    let ligado = false;
-    const mundo = makeSystem({ enabled: () => ligado });
-    mundo.tochaNaMao(4.5, 7.5, 8.5, 1);
+    let on = false;
+    const { lights } = ceuReal(HORA.MEIO_DIA);
+    const mundo = makeSystem({ lights, enabled: () => on });
     mundo.particles.spawn(4, 7, 8, ID.STONE);
-    assert.equal(mundo.particles.spawnHitChips({ point: PONTO, ny: 1, type: ID.STONE }), 0);
-    assert.equal(mundo.scene.children.length, 0);
-    const materiais = mundo.particles.materialCount;
-    mundo.particles.update(1 / 60);
-    assert.equal(mundo.particles.materialCount, materiais, 'o update sem partículas não aloca');
-    ligado = true;
+    mundo.particles.spawnHitChips({ point: PONTO, ny: 1, type: ID.STONE, strikes: 1, toolMatch: true });
+    assert.equal(mundo.scene.children.length, 0, 'Efeitos → Partículas off não emite nada');
+    assert.equal(mundo.chamadas.luzes, 0, 'e não gasta leitura de luz');
+    on = true;
     mundo.particles.spawn(4, 7, 8, ID.STONE);
-    assert.equal(mundo.scene.children.length, 12, 'religou, voltou a quebrar com luz');
-    assert.ok(luminancia(mundo.scene.children[0].material.color) > 0);
+    assert.equal(mundo.scene.children.length, 12, 'religou, voltou');
+    assert.ok(mundo.chamadas.luzes > 0, 'com partículas ligadas a luz é lida');
 });
 
-test('sem `readLight` o pool pinta a cor base pura — o contrato das ferramentas e dos testes antigos', () => {
+test('sem `readLight` o pool pinta a cor base pura — o contrato das ferramentas', () => {
     const scene = new THREE.Scene();
     const particles = createBreakParticleSystem({
-        THREE, getScene: () => scene, getBlockColor: () => 0x00ff00, getImmersionAt: () => 0,
+        THREE, getScene: () => scene, getImmersionAt: () => 0, isSolidAt: () => false,
+        getBlockColor: type => (type === ID.STONE ? 0x884422 : 0x00ff00),
     });
-    particles.spawn(1, 2, 3, 7);
-    assert.equal(scene.children.at(-1).material.color.getHex(), 0x00ff00, 'a cor vem do catálogo');
-    particles.spawn(1, 2, 3, null, { color: 0x884422, count: 1, spread: 0 });
-    assert.equal(scene.children.at(-1).material.color.getHex(), 0x884422, 'e do bicho, no golpe');
-    for (let frame = 0; frame < 30; frame++) particles.update(1 / 60);
-    for (const mesh of scene.children) {
-        assert.ok([0x00ff00, 0x884422].includes(mesh.material.color.getHex()), 'o update não repinta sem luz');
-    }
+    particles.spawn(4, 7, 8, ID.STONE);
+    assert.equal(scene.children[0].material.color.getHex(), 0x884422, 'a cor do catálogo, sem luz aplicada');
     particles.clear();
-    assert.equal(scene.children.length, 0);
+    particles.spawn(2, 7, 8, null, { color: 0x00ff00, count: 3 });
+    assert.equal(scene.children[0].material.color.getHex(), 0x00ff00, 'a cor do bicho, sem luz aplicada');
+    assert.ok(particles.materialCount <= 150, `materiais: ${particles.materialCount}`);
 });
 
-// ---------------------------------------------------------------- empacotamento
-test('módulo novo no importmap, na casca offline e no jogo', () => {
-    const html = ler('index.html');
-    const inicio = html.indexOf('<script type="importmap">') + '<script type="importmap">'.length;
-    const importmap = JSON.parse(html.slice(inicio, html.indexOf('</script>', inicio)));
+test('módulo no importmap, na casca offline e os quatro canais no jogo', () => {
+    const index = ler('index.html');
     const sw = ler('service-worker.js');
-    for (const arquivo of ['world-particle-lighting.js', 'world-break-particles.js']) {
-        assert.ok(importmap.imports[`./${arquivo}`], `${arquivo} fora do importmap`);
-        assert.ok(sw.includes(`'./${arquivo}'`), `${arquivo} fora do MINIMUM_SHELL`);
-    }
-    assert.match(sw, /const CACHE_VERSION = 'v\d+';/, 'a casca offline tem versão');
-
-    // O jogo injeta os quatro canais: voxel, céu, tocha da mão e relógio.
     const jogo = ler('src/core/game.js');
-    assert.match(jogo, /readLight: \(x, y, z, out\) => sampleVoxelLight\(x, y, z, readObjectLight, out\)/,
-        'a luz do voxel entra pela mesma amostragem dos objetos');
-    assert.match(jogo, /getSkyState: \(\) => worldSky/, 'o ciclo do dia entra pelo céu');
-    assert.match(jogo, /getHeldLight: readParticleHeldLight/, 'a tocha segurada entra pela PointLight da mão');
-    assert.match(jogo, /getTime: \(\) => performance\.now\(\) \* 0\.001/, 'e o tremor pelo relógio do jogo');
-    assert.match(jogo, /const particleHeldLight = \{ active: false/,
-        'o retrato da tocha é reutilizado: nada de objeto novo por quadro');
-    assert.match(jogo, /particleHeldLight\.intensity = light\.intensity;/, 'a candela tremulante é a da PointLight real');
+    for (const modulo of ['./world-particle-lighting.js', './world-break-particles.js']) {
+        assert.ok(index.includes(`"${modulo}": "${modulo}?v=`), `importmap sem ${modulo}`);
+        assert.ok(sw.includes(`'${modulo}'`), `casca offline sem ${modulo}`);
+    }
+    assert.match(sw, /CACHE_VERSION = 'v\d+'/);
+    // O jogo injeta os canais de luz: voxel, luzes da cena reais, tocha da mão e
+    // relógio. Sem `getSceneLights` o farelo voltaria a ser preto — e sem ele o
+    // ajuste antigo voltava a ser claro demais: os dois extremos são bug.
+    assert.match(jogo, /readLight: \(x, y, z, out\) => sampleVoxelLight\(x, y, z, readObjectLight, out\)/);
+    assert.match(jogo, /getSceneLights: \(\) => particleSceneLights/);
+    assert.match(jogo, /getHeldLight: readParticleHeldLight/);
+    assert.match(jogo, /getTime: \(\) => performance\.now\(\) \* 0\.001/);
+    assert.match(jogo, /particleSceneLights\.hemi = hemiLight;/);
+    assert.match(jogo, /particleSceneLights\.sun = sunLight;/);
+    // A guarda estrita da tocha: sem candela, o retrato vai inativo.
+    assert.match(jogo, /if \(!light \|\| !\(light\.intensity > 0\)\) \{\s*particleHeldLight\.active = false;/);
+    assert.ok(!jogo.includes('getSkyState'), 'o estado do céu saiu: quem manda é a luz da cena');
 });

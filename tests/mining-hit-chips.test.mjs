@@ -14,6 +14,7 @@ import * as THREE from '../vendor/three/three.module.js';
 import {
     HIT_CHIP_TUNING, chipPaletteFor, createBreakParticleSystem, planHitChips,
 } from '../world-break-particles.js';
+import { NEUTRAL_SCENE_LIGHTS } from '../world-particle-lighting.js';
 import { advanceHandAnimation, countStrikes, createHandAnimation } from '../world-hand-animation.js';
 import { ID } from '../world-catalog.js';
 
@@ -26,6 +27,11 @@ function setup(enabled = () => true) {
         getImmersionAt: () => 0,
         isSolidAt: () => false,
         enabled,
+        // As lascas desenham sem luzes da cena (`MeshBasicMaterial`), então a
+        // irradiância vem daqui. Neutra de propósito: este arquivo trata de
+        // cadência, origem, paleta e pool — quem testa a hora do dia e o breu da
+        // caverna é `tests/break-particles-lighting.test.mjs`.
+        getSceneLights: () => NEUTRAL_SCENE_LIGHTS,
     });
     return { scene, particles };
 }

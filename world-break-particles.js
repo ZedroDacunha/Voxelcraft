@@ -1,8 +1,10 @@
 import { atlasUV, BLOCKS, ID, TILE_PX } from './world-catalog.js';
 import { createTilePixelSource } from './src/textures/block-textures.js';
 import { DEFAULT_BLOCK_FACING, tileForBlockFace } from './world-block-orientation.js';
-import { brightestExposedLight, particleLightInto, PARTICLE_LIGHT_TUNING } from './world-particle-lighting.js';
-import { clamp01 } from './world-math.js';
+import {
+    brightestExposedLight, lightLevelOrZero, particleLightInto, sceneAmbientInto,
+    PARTICLE_LIGHT_TUNING,
+} from './world-particle-lighting.js';
 
 /**
  * Números de projeto das lascas de batida. Tudo o que os testes conferem vem
@@ -103,27 +105,42 @@ function gravelFragmentGeometry(cube) {
  * Pool único de fragmentos: os estilhaços da quebra completa, o efeito de golpe
  * num bicho e as lascas miúdas de cada batida de mineração.
  *
- * **Luz.** Cada fragmento guarda a própria **cor base pura** (albedo) em
+ * **Luz.** Cada fragmento guarda a própria **cor base pura** (albedo em linear) em
  * `Float32Array` e recebe por cima, a cada quadro, o vetor RGB composto por
- * [[world-particle-lighting.js]]: `skyLight` do voxel tintado pela cor do céu
- * (dia neutro, crepúsculo dourado, noite azul-fria), `blockLight` pela curva
- * quente âmbar das tochas colocadas com o tremor da chama, e a tocha segurada
- * pela atenuação de distância até o fragmento. Assim o estilhaço que cai da
- * entrada iluminada da caverna para o poço escuro escurece **em voo**, e a lasca
- * que salta perto da tocha da mão esquenta com ela.
+ * [[world-particle-lighting.js]]: a curva de `skyLight` do **mesher** vezes a
+ * irradiância das luzes reais da cena (o ciclo do dia, a chuva e o mergulho vêm
+ * nelas), `blockLight` pela curva quente âmbar das tochas colocadas com o tremor da
+ * chama, e a tocha segurada pela atenuação de distância até o fragmento. Assim o
+ * estilhaço que cai da entrada iluminada da caverna para o poço escuro escurece
+ * **em voo**, a lasca que salta perto da tocha da mão esquenta com ela, e no breu
+ * fechado o farelo é exatamente o breu da parede de onde saiu
+ * ([[BUG-20261209-particulas-claras-caverna-fechada]]).
  *
  * Para isso cada fragmento tem material próprio, e materiais, malhas, registros
  * e vetores vêm de um pool de reuso: em regime nada é alocado — nem no
  * nascimento, nem no `update`. O teto de materiais é o `maxParticles`.
  *
+ * Os fragmentos são `MeshBasicMaterial`: **nenhuma luz da cena chega neles** —
+ * nem a hemisférica/direcional do céu, nem a PointLight da mão. É o que impede a
+ * luz global de vazar para dentro de uma caverna fechada
+ * ([[BUG-20261209-particulas-claras-caverna-fechada]]), e é por isso que toda a
+ * iluminação vem das dependências abaixo e termina escrita na cor do material.
+ *
  * Dependências de luz (todas opcionais; sem `readLight` o pool pinta a cor base
  * pura, como as ferramentas de inspeção e os testes de física esperam):
  * - `readLight(x, y, z, out)`: `{ sky, block }` normalizados 0..1 do ponto — no
  *   jogo, `sampleVoxelLight` com o `readObjectLight` dos chunks;
- * - `getSkyState()`: `{ day, elevation }` do céu ([[world-sky.js]]);
+ * - `getSceneLights()`: `{ hemi, sun }` com as luzes **reais** da cena, que
+ *   [[world-sky.js]] pilota a cada quadro (ciclo, chuva, tempestade e mergulho já
+ *   estão nelas). Sem elas o canal celeste é escuro — nunca um fallback diurno;
  * - `getHeldLight()`: retrato reutilizado da PointLight da mão
  *   `{ active, x, y, z, intensity, distance, decay }`;
  * - `getTime()`: segundos, para o tremor das chamas.
+ *
+ * A cor base é sempre o albedo em **espaço linear**: o hex do catálogo via
+ * `setHex` (que o three já converte de sRGB) e a paleta das lascas via
+ * `setRGB(..., THREE.SRGBColorSpace)` — escrever 0..255 cru num espaço de
+ * trabalho linear faz o `ColorManagement` devolver o dobro do brilho na tela.
  */
 export function createBreakParticleSystem({
     THREE,
@@ -138,7 +155,7 @@ export function createBreakParticleSystem({
     // já está no ar termina sozinho, sem congelar no meio do caminho.
     enabled = () => true,
     readLight = null,
-    getSkyState = null,
+    getSceneLights = null,
     getHeldLight = null,
     getTime = null,
 }) {
@@ -158,9 +175,10 @@ export function createBreakParticleSystem({
     // Objetos de trabalho: um só de cada, preenchidos e reutilizados — nenhuma
     // alocação no nascimento nem no laço de render.
     const baseScratch = [0, 0, 0];
-    const lightInput = { sky: 1, block: 0, day: 1, elevation: 1, time: 0, held: null, x: 0, y: 0, z: 0 };
-    const lightOut = { r: 1, g: 1, b: 1 };
-    const sampleOut = { sky: 1, block: 0 };
+    const ambientScratch = { r: 0, g: 0, b: 0 };
+    const lightInput = { sky: 0, block: 0, ambient: ambientScratch, time: 0, held: null, x: 0, y: 0, z: 0 };
+    const lightOut = { r: 0, g: 0, b: 0 };
+    const sampleOut = { sky: 0, block: 0 };
     const sampleScratch = { sky: 0, block: 0 };
     const colorScratch = new THREE.Color();
 
@@ -176,8 +194,13 @@ export function createBreakParticleSystem({
         if (slot) {
             slot.mesh.geometry = fragment;
         } else {
+            const material = new THREE.MeshBasicMaterial();
+            // O padrão do three é branco: um material reciclado ou ainda não
+            // pintado apareceria como um clarão de um quadro. Nasce preto — quem
+            // diz a cor é a luz, escrita antes de a malha entrar na cena.
+            material.color.setRGB(0, 0, 0);
             slot = {
-                mesh: new THREE.Mesh(fragment, new THREE.MeshBasicMaterial()),
+                mesh: new THREE.Mesh(fragment, material),
                 material: null, velocity: new THREE.Vector3(),
                 isBlock: false, scale: 1, spin: 0, canBounce: false, life: 0,
                 lit: false, ownMaterial: true,
@@ -223,6 +246,17 @@ export function createBreakParticleSystem({
         baseRGB[j + 2] = baseScratch[2];
     }
 
+/** Lê a luz do ponto e garante o contrato: ausente, não numérica ou fora de
+     * 0..1 vira 0 — nunca um nível diurno herdado da leitura anterior. */
+    function readLightInto(x, y, z) {
+        sampleOut.sky = 0;
+        sampleOut.block = 0;
+        readLight(x, y, z, sampleOut);
+        sampleOut.sky = lightLevelOrZero(sampleOut.sky);
+        sampleOut.block = lightLevelOrZero(sampleOut.block);
+        return sampleOut;
+    }
+
     function storeLight(i, position) {
         lightSky[i] = sampleOut.sky;
         lightBlock[i] = sampleOut.block;
@@ -234,9 +268,7 @@ export function createBreakParticleSystem({
 
     /** Estado do céu, relógio e tocha da mão: uma leitura por quadro. */
     function beginLightFrame() {
-        const sky = getSkyState ? getSkyState() : null;
-        lightInput.day = sky && Number.isFinite(sky.day) ? sky.day : 1;
-        lightInput.elevation = sky && Number.isFinite(sky.elevation) ? sky.elevation : 1;
+        sceneAmbientInto(getSceneLights ? getSceneLights() : null, ambientScratch);
         lightInput.time = getTime ? getTime() : 0;
         lightInput.held = getHeldLight ? getHeldLight() : null;
     }
@@ -288,7 +320,7 @@ export function createBreakParticleSystem({
             if (blockType != null) {
                 brightestExposedLight(readLight, isSolidAt, Math.floor(x), Math.floor(y), Math.floor(z), sampleOut, sampleScratch);
             } else {
-                readLight(x, y, z, sampleOut);
+                readLightInto(x, y, z);
             }
             beginLightFrame();
             lightInput.sky = sampleOut.sky;
@@ -334,7 +366,6 @@ export function createBreakParticleSystem({
                     z + (Math.random() - 0.5) * spread,
                 );
             }
-            scene.add(mesh);
             const index = particles.length;
             particles.push(slot);
             slot.isBlock = isBlock;
@@ -353,6 +384,10 @@ export function createBreakParticleSystem({
             } else if (slot.ownMaterial) {
                 writeBaseColor(slot);
             }
+            // Só entra na cena com a cor final escrita: um fragmento reciclado
+            // carrega a cor do anterior, e o material novo nasce preto — em
+            // nenhum dos dois casos o primeiro quadro desenha outra coisa.
+            scene.add(mesh);
         }
     }
 
@@ -388,24 +423,32 @@ export function createBreakParticleSystem({
         // informou (testes e ferramentas de inspeção), pintada só no nascimento.
         const sampled = lightEnabled;
         const painted = sampled || Boolean(light);
-        if (sampled) {
-            beginLightFrame();
-        } else if (light) {
+        // A irradiância da cena vale nos dois caminhos: sem ela o canal celeste
+        // não tem o que multiplicar e a lasca sairia preta até no sol.
+        if (sampled || light) beginLightFrame();
+        if (!sampled && light) {
             // Luz informada pelo chamador (testes e ferramentas de inspeção):
-            // céu neutro, sem tremor nem mão — pintada só no nascimento, já que
-            // não há `readLight` para reiluminar em voo.
-            lightInput.day = 1; lightInput.elevation = 1; lightInput.time = 0; lightInput.held = null;
-            sampleOut.sky = clamp01(Number(light.sky) || 0);
-            sampleOut.block = clamp01(Number(light.block) || 0);
+            // sem tremor nem mão — pintada só no nascimento, já que não há
+            // `readLight` para reiluminar em voo.
+            lightInput.time = 0; lightInput.held = null;
+            sampleOut.sky = lightLevelOrZero(light.sky);
+            sampleOut.block = lightLevelOrZero(light.block);
             lightInput.sky = sampleOut.sky;
             lightInput.block = sampleOut.block;
         }
         for (let i = 0; i < total; i++) {
             const colorIndex = (Math.random() * palette.length) | 0;
             const base = palette[Math.min(colorIndex, palette.length - 1)];
-            baseScratch[0] = base[0] / 255;
-            baseScratch[1] = base[1] / 255;
-            baseScratch[2] = base[2] / 255;
+            // A paleta vem do texel do atlas, que é sRGB. O espaço de trabalho do
+            // three é linear: gravar `base / 255` cru faz o `ColorManagement`
+            // devolver ~2,4× o brilho na tela (0,04 vira 0,23), e é assim que uma
+            // lasca aparece clara numa caverna fechada. `setRGB` com
+            // `SRGBColorSpace` faz a conversão de entrada, como o `setHex` do
+            // catálogo e a amostragem da textura do terreno.
+            colorScratch.setRGB(base[0] / 255, base[1] / 255, base[2] / 255, THREE.SRGBColorSpace);
+            baseScratch[0] = colorScratch.r;
+            baseScratch[1] = colorScratch.g;
+            baseScratch[2] = colorScratch.b;
             const slot = acquireSlot(geometry, null);
             const mesh = slot.mesh;
             // Jitter tangencial: a distância à face fica só com o offset na
@@ -427,7 +470,6 @@ export function createBreakParticleSystem({
             const scale = tuning.scaleMin + Math.random() * (tuning.scaleMax - tuning.scaleMin);
             mesh.scale.setScalar(scale);
             mesh.rotation.y = Math.random() * Math.PI;
-            scene.add(mesh);
             const index = particles.length;
             particles.push(slot);
             slot.isBlock = true;
@@ -439,7 +481,7 @@ export function createBreakParticleSystem({
             storeBase(index);
             if (sampled) {
                 // Luz incidente exatamente na face atingida, do lado de fora.
-                readLight(mesh.position.x, mesh.position.y, mesh.position.z, sampleOut);
+                readLightInto(mesh.position.x, mesh.position.y, mesh.position.z);
                 lightInput.sky = sampleOut.sky;
                 lightInput.block = sampleOut.block;
             }
@@ -452,6 +494,8 @@ export function createBreakParticleSystem({
             } else {
                 writeBaseColor(slot);
             }
+            // Cor final escrita antes de a lasca entrar na cena (ver `spawn`).
+            scene.add(mesh);
         }
         return total;
     }
@@ -509,7 +553,7 @@ export function createBreakParticleSystem({
         sampleAge[i] += dt;
         if (vx !== voxelX[i] || vy !== voxelY[i] || vz !== voxelZ[i]
             || sampleAge[i] >= PARTICLE_LIGHT_TUNING.resampleInterval) {
-            readLight(position.x, position.y, position.z, sampleOut);
+            readLightInto(position.x, position.y, position.z);
             lightSky[i] = sampleOut.sky;
             lightBlock[i] = sampleOut.block;
             voxelX[i] = vx; voxelY[i] = vy; voxelZ[i] = vz;
@@ -554,14 +598,12 @@ export function createBreakParticleSystem({
      * shader é um só: todos os fragmentos são `MeshBasicMaterial`). */
     function warmupMaterials() {
         if (warmupSlots.length === 0) {
-            for (const hex of [getBlockColor?.(ID.STONE), 0xffffff]) {
-                const slot = acquireSlot(geometry, null);
-                baseFromHex(hex);
-                writeBaseColor(slot);
-                warmupSlots.push(slot);
-            }
-            // O aquecimento só precisa dos materiais (o programa é um só): as
-            // malhas voltam ao pool em vez de ficar reservadas.
+            // O aquecimento só precisa dos materiais (o programa é um só), e eles
+            // ficam **pretos**: a cor de um fragmento é escrita quando ele nasce,
+            // e um material de pré-aquecimento branco seria um clarão de um quadro
+            // se algum dia entrasse na cena sem pintura. As malhas voltam ao pool
+            // em vez de ficar reservadas.
+            for (let i = 0; i < 2; i++) warmupSlots.push(acquireSlot(geometry, null));
             for (const slot of warmupSlots) freeSlots.push(slot);
         }
         return warmupSlots.map(slot => slot.material);

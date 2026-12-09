@@ -1,4 +1,6 @@
-import { clamp01, smoothstep } from './world-math.js';
+// `smoothstep` é usado no escopo do módulo (as curvas do ciclo exportadas); o
+// `clamp01` do `update` vem injetado na fábrica, como sempre foi.
+import { smoothstep } from './world-math.js';
 
 /**
  * Direção do sol para uma hora do dia (fração 0..1, onde 0,25 é o meio-dia).
@@ -23,11 +25,15 @@ export function sunDirectionAt(worldTime, target = { x: 0, y: 0, z: 0 }) {
     return target;
 }
 
-// --- Tinta da luz celeste ----------------------------------------------------
-// As mesmas cores que o céu e a luz direcional já usam, exportadas para que
-// qualquer objeto solto do mundo (partículas de quebra, lascas de batida —
-// [[world-particle-lighting.js]]) componha a luz com a **mesma** tinta do céu,
-// em vez de inventar uma segunda paleta ou escurecer em cinza chapado.
+// --- Cores e curvas do ciclo, exportadas -------------------------------------
+// O céu é a única fonte de verdade da luz do mundo: ele escreve a cada quadro a
+// cor e a intensidade da `HemisphereLight` e da `DirectionalLight` da cena
+// (dia neutro, crepúsculo dourado, noite azul-fria, e já com chuva, tempestade e
+// mergulho aplicados). Quem desenha sem luzes — as partículas de quebra e as
+// lascas de batida, em `MeshBasicMaterial`
+// ([[world-particle-lighting.js]]) — lê **essas luzes**, em vez de inventar uma
+// segunda paleta ou de escurecer em cinza chapado. As constantes e as curvas
+// abaixo são as que o próprio `update` usa.
 
 /** O sol baixo do crepúsculo: `warmLight` do céu e `hemiSkyDusk`. */
 export const SKY_SUNSET_HEX = 0xffb070;
@@ -38,44 +44,6 @@ export const SKY_MOON_HEX = 0x8fa6ff;
 export const SKY_DAY_EDGES = Object.freeze({ low: -0.12, high: 0.28 });
 export const SKY_TWILIGHT_EDGES = Object.freeze({ low: 0.025, high: 0.32 });
 
-function srgbToLinear(value) {
-    const c = clamp01(value);
-    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-}
-
-/** Cor sRGB em RGB linear normalizado pelo canal mais forte: vira **tinta**
- * (matiz pura, sem energia), para a intensidade continuar vindo da curva de
- * luz de quem a aplica. */
-function tintFrom(hex) {
-    const r = srgbToLinear(((hex >> 16) & 255) / 255);
-    const g = srgbToLinear(((hex >> 8) & 255) / 255);
-    const b = srgbToLinear((hex & 255) / 255);
-    const peak = Math.max(r, g, b) || 1;
-    return Object.freeze({ r: r / peak, g: g / peak, b: b / peak });
-}
-
-const TINT_WHITE = Object.freeze({ r: 1, g: 1, b: 1 });
-const TINT_SUNSET = tintFrom(SKY_SUNSET_HEX);
-const TINT_MOON = tintFrom(SKY_MOON_HEX);
-
-/** Quanto da tinta entra: 1 seria o matiz cheio, e o matiz cheio de noite é
- * azul demais para um objeto que precisa continuar lendo como a própria matéria.
- * Metade do caminho entre o branco e a tinta mantém o tom sem virar filtro. */
-export const SKY_TINT_SATURATION = 0.55;
-
-/** Tintas da luz celeste: dia neutro, crepúsculo dourado, noite azul-fria. */
-export const SKY_LIGHT_TINT_DAY = TINT_WHITE;
-export const SKY_LIGHT_TINT_DUSK = Object.freeze({
-    r: 1 + (TINT_SUNSET.r - 1) * SKY_TINT_SATURATION,
-    g: 1 + (TINT_SUNSET.g - 1) * SKY_TINT_SATURATION,
-    b: 1 + (TINT_SUNSET.b - 1) * SKY_TINT_SATURATION,
-});
-export const SKY_LIGHT_TINT_NIGHT = Object.freeze({
-    r: 1 + (TINT_MOON.r - 1) * SKY_TINT_SATURATION,
-    g: 1 + (TINT_MOON.g - 1) * SKY_TINT_SATURATION,
-    b: 1 + (TINT_MOON.b - 1) * SKY_TINT_SATURATION,
-});
-
 /** Fração de dia do céu para a elevação do sol — a mesma curva do `update`. */
 export function skyDaylightAt(elevation) {
     return smoothstep(SKY_DAY_EDGES.low, SKY_DAY_EDGES.high, Number(elevation) || 0);
@@ -84,24 +52,6 @@ export function skyDaylightAt(elevation) {
 /** Quanto o crepúsculo domina: 1 com o sol no horizonte, 0 no zênite/na madrugada. */
 export function skyTwilightAt(elevation) {
     return 1 - smoothstep(SKY_TWILIGHT_EDGES.low, SKY_TWILIGHT_EDGES.high, Math.abs(Number(elevation) || 0));
-}
-
-/**
- * Tinta da luz celeste para (`day`, `twilight`), escrita em `out` e devolvida:
- * noite → dia, e o crepúsculo puxa para o dourado por cima — a mesma ordem de
- * composição das tintas do céu (`copy(night).lerp(day, day).lerp(dusk, twilight)`).
- * Ao meio-dia devolve exatamente o branco neutro, então o dia de sempre não muda.
- */
-export function skyLightTintInto(day, twilight, out = { r: 1, g: 1, b: 1 }) {
-    const d = clamp01(Number(day) || 0);
-    const t = clamp01(Number(twilight) || 0);
-    out.r = (SKY_LIGHT_TINT_NIGHT.r + (SKY_LIGHT_TINT_DAY.r - SKY_LIGHT_TINT_NIGHT.r) * d);
-    out.g = (SKY_LIGHT_TINT_NIGHT.g + (SKY_LIGHT_TINT_DAY.g - SKY_LIGHT_TINT_NIGHT.g) * d);
-    out.b = (SKY_LIGHT_TINT_NIGHT.b + (SKY_LIGHT_TINT_DAY.b - SKY_LIGHT_TINT_NIGHT.b) * d);
-    out.r += (SKY_LIGHT_TINT_DUSK.r - out.r) * t;
-    out.g += (SKY_LIGHT_TINT_DUSK.g - out.g) * t;
-    out.b += (SKY_LIGHT_TINT_DUSK.b - out.b) * t;
-    return out;
 }
 
 // Um triângulo na profundidade máxima: o teste de profundidade descarta o céu
