@@ -24,6 +24,17 @@ já nascem claros. Nenhum draw call, nenhum material e nenhuma alocação por
 quadro foram adicionados: o destaque continua sendo um passe no shader do
 próprio terreno.
 
+> **Revisão do dia seguinte.** Os números desta rodada (7% no miolo, 34% na
+> aresta, branco constante) foram substituídos em
+> [[MELHORIA-20261209-selecao-bloco-discreta]]: o véu caiu para **1,5–2,5%** no
+> miolo e **13–18%** na aresta, e a tinta da mistura passou a ser atenuada pelo
+> brilho do lugar — cinza-ardósia no breu, branco só sob sol. O que esta rodada
+> estabeleceu e **continua valendo** é a arquitetura (um passe no shader do
+> terreno, sem malha nem draw call extra), o contorno na faixa das arestas com
+> `BLOCK_SELECTION_EDGE_WIDTH`, o teto de arte de 245/255, o ramo `preserveTint` do
+> capim e a sonda de 256 px que mede o destaque na GPU. As tabelas abaixo ficam
+> como registro do que se media então.
+
 Branch pedida: `feat/ajuste-opacidade-selecao-bloco` — o trabalho foi empilhado
 na branch da sessão, que vem do mesmo `main` de
 [[MELHORIA-20261208-calibracao-luz-tocha-equipada]].

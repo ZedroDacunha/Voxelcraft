@@ -153,20 +153,47 @@ async def main():
         assert light["probeCalls"] == 1, light
         # O destaque é medido na GPU comparando a placa com o alvo marcado e com ele
         # limpo: a região que muda tem de ser exatamente uma célula (128x128 px na
-        # sonda de 256, 128 px por bloco), sem um pixel de vizinho. O miolo fica em
-        # BLOCK_SELECTION_FILL e o canto, onde as duas arestas se somam, satura em
-        # BLOCK_SELECTION_EDGE — os dois lidos do módulo, não decorados aqui.
-        probe, fill, edge = light["probe"], light["fill"], light["edge"]
+        # sonda de 256, 128 px por bloco), sem um pixel de vizinho. O miolo fica no
+        # véu do dia e o canto, onde as duas arestas se somam, satura no contorno —
+        # os dois lidos do módulo (com a tinta do brilho), não decorados aqui.
+        probe, fill, edge, tint = light["probe"], light["fill"], light["edge"], light["tint"]
         assert probe["box"][2:] == [128, 128], probe
         assert probe["box"][0] == 128, probe
         assert probe["litPixels"] == 128 * 128, probe
+        assert fill <= 0.04 and edge <= 0.22, light
         for channel in range(3):
             base = probe["clean"][channel]
-            assert abs(probe["low"][channel] - (base + (255 - base) * fill)) <= 1, probe
-            assert abs(probe["high"][channel] - (base + (255 - base) * edge)) <= 1, probe
+            assert abs(probe["low"][channel] - (base + (tint[channel] - base) * fill)) <= 1, probe
+            assert abs(probe["high"][channel] - (base + (tint[channel] - base) * edge)) <= 1, probe
             assert probe["high"][channel] > probe["low"][channel], probe
-        for base, selected in zip(light["baseline"][:3], light["selected"][:3]):
-            assert abs(selected - (base + (255 - base) * fill)) <= 1, light
+        for channel, (base, selected) in enumerate(zip(light["baseline"][:3], light["selected"][:3])):
+            assert abs(selected - (base + (tint[channel] - base) * fill)) <= 1, light
+
+        # Breu: a mesma placa com o brilho do lugar em zero. O véu cai para o piso e
+        # a tinta esfria para o cinza-ardósia. A placa da sonda é apagada (a textura
+        # de 180 entra como linear, o alvo não aplica a codificação de saída e o
+        # Lambert divide por pi: ~57/255), então a ardósia ainda fica ACIMA dela e o
+        # destaque clareia de leve — o mesmo sinal da pedra da caverna (23 -> miolo
+        # 24, aresta 35). O que se cobra aqui é que marque muito menos que de dia.
+        dark = light["darkProbe"]
+        dark_fill, dark_edge, dark_tint = light["darkFill"], light["darkEdge"], light["darkTint"]
+        assert dark_fill < fill and dark_edge < edge, light
+        assert dark_fill <= 0.015 and dark_edge <= 0.14, light
+        # Tinta fria (azul acima do vermelho) e mais escura que o branco do dia.
+        assert dark_tint[0] < dark_tint[1] < dark_tint[2] < tint[0], light
+        # Continua dentro da célula apontada, sem tocar em vizinho.
+        assert dark["box"] == probe["box"], dark
+        assert dark["litPixels"] <= probe["litPixels"], dark
+        for channel in range(3):
+            base = dark["clean"][channel]
+            # Miolo com o véu do piso, faixa das arestas com o contorno do piso.
+            assert abs(dark["low"][channel] - (base + (dark_tint[channel] - base) * dark_fill)) <= 1, dark
+            assert abs(dark["high"][channel] - (base + (dark_tint[channel] - base) * dark_edge)) <= 1, dark
+            # Contraste do breu abaixo do de dia, canal a canal.
+            assert dark["high"][channel] - dark["low"][channel] < probe["high"][channel] - probe["low"][channel], dark
+        for channel, (base, selected) in enumerate(zip(light["baseline"][:3], light["darkSelected"][:3])):
+            assert abs(selected - (base + (dark_tint[channel] - base) * dark_fill)) <= 1, light
+            assert abs(selected - base) < abs(light["selected"][channel] - base), light
         grass_light = await host.evaluate("""async () => {
             const { testGrassLightingRender } = await import("/tools/test-grass-lighting-render.mjs");
             return await testGrassLightingRender();

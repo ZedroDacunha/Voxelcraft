@@ -82,7 +82,7 @@ import {
     CHUNK_SIZE, DEATH_DROP_TTL, MAX_BREATH, MAX_HEALTH, MAX_HUNGER,
     PLAYER_INVENTORY_SIZE, START_TIME, WORLD_HEIGHT,
 } from '../../world-save-settings.js';
-import { configureBlockSelection, updateBlockSelection } from '../../world-block-selection.js';
+import { configureBlockSelection, createSelectionGlow, selectionGlowAt, updateBlockSelection } from '../../world-block-selection.js';
 import { configureTorchFlicker, updateWorldLightingEffects } from '../../world-lighting-effects.js';
 import { FurnaceSmokeSystem } from '../../world-furnace-effects.js';
 import { canHarvest, damageTool as damageToolStack, getBreakTime } from '../../world-tool-rules.js';
@@ -420,7 +420,7 @@ class World {
             map: atlas, alphaTest: 0.5, transparent: false, depthWrite: true, vertexColors: true, side: THREE.DoubleSide,
         });
         
-        this.placedTorches = createPlacedTorches(THREE, scene, selectionCenter);
+        this.placedTorches = createPlacedTorches(THREE, scene, selectionCenter, selectionGlow);
         this.furnaceSmoke = new FurnaceSmokeSystem(THREE, scene);
         this.water = new WaterSystem(atlas);
         // A água e o terreno recebem a mesma direção solar e o mesmo ciclo do céu.
@@ -434,9 +434,9 @@ class World {
         // separado — os assets de decoração nascem antes do céu). Sem ele, uma
         // estalactite na boca da caverna ficaria neutra ao lado de pedra esquentada.
         attachSpeleothemDaylight(this.caveFeatureAssets?.materials?.speleothem, skyUniforms);
-        configureBlockSelection(this.chunkMaterial, selectionCenter);
+        configureBlockSelection(this.chunkMaterial, selectionCenter, false, false, selectionGlow);
         configureSandConnection(THREE,this.chunkMaterial);
-        configureBlockSelection(this.cutoutMaterial, selectionCenter);
+        configureBlockSelection(this.cutoutMaterial, selectionCenter, false, false, selectionGlow);
     }
     rebuildSkyLightColumn(chunk, lx, lz) {
         // A coluna em si mora em `src/world/world-lighting.js` (extraída do
@@ -3792,6 +3792,12 @@ function chunkVisibleForMeshing(chunk){
     return meshFrustum.intersectsBox(meshChunkBox);
 }
 const selectionCenter = new THREE.Vector3(0, -2, 0);
+// Brilho do lugar onde está o bloco mirado (0 no breu, 1 sob sol): é ele que
+// atenua a tinta e a opacidade do destaque, para o voxel apontado não parecer
+// aceso dentro de uma caverna fechada ([[world-block-selection.js]]). Estado
+// compartilhado por todos os materiais patched — uma escrita por quadro.
+const selectionGlow = createSelectionGlow();
+const selectionLightSample = { sky: 0, block: 0 };
 let currentHit = null;
 const tmpDir = new THREE.Vector3();
 const creatureAim = new THREE.Vector3();
@@ -4930,7 +4936,21 @@ function updateTarget() {
         miningAimDir.copy(tmpDir);
     }
     const showTarget = !fingerAimEnabled() || touchAim.on || touchBreakPointerId !== null;
-    updateBlockSelection(selectionCenter, showTarget ? currentHit : null);
+    const target = showTarget ? currentHit : null;
+    updateBlockSelection(selectionCenter, target);
+    updateSelectionGlow(target);
+}
+
+// Brilho local do alvo, uma vez por quadro e sem alocar: a luz do **ar encostado
+// na face mirada** (a célula sólida em si quase sempre guarda 0), o fator solar do
+// céu e a tocha segurada pela atenuação de distância. Sem alvo, o destaque some
+// junto com o centro fora do mundo e o brilho volta ao piso escuro.
+function updateSelectionGlow(hit) {
+    if (!hit) { selectionGlow.value = 0; return; }
+    sampleVoxelLight(hit.x + hit.nx + 0.5, hit.y + hit.ny + 0.5, hit.z + hit.nz + 0.5,
+        readObjectLight, selectionLightSample);
+    selectionGlow.value = selectionGlowAt(selectionLightSample, worldSky.day,
+        readParticleHeldLight(), hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
 }
 
 // =====================================================================
@@ -5648,7 +5668,7 @@ async function init() {
     for (const material of tallGrassMaterials) {
         configureWindSway(material, { direction: windDirection });
         configureTallGrassLighting(material);
-        configureBlockSelection(material, selectionCenter, false, true);
+        configureBlockSelection(material, selectionCenter, false, true, selectionGlow);
     }
     const grassGeometries = TALL_GRASS_VARIANTS.map((_, variant) => createTallGrassGeometry({ THREE, variant }));
     window.testInstancedMesh = () => testInstancedMesh(THREE, renderer);
