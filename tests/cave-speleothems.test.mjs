@@ -1157,7 +1157,12 @@ test('no breu e sob a tocha, a formação brilha como a STONE ao lado', async ()
     // pontas ficam pinadas: a curva quente e o caminho quente preservado.
     assert.match(efeitos, /float caveTorch = voxelWarmLight\(vTorchInfluence \* torchFlicker\);/,
         'a curva quente do terreno mudou');
-    assert.match(efeitos, /caveTint = vLightHueStrength > 0\.001 \? voxelHueLight\(caveTorch, vLightHue, vLightHueStrength\) : caveTorch;/,
+    // A força da matiz é a **saturação** do RGB (não um quarto componente): o
+    // programa do terreno já usava oito slots de atributo, o limite mínimo do
+    // WebGL1, e um `vec4` a mais estourava a compilação no CI.
+    assert.match(efeitos, /float caveHue = voxelHueStrengthOf\(vLightHue\);/,
+        'o cálculo da força da matiz mudou');
+    assert.match(efeitos, /caveTint = caveHue > 0\.001 \? voxelHueLight\(caveTorch, vLightHue, caveHue\) : caveTorch;/,
         'o desvio colorido do terreno mudou');
     assert.match(efeitos, /totalEmissiveRadiance \+= voxelTorchAlbedo \* \(0\.86 \* caveTint\);/,
         'a emissão do terreno mudou');

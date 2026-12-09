@@ -18,8 +18,11 @@ export function testTerrainLight() {
     camera.position.z = 2;
     const geometry = new THREE.PlaneGeometry(2, 2);
     const count = geometry.attributes.position.count;
-    for (const name of ['torchInfluence', 'furnaceFlame', 'color']) {
-        const size = name === 'color' ? 3 : 1;
+    // `torchInfluence` é vec2 (tocha, fornalha) desde a Etapa 2 do cogumelo:
+    // os dois dividiam atributos e o programa do terreno chegava ao limite de
+    // oito slots de vértice do WebGL1.
+    for (const name of ['torchInfluence', 'color']) {
+        const size = name === 'torchInfluence' ? 2 : 3;
         geometry.setAttribute(name, new THREE.Float32BufferAttribute(new Float32Array(count * size).fill(size === 3 ? 1 : 0), size));
     }
     const atlas = new THREE.DataTexture(new Uint8Array([180, 180, 180, 255]), 1, 1);
@@ -94,7 +97,8 @@ export function testTerrainLight() {
         sky.lightDirection.value.z = -1;
         const shade = sample();
         const after = renderer.info.render.calls;
-        geometry.attributes.torchInfluence.array.fill(1);
+        // Só o canal da tocha (x); y é o fogo da fornalha e continua 0.
+        for (let i = 0; i < count; i++) geometry.attributes.torchInfluence.setX(i, 1);
         geometry.attributes.torchInfluence.needsUpdate = true;
         const torch = sample();
         sky.daylight.value = 0;

@@ -103,7 +103,7 @@ export function extractChunkMeshSnapshot(chunk,getChunk,{getFacing=()=>DEFAULT_B
         hue:hue.subarray(0,size*3)};
 }
 const SNAPSHOT_KEYS=['voxels','sky','light','states','hue'];
-const RESULT_KEYS=['positions','normals','uvs','colors','torchInfluence','furnaceFlame','sandConnection','lightHue','indices'];
+const RESULT_KEYS=['positions','normals','uvs','colors','torchInfluence','sandConnection','lightHue','indices'];
 function transferBuffers(packet,keys){
     const transferSet=new Set();
     for(const key of keys){
@@ -305,10 +305,10 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
     // Buffers de rascunho reaproveitados entre chunks: `growTypedArray` pode
     // trocar as arrays no meio do caminho, e `storeScratch()` devolve a versão
     // final para a próxima malha usar.
-    let { positions, normals, uvs, colors, torchInfluence, furnaceFlame, sandConnection, lightHue, indices, cutoutIndices, waterIndices } =
+    let { positions, normals, uvs, colors, torchInfluence, sandConnection, lightHue, indices, cutoutIndices, waterIndices } =
         acquireMeshScratch(scratch, CS * CS * 8, CS * CS * 12);
     const storeScratch = () => storeMeshScratch(scratch, {
-        positions, normals, uvs, colors, torchInfluence, furnaceFlame, sandConnection, lightHue, indices, cutoutIndices, waterIndices,
+        positions, normals, uvs, colors, torchInfluence, sandConnection, lightHue, indices, cutoutIndices, waterIndices,
     });
     let vertexCount = 0, indexCount = 0, cutoutIndexCount = 0, waterIndexCount = 0;
     const growTypedArray = (array, required) => {
@@ -369,10 +369,12 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
                     normals = growTypedArray(normals, (vertexCount + 4) * 3);
                     uvs = growTypedArray(uvs, (vertexCount + 4) * 2);
                     colors = growTypedArray(colors, (vertexCount + 4) * 3);
-                    torchInfluence = growTypedArray(torchInfluence, vertexCount + 4);
-                    furnaceFlame = growTypedArray(furnaceFlame, vertexCount + 4);
+                    // `vec2`: x é a luz da tocha, y o fogo da fornalha. Fundidos
+                    // num atributo só para o programa do terreno não passar dos oito
+                    // slots de vértice do WebGL1 (o limite mínimo).
+                    torchInfluence = growTypedArray(torchInfluence, (vertexCount + 4) * 2);
                     sandConnection = growTypedArray(sandConnection, vertexCount + 4);
-                    lightHue = growTypedArray(lightHue, (vertexCount + 4) * 4);
+                    lightHue = growTypedArray(lightHue, (vertexCount + 4) * 3);
                     const sandMask = !shape && f.kind==='top' ? sandConnectionMaskAt(blockAt,lx,y,lz,t) : 0;
                     let target, targetOffset;
                     if (renderMode === 'cutout' || renderMode === 'door' || renderMode === 'bed') {
@@ -414,14 +416,18 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
                         }
                         ambientOcclusionAt(lx, y, lz, f, c, renderMode !== 'liquid');
                         colors[p] = shade[0]; colors[p + 1] = shade[1]; colors[p + 2] = shade[2];
-                        torchInfluence[vertex] = shade[3];
-                        furnaceFlame[vertex] = furnaceFlameFace ? 1 : 0;
+                        const torchSlot = vertex * 2;
+                        torchInfluence[torchSlot] = shade[3];
+                        torchInfluence[torchSlot + 1] = furnaceFlameFace ? 1 : 0;
                         sandConnection[vertex] = sandMask;
-                        const hueSlot = vertex * 4;
+                        // Só RGB: a força é a saturação da matiz, derivada no
+                        // shader. O quarto componente custava um atributo de
+                        // vértice inteiro num programa que já usava oito — o
+                        // limite mínimo do WebGL1.
+                        const hueSlot = vertex * 3;
                         lightHue[hueSlot] = hueShade[0];
                         lightHue[hueSlot + 1] = hueShade[1];
                         lightHue[hueSlot + 2] = hueShade[2];
-                        lightHue[hueSlot + 3] = hueShade[3];
                     }
                     vertexCount += 4;
                     target[targetOffset] = ndx; target[targetOffset + 1] = ndx + 1;
@@ -450,9 +456,9 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
     return {revision:snapshot.revision,meshVersion:snapshot.meshVersion??snapshot.revision,vertexCount,indexCount,cutoutIndexCount,waterIndexCount,torchCells,
         positions:borrow?meshView(positions,vertexCount*3):exactMeshBuffer(positions,vertexCount*3),normals:borrow?meshView(normals,vertexCount*3):exactMeshBuffer(normals,vertexCount*3),
         uvs:borrow?meshView(uvs,vertexCount*2):exactMeshBuffer(uvs,vertexCount*2),colors:borrow?meshView(colors,vertexCount*3):exactMeshBuffer(colors,vertexCount*3),
-        torchInfluence:borrow?meshView(torchInfluence,vertexCount):exactMeshBuffer(torchInfluence,vertexCount),furnaceFlame:borrow?meshView(furnaceFlame,vertexCount):exactMeshBuffer(furnaceFlame,vertexCount),
+        torchInfluence:borrow?meshView(torchInfluence,vertexCount*2):exactMeshBuffer(torchInfluence,vertexCount*2),
         sandConnection:borrow?meshView(sandConnection,vertexCount):exactMeshBuffer(sandConnection,vertexCount),
-        lightHue:borrow?meshView(lightHue,vertexCount*4):exactMeshBuffer(lightHue,vertexCount*4),indices:mergedIndices};
+        lightHue:borrow?meshView(lightHue,vertexCount*3):exactMeshBuffer(lightHue,vertexCount*3),indices:mergedIndices};
 }
 
 export function markChunkDirty(dirty,chunk,priority=0){

@@ -28,8 +28,24 @@ export const WARM_LIGHT_WEIGHT = 0.86;
  *
  * A normalização pelo pico é também o que impede o branco: vermelho + azul no
  * mesmo vértice dá uma matiz magenta, não a soma dos três canais.
+ *
+ * A **força** não viaja como atributo: ela é a saturação da própria matiz
+ * (`(pico - mínimo) / pico`). Uma célula quente chega com `[1,1,1]` e força 0,
+ * uma de cogumelo com `[1,0.22,0.18]` e força 0.82 — o mesmo número que o
+ * mesher calculava, sem gastar o quarto componente. Isso importa: o programa do
+ * terreno já usava **oito** atributos de vértice, o limite mínimo do WebGL1, e
+ * um nono derrubava a compilação no SwiftShader do CI (tela preta em todos os
+ * testes de pixel).
  */
+export const HUE_UNIFORM_GLSL = `
+uniform float voxelHueMix;
+`;
 export const HUE_LIGHT_GLSL = `
+float voxelHueStrengthOf(vec3 hue) {
+    float peak = max(max(hue.r, hue.g), hue.b);
+    float floorValue = min(min(hue.r, hue.g), hue.b);
+    return peak > 0.0001 ? (peak - floorValue) / peak : 0.0;
+}
 vec3 voxelHueLight(vec3 warm, vec3 hue, float strength) {
     float peak = max(max(hue.r, hue.g), hue.b);
     vec3 tint = peak > 0.0001 ? hue / peak : vec3(1.0);
@@ -125,16 +141,19 @@ export function configureTorchFlicker(material, skyUniforms) {
     // mesmo material **sem** o atributo — o `defaultAttributeValues` cobre isso
     // com a constante "quente" e uma força zero, então nunca falta buffer.
     material.defaultAttributeValues ??= {};
-    material.defaultAttributeValues.lightHue = [1, 1, 1, 0];
+    // `vec3` e não `vec4`: a força da matiz é a **saturação** do próprio RGB
+    // (ver `HUE_LIGHT_GLSL`), então o quarto componente era um atributo inteiro
+    // a mais num programa que já tinha oito — o limite mínimo do WebGL1.
+    material.defaultAttributeValues.lightHue = [1, 1, 1];
     material.onBeforeCompile = shader => {
         shader.uniforms.uTorchTime = { value: 0 };
         shader.vertexShader = shader.vertexShader.replace(
             '#include <common>',
-            '#include <common>\nuniform float uTorchTime;\nattribute float torchInfluence;\nattribute float furnaceFlame;\nattribute vec4 lightHue;\nvarying float vTorchInfluence;\nvarying float vFurnaceFlame;\nvarying vec3 vLightHue;\nvarying float vLightHueStrength;'
+            '#include <common>\nuniform float uTorchTime;\n// `torchInfluence` é vec2: x = luz da tocha, y = fogo da fornalha. Os dois\n// dividiam atributos separados e o programa do terreno chegava a oito slots —\n// o limite mínimo do WebGL1 — antes de a matiz do cogumelo entrar.\nattribute vec2 torchInfluence;\nattribute vec3 lightHue;\nvarying float vTorchInfluence;\nvarying float vFurnaceFlame;\nvarying vec3 vLightHue;'
         );
         shader.vertexShader = shader.vertexShader.replace(
             '#include <color_vertex>',
-            '#include <color_vertex>\nvTorchInfluence = torchInfluence;\nvFurnaceFlame = furnaceFlame;\nvLightHue = lightHue.rgb;\nvLightHueStrength = lightHue.a;'
+            '#include <color_vertex>\nvTorchInfluence = torchInfluence.x;\nvFurnaceFlame = torchInfluence.y;\nvLightHue = lightHue;'
         );
         if (skyUniforms) {
             shader.uniforms.uTerrainDay = skyUniforms.daylight;
@@ -144,14 +163,14 @@ export function configureTorchFlicker(material, skyUniforms) {
             // O verde da cor de vértice guarda a luminosidade antes do tom quente da tocha.
             // As malhas de chunk estão alinhadas com os eixos do mundo.
             shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>
-                float exposure = smoothstep(0.18, 0.80, color.g) * (1.0 - torchInfluence);
+                float exposure = smoothstep(0.18, 0.80, color.g) * (1.0 - torchInfluence.x);
                 float sunFacing = clamp(dot(normal, uTerrainSun), 0.0, 1.0);
                 vec3 tint = mix(vec3(-0.045, 0.0, 0.095), vec3(0.095, 0.028, -0.045), sunFacing);
-                vColor.rgb *= 1.0 + tint * (uTerrainDay * exposure * (1.0 - furnaceFlame));`);
+                vColor.rgb *= 1.0 + tint * (uTerrainDay * exposure * (1.0 - torchInfluence.y));`);
         }
         shader.fragmentShader = shader.fragmentShader.replace(
             '#include <common>',
-            '#include <common>\nuniform float uTorchTime;\nvarying float vTorchInfluence;\nvarying float vFurnaceFlame;\nvarying vec3 vLightHue;\nvarying float vLightHueStrength;\n'+WARM_LIGHT_GLSL+HUE_LIGHT_GLSL
+            '#include <common>\nuniform float uTorchTime;\nvarying float vTorchInfluence;\nvarying float vFurnaceFlame;\nvarying vec3 vLightHue;\n'+WARM_LIGHT_GLSL+HUE_LIGHT_GLSL
         );
         shader.fragmentShader = shader.fragmentShader.replace(
             '#include <color_fragment>',
@@ -162,13 +181,14 @@ export function configureTorchFlicker(material, skyUniforms) {
         shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>',
             'vec3 voxelTorchAlbedo = diffuseColor.rgb;\n#include <color_fragment>');
         // Cogumelo vermelho/azul: a **matiz** do vértice entra no lugar da
-        // curva âmbar, na força interpolada. `vLightHueStrength` só é > 0 perto
-        // de um cogumelo — o resto do mundo usa o mesmo termo `voxelWarmLight`
-        // de sempre, com o termo colorido somando zero.
+        // curva âmbar, na força interpolada. `caveHue` (a saturação de
+        // `vLightHue`) só é > 0 perto de um cogumelo — o resto do mundo usa o
+        // mesmo termo `voxelWarmLight` de sempre, com o termo colorido zero.
         shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
             `#include <emissivemap_fragment>
              float caveTorch = voxelWarmLight(vTorchInfluence * torchFlicker);
-             vec3 caveTint = vLightHueStrength > 0.001 ? voxelHueLight(caveTorch, vLightHue, vLightHueStrength) : caveTorch;
+             float caveHue = voxelHueStrengthOf(vLightHue);
+             vec3 caveTint = caveHue > 0.001 ? voxelHueLight(caveTorch, vLightHue, caveHue) : caveTorch;
              totalEmissiveRadiance += voxelTorchAlbedo * (0.86 * caveTint);
              totalEmissiveRadiance += voxelTorchAlbedo * (0.48 * vFurnaceFlame * fireMask * firePulse);`);
         material.userData.torchFlickerShader = shader;

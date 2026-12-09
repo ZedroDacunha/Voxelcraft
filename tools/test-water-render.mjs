@@ -11,7 +11,7 @@ export function testWaterRender() {
     const plane = new THREE.PlaneGeometry(6, 6).rotateX(-Math.PI / 2);
     const count = plane.attributes.position.count;
     plane.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(count * 3).fill(1), 3));
-    plane.setAttribute('torchInfluence', new THREE.Float32BufferAttribute(new Float32Array(count), 1));
+    plane.setAttribute('torchInfluence', new THREE.Float32BufferAttribute(new Float32Array(count * 2), 2));
     const scene = new THREE.Scene();
     scene.fog = new THREE.Fog(0x91aac0, 20, 50);
     scene.background = new THREE.Color(0xc8bb94);

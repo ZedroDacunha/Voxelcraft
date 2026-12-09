@@ -21,7 +21,7 @@ const mesh=(c,map)=>buildChunkMeshBuffers(extractChunkMeshSnapshot(c,(x,z)=>map.
 function top(m,x,z){const out=[];for(let i=0;i<m.vertexCount;i+=4){
     const j=i*3;if(m.normals[j+1]!==1||m.positions[j+1]!==5)continue;
     const xs=[m.positions[j],m.positions[j+3],m.positions[j+6],m.positions[j+9]],zs=[m.positions[j+2],m.positions[j+5],m.positions[j+8],m.positions[j+11]];
-    if(Math.min(...xs)===x&&Math.min(...zs)===z)for(let n=0;n<4;n++)out.push({x:xs[n],z:zs[n],sky:m.colors[(i+n)*3],block:m.torchInfluence[i+n]});
+    if(Math.min(...xs)===x&&Math.min(...zs)===z)for(let n=0;n<4;n++)out.push({x:xs[n],z:zs[n],sky:m.colors[(i+n)*3],block:m.torchInfluence[(i+n)*2]});
 }return out;}
 test('capim é AIR para luz vertical e AO, sem afetar atenuação de folha',()=>{
     const c=chunk();floor(c);c.data[idx(5,5,5)]=ID.TALL_GRASS;light(c);

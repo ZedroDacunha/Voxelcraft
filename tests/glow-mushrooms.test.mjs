@@ -344,25 +344,33 @@ test('a luz da mão usa a cor do bloco segurado (vermelho rubi, azul cobalto)', 
 // Mesher e render: o atributo de matiz chega ao vértice e o shader o usa
 // ---------------------------------------------------------------------------
 
-test('o mesher emite `lightHue` (4 floats por vértice) e o buffer entra na geometria', () => {
+test('o mesher emite `lightHue` (3 floats por vértice) sem estourar os atributos', () => {
     const source = readFileSync(new URL('../world-mesh-buffers.js', import.meta.url), 'utf8');
-    assert.ok(/\[['"]lightHue['"],\s*['"]lightHue['"],\s*4\]/.test(source),
-        'GEOMETRY_ATTRIBUTES precisa declarar lightHue com 4 componentes');
-    assert.ok(source.includes("if (key === 'lightHue') return capacity * 4;"), 'rascunho com 4 floats');
+    assert.ok(/\[['"]lightHue['"],\s*['"]lightHue['"],\s*3\]/.test(source),
+        'GEOMETRY_ATTRIBUTES precisa declarar lightHue com 3 componentes');
+    assert.ok(source.includes("if (key === 'lightHue') return capacity * 3;"), 'rascunho com 3 floats');
     const mesher = readFileSync(new URL('../src/world/world-mesher.js', import.meta.url), 'utf8');
     assert.ok(mesher.includes("'lightHue'"), 'RESULT_KEYS/laço do mesher sem lightHue');
-    assert.ok(/lightHue\[hueSlot \+ 3\]/.test(mesher), 'força da matiz não é escrita');
+    // A força é derivada da saturação no shader: não há quarto componente.
+    assert.ok(!/lightHue\[hueSlot \+ 3\]/.test(mesher), 'lightHue não pode ter quarto componente');
     const precompile = readFileSync(new URL('../world-shader-precompile.js', import.meta.url), 'utf8');
     assert.ok(precompile.includes("setAttribute('lightHue'"), 'dummy do precompile sem lightHue');
+    // O orçamento de atributos do programa do terreno: o WebGL1 garante só 8.
+    // position, normal, uv, color (do three) + torchInfluence (vec2, fundiu o
+    // fogo da fornalha), sandConnection, lightHue = 7.
+    const attributes = source.match(/const GEOMETRY_ATTRIBUTES\s*=\s*Object\.freeze\(\[([\s\S]*?)\]\);/)[1];
+    assert.equal((attributes.match(/\[/g) || []).length, 7, 'GEOMETRY_ATTRIBUTES passou de 7 atributos');
+    assert.ok(!/furnaceFlame/.test(attributes), 'o fogo da fornalha virou o y do torchInfluence');
 });
 
 test('o shader do terreno lê `lightHue` e mistura no emissivo quente', () => {
     const shader = readFileSync(new URL('../world-lighting-effects.js', import.meta.url), 'utf8');
-    assert.ok(shader.includes("attribute vec4 lightHue"), 'atributo não declarado no vertex shader');
-    assert.ok(shader.includes('vLightHueStrength'), 'força não chega ao fragment shader');
+    assert.ok(shader.includes("attribute vec3 lightHue"), 'atributo não declarado no vertex shader');
+    assert.ok(shader.includes("attribute vec2 torchInfluence"), 'tocha e fornalha deviam ser um vec2');
+    assert.ok(shader.includes('voxelHueStrengthOf'), 'a força da matiz não é derivada');
     assert.ok(shader.includes('voxelHueLight'), 'não há mistura de matiz');
     // O caminho neutro continua exatamente o âmbar: força 0 não muda o emissivo.
-    assert.ok(/vLightHueStrength\s*>\s*0\.001/.test(shader), 'limiar do caminho neutro ausente');
+    assert.ok(/caveHue\s*>\s*0\.001/.test(shader), 'limiar do caminho neutro ausente');
     assert.ok(shader.includes('0.86'), 'peso do emissivo mudou de valor');
 });
 

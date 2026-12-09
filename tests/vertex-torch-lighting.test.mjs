@@ -58,7 +58,8 @@ test('o núcleo de produção interpola a luz artificial em faces e conserva RGB
     const top=[];
     for(let i=0;i<result.vertexCount;i++)if(result.normals[i*3+1]===1)top.push(i);
     assert.equal(top.length,4);
-    const samples=top.map(i=>result.torchInfluence[i]);
+    // `torchInfluence` é vec2 (tocha, fornalha): o canal da tocha fica em i*2.
+    const samples=top.map(i=>result.torchInfluence[i*2]);
     assert.ok(Math.max(...samples)>Math.min(...samples));
     assert.ok(Math.max(...samples)-Math.min(...samples)<.1);
     for(const i of top)assert.ok(Math.abs(result.colors[i*3]-.18)<1e-6);
