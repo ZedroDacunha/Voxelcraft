@@ -264,8 +264,10 @@ fetch, zero geometria, zero draw call.
   tinta efetivos de cada um.
 - `tools/test-online-browser.py` — a partida em dois navegadores cobra, além do que
   já cobria (região de exatamente 128×128 px, um bloco, `render.calls == 1`), que no
-  breu a tinta é mais escura que a placa, os pesos caem para o piso (≤ 0,015 / ≤ 0,14)
-  e o contraste do destaque é **menor** que o de dia.
+  breu os pesos caem para o piso (≤ 0,015 / ≤ 0,14), a tinta é fria (azul acima do
+  vermelho) e mais escura que o branco do dia, os pixels batem com a mistura prevista
+  pelos pesos efetivos e o contraste do destaque é **menor** que o de dia — sem sair
+  da célula apontada.
 - `index.html` — hashes do importmap re-carimbados por `npm run stamp`
   (`world-block-selection.js`, `src/core/game.js`, `src/world/world-placed-torches.js`).
 
@@ -290,6 +292,14 @@ cache dos arquivos alterados.
   brilho: no dia os pixels batem com `base + (255 − base) × 0,025` no miolo e
   `× 0,18` na aresta; no breu, com `base + (tinta − base) × 0,015` e `× 0,13`, e o
   contraste medido no breu é menor que o do dia.
+  A placa dessa sonda é **apagada** — a textura de 180 entra como linear
+  (`DataTexture` nasce `NoColorSpace`), o alvo não aplica a codificação de saída
+  (`outputColorSpace` de render target não-XR é `LinearSRGBColorSpace`) e o Lambert
+  divide por π, então `base ≈ 57/255`. A ardósia (113·122·134) fica **acima** dela:
+  no breu o destaque clareia a placa em ~1 nível no miolo e ~7 na aresta, exatamente
+  o sinal da pedra da caverna (23 → miolo 24, aresta 35), e não o de uma superfície
+  clara — o escurecimento de areia e lã branca no breu fica coberto pelos testes
+  numéricos, que varrem superfícies de 32 a 245.
 - Os números da tabela saíram de uma **sonda** executada no Node com o three do
   `vendor/` e o céu real do jogo (sem navegador no sandbox); os testes afirmam a
   mesma conta a partir dos literais do GLSL gerado, então shader, constantes e

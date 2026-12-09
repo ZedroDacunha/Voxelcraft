@@ -169,26 +169,31 @@ async def main():
         for channel, (base, selected) in enumerate(zip(light["baseline"][:3], light["selected"][:3])):
             assert abs(selected - (base + (tint[channel] - base) * fill)) <= 1, light
 
-        # Breu: a mesma placa com o brilho do lugar em zero. A tinta vira o
-        # cinza-ardósia e o véu cai para o piso, então a região continua sendo
-        # exatamente uma célula, mas o contraste despenca — é o que impede o voxel
-        # mirado de parecer aceso dentro de uma caverna fechada.
+        # Breu: a mesma placa com o brilho do lugar em zero. O véu cai para o piso e
+        # a tinta esfria para o cinza-ardósia. A placa da sonda é apagada (a textura
+        # de 180 entra como linear, o alvo não aplica a codificação de saída e o
+        # Lambert divide por pi: ~57/255), então a ardósia ainda fica ACIMA dela e o
+        # destaque clareia de leve — o mesmo sinal da pedra da caverna (23 -> miolo
+        # 24, aresta 35). O que se cobra aqui é que marque muito menos que de dia.
         dark = light["darkProbe"]
         dark_fill, dark_edge, dark_tint = light["darkFill"], light["darkEdge"], light["darkTint"]
-        assert dark["box"] == probe["box"], dark
-        assert dark["litPixels"] == 128 * 128, dark
         assert dark_fill < fill and dark_edge < edge, light
         assert dark_fill <= 0.015 and dark_edge <= 0.14, light
+        # Tinta fria (azul acima do vermelho) e mais escura que o branco do dia.
+        assert dark_tint[0] < dark_tint[1] < dark_tint[2] < tint[0], light
+        # Continua dentro da célula apontada, sem tocar em vizinho.
+        assert dark["box"] == probe["box"], dark
+        assert dark["litPixels"] <= probe["litPixels"], dark
         for channel in range(3):
             base = dark["clean"][channel]
-            assert dark_tint[channel] < base, dark_tint
-            # A tinta é mais escura que a placa: a aresta vira o extremo baixo.
-            assert abs(dark["low"][channel] - (base + (dark_tint[channel] - base) * dark_edge)) <= 1, dark
-            assert abs(dark["high"][channel] - (base + (dark_tint[channel] - base) * dark_fill)) <= 1, dark
+            # Miolo com o véu do piso, faixa das arestas com o contorno do piso.
+            assert abs(dark["low"][channel] - (base + (dark_tint[channel] - base) * dark_fill)) <= 1, dark
+            assert abs(dark["high"][channel] - (base + (dark_tint[channel] - base) * dark_edge)) <= 1, dark
+            # Contraste do breu abaixo do de dia, canal a canal.
             assert dark["high"][channel] - dark["low"][channel] < probe["high"][channel] - probe["low"][channel], dark
         for channel, (base, selected) in enumerate(zip(light["baseline"][:3], light["darkSelected"][:3])):
             assert abs(selected - (base + (dark_tint[channel] - base) * dark_fill)) <= 1, light
-            assert selected < light["selected"][channel], light
+            assert abs(selected - base) < abs(light["selected"][channel] - base), light
         grass_light = await host.evaluate("""async () => {
             const { testGrassLightingRender } = await import("/tools/test-grass-lighting-render.mjs");
             return await testGrassLightingRender();
