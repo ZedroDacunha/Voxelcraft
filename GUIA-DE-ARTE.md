@@ -419,9 +419,22 @@ só cresce de um estágio para o seguinte (`tests/block-break-cracks.test.mjs`).
 
 **Três atos, como pede o olho.** Nos estágios 0–2, trincas finas irradiam do
 centro de impacto sem sujar o bloco; nos 3–6, o zigue-zague ramifica rumo às
-bordas; nos 7–9, o sulco abre, o núcleo ganha bolsões escuros e as fraturas
-encostam nas arestas do quadro. A seed é fixa (`mulberry32`) e o grão é `hash2`:
-nada de sorteio do sistema, pela regra do §13.1.
+bordas; nos 7–9, o sulco abre e o núcleo ganha bolsões escuros. Só nos **8–9**
+as pontas encostam nas arestas do quadro — e chegam finas e esmaecidas. A seed é
+fixa (`mulberry32`) e o grão é `hash2`: nada de sorteio do sistema, pela regra do
+§13.1.
+
+**Impacto no centro, nada de guilhotina na margem.** O ponto de impacto nasce no
+meio do quadro, com desvio determinístico mínimo, para os ramos crescerem
+equilibrados para cima, para baixo e para os lados — fratura deslocada para o
+topo deixa meia face morta e a outra cortada. E a faixa de 14% junto às quatro
+bordas (`edgeTaper` em `CRACK_ART`) afina espessura e profundidade de quem
+caminha para ela: nenhum sulco grosso termina interrompido no meio do traço na
+linha do UV; o que toca a aresta é ponta fina, suavizada, nos estágios finais.
+Corte reto e abrupto na borda é o olho lendo a emenda do tile como defeito do
+bloco — e a moldura clara do destaque de seleção não pode lavar o contraste
+dessas pontas: o decalque desenha com viés de profundidade −3 e `renderOrder`
+próprio, à frente do branco.
 
 **Sulco tem fundo, não traço preto chapado.** A rachadura é um sulco na matéria,
 então leva o par gravura/relevo do §5 **invertido**: núcleo escuro
