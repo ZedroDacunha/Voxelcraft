@@ -90,10 +90,13 @@ test('a densidade de tinta cresce de 0 a 9: trincas finas, clivagem, bolsões', 
     // 7–9: rachadura profunda, com bolsões e fraturas nas arestas.
     assert.ok(medidas[9].coverage > 0.25, 'o estágio final é uma fratura de verdade');
     assert.ok(medidas[9].coreInk > medidas[4].coreInk * 1.4, 'o sulco abre no fim');
-    for (const estagio of [0, 1, 2, 3]) {
-        assert.equal(medidas[estagio].edgeInk, 0, `estágio ${estagio} ainda não toca a aresta`);
+    // Nada visível toca a linha da aresta antes dos estágios finais; nos 8–9,
+    // só pontas finas e esmaecidas — o corte guilhotinado morreu na margem.
+    for (let estagio = 0; estagio <= 7; estagio += 1) {
+        assert.equal(medidas[estagio].edgeLineInk, 0, `estágio ${estagio} ainda não toca a aresta`);
     }
-    assert.ok(medidas[9].edgeInk > 0, 'as fraturas finais atingem as arestas do quadro');
+    assert.ok(medidas[8].edgeLineInk > 0 && medidas[9].edgeLineInk > 0,
+        'as fraturas finais encostam nas arestas com pontas visíveis');
     // O relevo de 1 px existe e nunca estoura o teto de arte do guia.
     for (const estagio of [2, 5, 9]) assert.ok(medidas[estagio].rimInk > 0, `sem reborde no estágio ${estagio}`);
     assert.ok(Math.max(...CRACK_ART.rim) <= 244, 'reborde abaixo do teto 245/255');
@@ -101,6 +104,38 @@ test('a densidade de tinta cresce de 0 a 9: trincas finas, clivagem, bolsões', 
     // O núcleo é sombra, não um adesivo preto chapado: tem alfa intermediário.
     const meio = crackPixel(5, 16, 16);
     assert.ok(meio[3] > 0, 'o centro do impacto tem tinta no meio do caminho');
+});
+
+test('margem sem guilhotina: impacto centrado e pontas finas na linha do UV', () => {
+    const folha = crackSheet();
+    const { impactJitterPx, edgeTaper, edgeWidthMin, edgeDepthMin, coreAlpha } = CRACK_ART;
+    // O impacto nasce no meio do quadro, com desvio mínimo: os ramos crescem
+    // equilibrados para cima, para baixo e para os lados.
+    assert.ok(Math.abs(folha.network.impact.x - CRACK_FRAME_PX / 2) <= impactJitterPx,
+        'impacto descentrado no x');
+    assert.ok(Math.abs(folha.network.impact.y - CRACK_FRAME_PX / 2) <= impactJitterPx,
+        'impacto descentrado no y');
+    const quadrantes = new Set();
+    for (const ramo of folha.network.branches) {
+        if (ramo.generation !== 0 || ramo.count < 2) continue;
+        const a = folha.network.samples[ramo.start];
+        const b = folha.network.samples[ramo.start + 1];
+        quadrantes.add(`${b.x >= a.x},${b.y >= a.y}`);
+    }
+    assert.equal(quadrantes.size, 4, 'o leque primário cobre os quatro quadrantes');
+    // A faixa de margem é a declarada (12–15% do tile) e afina quem chega nela.
+    const faixa = CRACK_FRAME_PX * edgeTaper;
+    assert.ok(faixa >= CRACK_FRAME_PX * 0.12 && faixa <= CRACK_FRAME_PX * 0.15,
+        `faixa de margem ${faixa}px fora dos 12–15%`);
+    assert.ok(edgeWidthMin < 0.5 && edgeDepthMin < 0.6, 'a ponta chega fina e esmaecida');
+    // Na linha da aresta, em todos os estágios: nenhuma corrida grossa de núcleo
+    // (o "corte reto abrupto") e alfa de ponta, nunca de sulco cheio.
+    for (const medida of crackStageStatsAll()) {
+        assert.ok(medida.edgeLineMaxRun <= 2,
+            `estágio ${medida.stage}: corte de ${medida.edgeLineMaxRun} px de núcleo na aresta`);
+        assert.ok(medida.edgeLineMaxAlpha / 255 <= coreAlpha * 0.65,
+            `estágio ${medida.stage}: alfa ${medida.edgeLineMaxAlpha} de sulco cheio na linha da aresta`);
+    }
 });
 
 test('cada quadro contém o anterior: a fratura estende, não recomeça', () => {
@@ -281,6 +316,21 @@ test('estalactite: o decalque usa o mesmo roll do render, do teto para baixo', (
     // O segundo alvo na mesma célula não reconsulta o roll.
     crack.setTarget(ALVO(12, 40, 12, ID.STALACTITE, 1, 0, 0));
     assert.equal(chamadas.length, 1);
+});
+
+test('prioridade sobre a moldura de seleção: polygonOffset −3 e renderOrder próprio', () => {
+    assert.equal(CRACK_TUNING.polygonOffset, -3, 'o viés de profundidade pedido');
+    const { scene, crack } = montar();
+    crack.setTarget(ALVO(2, 64, 2, ID.STONE));
+    crack.setProgress(0.5);
+    crack.update(1 / 60);
+    assert.equal(crack.material.polygonOffset, true);
+    assert.equal(crack.material.polygonOffsetFactor, CRACK_TUNING.polygonOffset);
+    assert.equal(crack.material.polygonOffsetUnits, CRACK_TUNING.polygonOffset);
+    assert.equal(crack.mesh.renderOrder, CRACK_TUNING.renderOrder);
+    assert.ok(crack.mesh.renderOrder > 0,
+        'dentro do passe transparente, compõe depois do terreno opaco da seleção');
+    assert.equal(scene.children.length, 1);
 });
 
 // ---------------------------------------------------------------------- luz

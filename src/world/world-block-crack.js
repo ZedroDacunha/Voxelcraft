@@ -43,7 +43,11 @@ const CRACK_ROTATION_SEED = 4121;
  * - `pulseSeconds`: constante de tempo do pulso de impacto (~90 ms);
  * - `pulseBoost`/`pulseScale`: o reforço de opacidade e a micro-escala do pulso;
  * - `overlayInset`: quanto a caixa passa da hitbox (meio milímetro por lado);
- * - `polygonOffset`: o decalque desenha antes da geometria do terreno;
+ * - `polygonOffset`: o viés de profundidade que põe o decalque à frente da face
+ *   do bloco **e da moldura clara do destaque de seleção** desenhada nela —
+ *   com −3/−3 as pontas perto das arestas não perdem o contraste para o branco;
+ * - `renderOrder`: dentro do passe transparente, o decalque compõe depois do
+ *   céu/nuvem e antes da chuva — nunca atrás de outra camada transparente;
  * - `lightCeiling`: o decalque nunca estoura o teto de arte do GUIA-DE-ARTE.
  */
 export const CRACK_TUNING = Object.freeze({
@@ -54,7 +58,8 @@ export const CRACK_TUNING = Object.freeze({
     pulseSeconds: 0.09,
     pulseScale: 0.022,
     overlayInset: 0.004,
-    polygonOffset: -2,
+    polygonOffset: -3,
+    renderOrder: 2,
     lightCeiling: 1.0,
     chipCount: 2,
     chipOffset: 0.06,
@@ -180,6 +185,10 @@ export function createBlockCrack({
     mesh.name = 'BlockCrackOverlay';
     mesh.visible = false;
     mesh.frustumCulled = false;
+    // À frente da moldura de seleção: o branco do destaque é do passe opaco do
+    // terreno, então o decalque (transparente, com viés de profundidade −3)
+    // compõe por cima dele — as pontas não são lavadas pela moldura clara.
+    mesh.renderOrder = CRACK_TUNING.renderOrder;
     getScene?.()?.add(mesh);
 
     // Estado e rascunhos: tudo nasce aqui, uma vez. O laço só escreve.

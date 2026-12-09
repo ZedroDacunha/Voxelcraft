@@ -102,6 +102,19 @@ export const CRACK_ART = Object.freeze({
     /** Alargamento tardio (7–9 = rachaduras profundas e abertas). */
     widenLate: 0.5,
     widenLateStart: 0.62,
+    /** Deslocamento máximo do impacto em px: a fratura nasce no centro do quadro. */
+    impactJitterPx: 1.0,
+    /** Faixa de margem (fração do quadro) onde a fratura afina e esmaece. */
+    edgeTaper: 0.14,
+    /** Fração da meia-largura que uma ponta conserva na linha da aresta. */
+    edgeWidthMin: 0.34,
+    /** Fração da profundidade (alfa) que uma ponta conserva na linha da aresta. */
+    edgeDepthMin: 0.45,
+    /** Alfa mínimo para contar uma ponta de aresta como visível (0..255). */
+    edgeTipVisibleAlpha: 24,
+    /** Pontas que encostam na aresta nascem a partir daqui — estágios 8–9. */
+    edgeBirthMin: 0.86,
+    edgeBirthSpread: 0.06,
     /** Bolsões e lascas escuras no núcleo: nascem tarde e fundos. */
     chips: 4,
     chipBirth: 0.64,
@@ -127,9 +140,12 @@ export function buildCrackNetwork(seed = CRACK_SEED) {
     const rnd = mulberry32(seed);
     const size = CRACK_FRAME_PX;
     const limit = size - art.borderPx;
+    // Impacto no centro do quadro, com desvio mínimo determinístico: os ramos
+    // crescem equilibrados para cima, para baixo e para os lados — uma fratura
+    // deslocada para o topo deixaria a metade de baixo morta e a de cima cortada.
     const impact = {
-        x: size / 2 + (rnd() - 0.5) * 4.5,
-        y: size / 2 + (rnd() - 0.5) * 4.5,
+        x: size / 2 + (rnd() - 0.5) * 2 * art.impactJitterPx,
+        y: size / 2 + (rnd() - 0.5) * 2 * art.impactJitterPx,
     };
     const samples = [];
     const branches = [];
@@ -160,11 +176,15 @@ export function buildCrackNetwork(seed = CRACK_SEED) {
                 break;
             }
             const t = i / steps;
+            // Perto das quatro bordas a fratura afina e esmaece aos poucos: a
+            // ponta que chega à linha do UV chega fina e suave, nunca um sulco
+            // grosso guilhotinado no meio do traço.
+            const fade = edgeFade(px, py);
             samples.push({
                 x: px, y: py, angle: a,
                 birth: birth + t * grow,
-                width: widthRoot + (widthTip - widthRoot) * t,
-                depth: depthRoot + (depthTip - depthRoot) * t,
+                width: (widthRoot + (widthTip - widthRoot) * t) * edgeWidthScale(fade),
+                depth: (depthRoot + (depthTip - depthRoot) * t) * edgeDepthScale(fade),
                 generation,
             });
             branch.count++;
@@ -176,14 +196,33 @@ export function buildCrackNetwork(seed = CRACK_SEED) {
             px += Math.cos(a) * art.stepPx;
             py += Math.sin(a) * art.stepPx;
         }
+        if (branch.edge && branch.count > 1) {
+            // A ponta que encosta na aresta nasce tarde (estágios 8–9): antes
+            // disso a margem do quadro fica limpa. O atraso escala ao longo do
+            // ramo — a raiz guarda o próprio nascimento, a ponta espera a vez —
+            // então a ordem de nascimento dentro do ramo continua monotônica.
+            const tip = samples[samples.length - 1];
+            const alvo = art.edgeBirthMin + rnd() * art.edgeBirthSpread;
+            if (tip.birth < alvo) {
+                const delta = alvo - tip.birth;
+                for (let i = branch.start; i < branch.start + branch.count; i++) {
+                    const u = (i - branch.start) / (branch.count - 1);
+                    samples[i].birth += delta * u;
+                }
+                branch.grow = tip.birth - branch.birth;
+            }
+        }
         branches.push(branch);
         return branch;
     }
 
     // ---- Ramificações primárias: o leque que sai do ponto de impacto --------
     const primaries = [];
+    // Um giro global pequeno + passo exato entre ramos: o leque cobre os quatro
+    // quadrantes sem perder o equilíbrio (o sorteio só tira a simetria de carimbo).
+    const giro = (rnd() - 0.5) * (Math.PI / art.branches);
     for (let b = 0; b < art.branches; b++) {
-        const angle = (b / art.branches) * Math.PI * 2 + (rnd() - 0.5) * 0.75;
+        const angle = giro + (b / art.branches) * Math.PI * 2 + (rnd() - 0.5) * 0.5;
         // Comprimento até 17 px: do centro (≈16) algumas alcançam a aresta.
         // Comprimento 11–19 px: do centro (≈16) boa parte alcança a aresta do
         // tile, que é o que os estágios 7–9 pedem.
@@ -301,6 +340,29 @@ function clampInside(value, limit) {
     return Math.max(CRACK_ART.borderPx, Math.min(limit, value));
 }
 
+/**
+ * 1 fora da faixa de margem, caindo para 0 na linha da aresta do quadro.
+ *
+ * É por aqui que o corte reto morre: a fratura que caminha para a borda perde
+ * espessura e profundidade nos últimos `edgeTaper` do tile, então o que toca a
+ * linha do UV é uma ponta fina e esmaecida — e não um sulco grosso interrompido
+ * no meio do traço, que é o que o olho lê como guilhotina.
+ */
+function edgeFade(x, y) {
+    const size = CRACK_FRAME_PX;
+    const band = size * CRACK_ART.edgeTaper;
+    const d = Math.min(x, y, size - 1 - x, size - 1 - y) + 0.5;
+    return smoothstep(0, band, d);
+}
+
+function edgeWidthScale(fade) {
+    return CRACK_ART.edgeWidthMin + (1 - CRACK_ART.edgeWidthMin) * fade;
+}
+
+function edgeDepthScale(fade) {
+    return CRACK_ART.edgeDepthMin + (1 - CRACK_ART.edgeDepthMin) * fade;
+}
+
 // Buffers reutilizados entre estágios: o assado inteiro não aloca por quadro.
 let sheetData = null;
 let sheetNetwork = null;
@@ -400,11 +462,27 @@ export function bakeCrackSheet(network = buildCrackNetwork(CRACK_SEED)) {
                 outB = art.core[2] * alphaCore + outB * keep;
                 outA = alphaCore + outA * keep;
                 const o = (y * CRACK_SHEET_WIDTH + offsetX + x) * 4;
-                if (outA <= 0.002) { data[o + 3] = 0; continue; }
+                const antes = o - CRACK_FRAME_PX * 4; // mesmo pixel, estágio anterior
+                // Contrato de acumulação: dano não regride. Quando o sulco
+                // alarga e engole um pixel que o rebordo iluminava, a composição
+                // perde uma fração invisível de alfa — o estágio herda o máximo
+                // já visto no pixel para a tinta nunca diminuir de um quadro
+                // para o seguinte.
+                if (outA <= 0.002) {
+                    const herdado = stage > 0 ? data[antes + 3] : 0;
+                    if (herdado === 0) { data[o + 3] = 0; continue; }
+                    data[o] = data[antes];
+                    data[o + 1] = data[antes + 1];
+                    data[o + 2] = data[antes + 2];
+                    data[o + 3] = herdado;
+                    continue;
+                }
+                let alpha = Math.round(clamp01(outA) * 255);
+                if (stage > 0 && alpha < data[antes + 3]) alpha = data[antes + 3];
                 data[o] = Math.round(outR / outA);
                 data[o + 1] = Math.round(outG / outA);
                 data[o + 2] = Math.round(outB / outA);
-                data[o + 3] = Math.round(clamp01(outA) * 255);
+                data[o + 3] = alpha;
             }
         }
     }
@@ -458,8 +536,14 @@ export function crackPixel(stage, x, y) {
 export function crackStageStats(stage) {
     const sheet = crackSheet();
     const s = Math.max(0, Math.min(sheet.stages - 1, stage | 0));
-    let ink = 0, coreInk = 0, rimInk = 0, alphaSum = 0, edgeInk = 0;
+    let ink = 0, coreInk = 0, rimInk = 0, alphaSum = 0, edgeInk = 0, edgeBandInk = 0;
+    let edgeLineInk = 0;
+    let edgeLineMaxAlpha = 0;
     let darkest = 255, brightest = 0;
+    // "Corte grosso" é núcleo escuro encostado na linha da aresta: marco esses
+    // pixels e meço a corrida contígua mais longa em cada um dos quatro lados.
+    const grosso = new Uint8Array(sheet.frame * sheet.frame);
+    const band = Math.max(1, Math.round(sheet.frame * CRACK_ART.edgeTaper));
     for (let y = 0; y < sheet.frame; y++) {
         for (let x = 0; x < sheet.frame; x++) {
             const o = (y * sheet.width + s * sheet.frame + x) * 4;
@@ -472,12 +556,33 @@ export function crackStageStats(stage) {
             else coreInk++;
             darkest = Math.min(darkest, luminance);
             brightest = Math.max(brightest, luminance);
-            if (x === 0 || y === 0 || x === sheet.frame - 1 || y === sheet.frame - 1) edgeInk++;
+            const dEdge = Math.min(x, y, sheet.frame - 1 - x, sheet.frame - 1 - y);
+            if (dEdge < band) edgeBandInk++;
+            if (dEdge === 0) {
+                edgeInk++;
+                edgeLineMaxAlpha = Math.max(edgeLineMaxAlpha, alpha);
+                if (alpha >= CRACK_ART.edgeTipVisibleAlpha) edgeLineInk++;
+                if (luminance < 120 && alpha > 40) grosso[y * sheet.frame + x] = 1;
+            }
         }
     }
+    let edgeLineMaxRun = 0;
+    const corrida = (pegar) => {
+        let run = 0;
+        for (let i = 0; i < sheet.frame; i++) {
+            run = pegar(i) ? run + 1 : 0;
+            edgeLineMaxRun = Math.max(edgeLineMaxRun, run);
+        }
+    };
+    const f = sheet.frame - 1;
+    corrida(x => grosso[x] === 1);                 // lado y = 0
+    corrida(x => grosso[f * sheet.frame + x] === 1); // lado y = frame-1
+    corrida(y => grosso[y * sheet.frame] === 1);     // lado x = 0
+    corrida(y => grosso[y * sheet.frame + f] === 1); // lado x = frame-1
     const area = sheet.frame * sheet.frame;
     return {
-        stage: s, ink, coreInk, rimInk, edgeInk, alphaSum,
+        stage: s, ink, coreInk, rimInk, edgeInk, edgeBandInk, edgeLineInk, alphaSum,
+        edgeLineMaxAlpha, edgeLineMaxRun,
         meanAlpha: alphaSum / area,
         coverage: ink / area,
         darkest, brightest,
