@@ -36,7 +36,7 @@ import { renderInventoryPlayer } from '../inventory/inventory-player-preview.js'
 import { createInventoryPlayerRotation } from '../inventory/inventory-player-rotation.js';
 import { createTextureTools } from '../textures/texture-atlas.js';
 import { createSuffocationFeedback, suffocationTextures } from './game-suffocation-feedback.js';
-import { createBlockCrack, CRACK_TUNING } from '../world/world-block-crack.js';
+import { createBlockCrack } from '../world/world-block-crack.js';
 import { createSoundEngine } from '../audio/sound-engine.js';
 import { caveAmbienceLevel } from '../../world-ambient-sounds.js';
 import { createHaptics } from '../audio/haptics.js';
@@ -2098,10 +2098,6 @@ function createCrackAssets() {
         daylight: () => daylightForObjects(worldSky.day),
         blockFacing: (x, y, z) => world.getBlockFacing(x, y, z),
         speleothemRoll: (x, y, z, type) => speleothemRollForCrack(x, y, z, type),
-        spawnChips: (origin, direction, type, count) => breakParticles.spawn(
-            Math.floor(origin[0]), Math.floor(origin[1]), Math.floor(origin[2]), type,
-            { count, origin, direction, spread: CRACK_TUNING.chipSpread, speed: CRACK_TUNING.chipSpeed },
-        ),
     });
 }
 
@@ -2370,6 +2366,42 @@ function updateMining(dt, options) {
 }
 
 /**
+ * Lascas da batida de mineração, no instante discreto do golpe.
+ *
+ * É o **único** ponto que emite farelo por batida: o som (`playMiningHits`) e o
+ * pulso da rachadura (`blockCrack.strike`) saem do mesmo `countStrikes`, e o
+ * `world-block-crack.js` não emite nada — golpe nenhum lasca duas vezes. Se o
+ * bloco caiu neste mesmo quadro, `updateMining` já zerou o progresso e a
+ * quebra soltou a explosão completa: aqui não nasce nada.
+ */
+const chipLight = { sky: 0, block: 0 };
+function emitMiningChips(strikes) {
+    if (strikes <= 0) return;
+    if (!mining.active || mining.progress <= 0 || !currentHit) return;
+    const hit = currentHit;
+    chipPoint.copy(camera.position).addScaledVector(miningAimDir, hit.dist);
+    const held = inventory.slots[selectedSlot];
+    const tool = held ? ITEMS[held.id]?.tool : null;
+    const block = BLOCKS[hit.type];
+    // Luz do voxel vizinho à face atingida: a lasca já nasce na sombra da
+    // caverna ou no calor da tocha, como o decalque e os blocos em queda.
+    sampleVoxelLight(
+        hit.x + 0.5 + hit.nx * 0.5, hit.y + 0.5 + hit.ny * 0.5, hit.z + 0.5 + hit.nz * 0.5,
+        readObjectLight, chipLight,
+    );
+    chipLight.sky *= daylightForObjects(worldSky.day);
+    breakParticles.spawnHitChips({
+        point: chipPoint,
+        nx: hit.nx, ny: hit.ny, nz: hit.nz,
+        type: hit.type,
+        strikes,
+        toolMatch: Boolean(tool && tool.type === block?.tool && canHarvest(hit.type, held)),
+        light: chipLight,
+    });
+}
+const chipPoint = new THREE.Vector3();
+
+/**
  * Fecha o quadro da rachadura: pulso, luz e opacidade avançam aqui, uma vez por
  * quadro, e o decalque some **imediatamente** quando a mineração interrompe —
  * soltar o botão, abrir inventário/chat, dormir ou morrer.
@@ -2565,6 +2597,7 @@ function updateHand(dt) {
         const strikes = countStrikes(phaseBefore, handAnim.phase);
         playMiningHits(strikes);
         if (strikes > 0) blockCrack?.strike(strikes);
+        emitMiningChips(strikes);
     }
     const { swing, dip } = handSwingAmount(handAnim);
     const hasSword = item?.tool?.type === 'sword';
@@ -3713,6 +3746,10 @@ const breakParticles = createBreakParticleSystem({
     enabled: () => GAME_SETTINGS.particles !== 'off',
 });
 const targetRayHit={x:0,y:0,z:0,nx:0,ny:0,nz:0,type:0,dist:0};
+// A direção de mira do último `updateTarget`, nos dois modos (mouse ou toque):
+// é ela que leva o `dist` do raycast ao ponto exato de contato sobre a face —
+// a origem das lascas de cada batida.
+const miningAimDir = new THREE.Vector3(0, 0, -1);
 const WORLD_RAYCAST_ACCESS = {
     getBlock: (x, y, z) => world.getBlock(x, y, z),
     isIgnoredBlock: type => WaterSystem.isBlock(type),
@@ -4854,10 +4891,12 @@ function updateTarget() {
             raycaster: touchRaycaster, ndc: touchNdc, direction: touchAim.dir,
             third, reach: REACH, cameraDistance: THIRD_PERSON_DISTANCE,
             raycast: (origin, direction, distance) => raycastVoxels(origin, direction, distance, WORLD_RAYCAST_ACCESS) });
+        miningAimDir.copy(touchAim.dir);
         currentHit = raycastVoxels(camera.position, touchAim.dir, REACH, WORLD_RAYCAST_ACCESS,targetRayHit);
     } else {
         camera.getWorldDirection(tmpDir);
         currentHit = raycastVoxels(camera.position, tmpDir, REACH, WORLD_RAYCAST_ACCESS,targetRayHit);
+        miningAimDir.copy(tmpDir);
     }
     const showTarget = !fingerAimEnabled() || touchAim.on || touchBreakPointerId !== null;
     updateBlockSelection(selectionCenter, showTarget ? currentHit : null);

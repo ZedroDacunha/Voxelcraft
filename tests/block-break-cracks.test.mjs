@@ -36,17 +36,13 @@ const PORTA = tipoCom('door');
 
 function montar({ readLight = null, ...resto } = {}) {
     const scene = new THREE.Scene();
-    const lascas = [];
     const crack = createBlockCrack({
         THREE,
         getScene: () => scene,
         readLight,
-        spawnChips: (origin, direction, type, count) => {
-            lascas.push({ origin: [...origin], direction: [...direction], type, count });
-        },
         ...resto,
     });
-    return { scene, crack, lascas };
+    return { scene, crack };
 }
 const ALVO = (x, y, z, type, nx = 0, ny = 1, nz = 0) => ({ x, y, z, type, nx, ny, nz });
 
@@ -427,26 +423,20 @@ test('rotação discreta de UV: determinística por (bloco, face), variada entre
 });
 
 // ------------------------------------------------------- lascas de cada golpe
-test('cada golpe cospe 2–3 lascas da face atingida, alternando', () => {
-    const { crack, lascas } = montar();
+test('o golpe só pulsa: as lascas da batida têm dono único fora do decalque', () => {
+    // O farelo de cada batida é emitido pelo evento de golpe do `game.js`
+    // (`spawnHitChips`, ver tests/mining-hit-chips.test.mjs). Aqui o contrato é
+    // o oposto: `strike` mexe só no pulso, para golpe nenhum lascar duas vezes.
+    const { crack } = montar();
     crack.setTarget(ALVO(4, 70, 8, ID.STONE, 0, 1, 0));
     crack.setProgress(0.4);
     crack.update(1 / 60);
     crack.strike(1);
-    crack.strike(1);
-    crack.strike(1);
-    assert.equal(lascas.length, 3);
-    assert.deepEqual(lascas.map(l => l.count), [CRACK_TUNING.chipCount, CRACK_TUNING.chipCount + 1, CRACK_TUNING.chipCount]);
-    for (const lasca of lascas) {
-        assert.equal(lasca.type, ID.STONE);
-        assert.deepEqual(lasca.direction, [0, 1, 0], 'a lasca sai pela normal da face');
-        // Nasce meio voxel acima do centro + o deslocamento declarado.
-        assert.ok(Math.abs(lasca.origin[1] - (70.5 + 0.5 + CRACK_TUNING.chipOffset)) < 1e-9);
-    }
-    // Sem progresso não há golpe que valha.
+    assert.ok(crack.pulse > 0.9);
+    assert.ok(crack.mesh.scale.x > 1 + CRACK_TUNING.overlayInset * 2 - 1e-9);
     crack.clear();
-    crack.strike(1);
-    assert.equal(lascas.length, 3);
+    crack.strike(2);
+    assert.equal(crack.pulse, 0, 'sem progresso, golpe não pulsa nem lasca');
 });
 
 // ---------------------------------------------------------------- empacotamento
