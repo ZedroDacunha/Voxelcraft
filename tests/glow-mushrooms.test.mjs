@@ -405,3 +405,49 @@ test('o save v1 abre, migra o 150 para o vermelho e preserva os dois novos', asy
         assert.equal(codec.migrateLegacyBlock(type), type, `${type} não devia mudar`);
     }
 });
+
+// ---------------------------------------------------------------------------
+// Tipos do GLSL: o `check` só olha sintaxe de JS, então um `vec3` atribuído a
+// `float` passava por todos os 1884 testes e derrubava a compilação no
+// SwiftShader do CI — o canvas ficava preto e o teste de pixel só via "preto".
+// ---------------------------------------------------------------------------
+
+test('a matiz chama `voxelHueLight` com o que a assinatura pede', async () => {
+    const { readFileSync: read } = await import('node:fs');
+    const fonte = read(new URL('../world-lighting-effects.js', import.meta.url), 'utf8');
+
+    // Assinatura: (vec3 warm, vec3 hue, float strength).
+    const assinatura = fonte.match(/vec3 voxelHueLight\(([^)]*)\)/);
+    assert.ok(assinatura, 'voxelHueLight sumiu');
+    const tipos = assinatura[1].split(',').map(p => p.trim().split(/\s+/)[0]);
+    assert.deepEqual(tipos, ['vec3', 'vec3', 'float']);
+
+    // A chamada do terreno: a cor quente já é `vec3` (voxelWarmLight devolve a
+    // cor inteira) e o teste abaixo recusa qualquer `float caveTorch`.
+    const chamada = fonte.match(/vec3 caveTint = ([^;]+);/);
+    assert.ok(chamada, 'o desvio colorido do terreno sumiu');
+    const argumentos = chamada[1].match(/voxelHueLight\(([^)]*)\)/)[1]
+        .split(',').map(p => p.trim());
+    assert.equal(argumentos[0], 'caveTorch');
+    // `1 grosso`: caveTorch nasce de `voxelWarmLight`, que devolve `vec3`.
+    assert.match(fonte, /vec3 caveTorch = voxelWarmLight\(/,
+        'caveTorch precisa ser vec3: voxelWarmLight devolve a cor âmbar');
+    assert.ok(!/float caveTorch/.test(fonte), 'vec3 atribuído a float não compila');
+    // O ramo neutro do ternário tem de ter o mesmo tipo do ramo colorido.
+    assert.match(chamada[1], /: caveTorch$/, 'os dois ramos do ternário precisam ser vec3');
+
+    // Toda função GLSL usada no shader tem de estar definida no bloco incluído,
+    // e nenhuma pode ser chamada antes de ser declarada (o GLSL exige ordem).
+    const bloco = fonte.slice(fonte.indexOf('export const WARM_LIGHT_GLSL'),
+        fonte.indexOf('export function warmLightRGB'));
+    const definidas = [...bloco.matchAll(/(?:vec[234]|float)\s+(\w+)\s*\(/g)].map(m => m[1]);
+    const usadas = [...fonte.matchAll(/\b(voxel\w+)\(/g)].map(m => m[1]);
+    for (const nome of new Set(usadas)) {
+        if (nome === 'voxelWarmLight' || nome === 'voxelHueLight' || nome === 'voxelHueStrengthOf') {
+            assert.ok(definidas.includes(nome), `${nome} é usada mas não definida no GLSL`);
+        }
+    }
+    // `voxelHueLight` chama `voxelWarmLight`: a curva âmbar tem de vir antes.
+    assert.ok(bloco.indexOf('vec3 voxelWarmLight') < bloco.indexOf('vec3 voxelHueLight'),
+        'voxelWarmLight precisa ser declarada antes de voxelHueLight');
+});

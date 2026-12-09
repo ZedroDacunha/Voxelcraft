@@ -1155,7 +1155,9 @@ test('no breu e sob a tocha, a formação brilha como a STONE ao lado', async ()
     // A Etapa 2 do cogumelo trocou o termo direto pela variante **tingida**
     // (`voxelHueLight`), que em força 0 é exatamente `voxelWarmLight`. As duas
     // pontas ficam pinadas: a curva quente e o caminho quente preservado.
-    assert.match(efeitos, /float caveTorch = voxelWarmLight\(vTorchInfluence \* torchFlicker\);/,
+    // `vec3` e não `float`: `voxelWarmLight` devolve a cor âmbar inteira. Com
+    // `float` o programa não compila (o GLSL é estrito) e a tela fica preta.
+    assert.match(efeitos, /vec3 caveTorch = voxelWarmLight\(vTorchInfluence \* torchFlicker\);/,
         'a curva quente do terreno mudou');
     // A força da matiz é a **saturação** do RGB (não um quarto componente): o
     // programa do terreno já usava oito slots de atributo, o limite mínimo do

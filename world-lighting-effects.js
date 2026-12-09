@@ -37,9 +37,6 @@ export const WARM_LIGHT_WEIGHT = 0.86;
  * um nono derrubava a compilação no SwiftShader do CI (tela preta em todos os
  * testes de pixel).
  */
-export const HUE_UNIFORM_GLSL = `
-uniform float voxelHueMix;
-`;
 export const HUE_LIGHT_GLSL = `
 float voxelHueStrengthOf(vec3 hue) {
     float peak = max(max(hue.r, hue.g), hue.b);
@@ -186,14 +183,17 @@ export function configureTorchFlicker(material, skyUniforms) {
         // mesmo termo `voxelWarmLight` de sempre, com o termo colorido zero.
         shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
             `#include <emissivemap_fragment>
-             float caveTorch = voxelWarmLight(vTorchInfluence * torchFlicker);
+             // vec3 e nao float: voxelWarmLight devolve a cor ambar inteira, e o
+             // GLSL recusa atribuir um vec3 a float — o programa nao compilava e
+             // o canvas ficava preto. O ramo neutro do ternario tambem e vec3.
+             vec3 caveTorch = voxelWarmLight(vTorchInfluence * torchFlicker);
              float caveHue = voxelHueStrengthOf(vLightHue);
              vec3 caveTint = caveHue > 0.001 ? voxelHueLight(caveTorch, vLightHue, caveHue) : caveTorch;
              totalEmissiveRadiance += voxelTorchAlbedo * (0.86 * caveTint);
              totalEmissiveRadiance += voxelTorchAlbedo * (0.48 * vFurnaceFlame * fireMask * firePulse);`);
         material.userData.torchFlickerShader = shader;
     };
-    material.customProgramCacheKey = () => skyUniforms ? 'voxel-terrain-daylight-v4-warm' : 'voxel-torch-flicker-v8-warm';
+    material.customProgramCacheKey = () => skyUniforms ? 'voxel-terrain-daylight-v5-warm' : 'voxel-torch-flicker-v9-warm';
 }
 
 export function configureTorchFlameAnimation(material) {
