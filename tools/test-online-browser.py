@@ -153,20 +153,42 @@ async def main():
         assert light["probeCalls"] == 1, light
         # O destaque é medido na GPU comparando a placa com o alvo marcado e com ele
         # limpo: a região que muda tem de ser exatamente uma célula (128x128 px na
-        # sonda de 256, 128 px por bloco), sem um pixel de vizinho. O miolo fica em
-        # BLOCK_SELECTION_FILL e o canto, onde as duas arestas se somam, satura em
-        # BLOCK_SELECTION_EDGE — os dois lidos do módulo, não decorados aqui.
-        probe, fill, edge = light["probe"], light["fill"], light["edge"]
+        # sonda de 256, 128 px por bloco), sem um pixel de vizinho. O miolo fica no
+        # véu do dia e o canto, onde as duas arestas se somam, satura no contorno —
+        # os dois lidos do módulo (com a tinta do brilho), não decorados aqui.
+        probe, fill, edge, tint = light["probe"], light["fill"], light["edge"], light["tint"]
         assert probe["box"][2:] == [128, 128], probe
         assert probe["box"][0] == 128, probe
         assert probe["litPixels"] == 128 * 128, probe
+        assert fill <= 0.04 and edge <= 0.22, light
         for channel in range(3):
             base = probe["clean"][channel]
-            assert abs(probe["low"][channel] - (base + (255 - base) * fill)) <= 1, probe
-            assert abs(probe["high"][channel] - (base + (255 - base) * edge)) <= 1, probe
+            assert abs(probe["low"][channel] - (base + (tint[channel] - base) * fill)) <= 1, probe
+            assert abs(probe["high"][channel] - (base + (tint[channel] - base) * edge)) <= 1, probe
             assert probe["high"][channel] > probe["low"][channel], probe
-        for base, selected in zip(light["baseline"][:3], light["selected"][:3]):
-            assert abs(selected - (base + (255 - base) * fill)) <= 1, light
+        for channel, (base, selected) in enumerate(zip(light["baseline"][:3], light["selected"][:3])):
+            assert abs(selected - (base + (tint[channel] - base) * fill)) <= 1, light
+
+        # Breu: a mesma placa com o brilho do lugar em zero. A tinta vira o
+        # cinza-ardósia e o véu cai para o piso, então a região continua sendo
+        # exatamente uma célula, mas o contraste despenca — é o que impede o voxel
+        # mirado de parecer aceso dentro de uma caverna fechada.
+        dark = light["darkProbe"]
+        dark_fill, dark_edge, dark_tint = light["darkFill"], light["darkEdge"], light["darkTint"]
+        assert dark["box"] == probe["box"], dark
+        assert dark["litPixels"] == 128 * 128, dark
+        assert dark_fill < fill and dark_edge < edge, light
+        assert dark_fill <= 0.015 and dark_edge <= 0.14, light
+        for channel in range(3):
+            base = dark["clean"][channel]
+            assert dark_tint[channel] < base, dark_tint
+            # A tinta é mais escura que a placa: a aresta vira o extremo baixo.
+            assert abs(dark["low"][channel] - (base + (dark_tint[channel] - base) * dark_edge)) <= 1, dark
+            assert abs(dark["high"][channel] - (base + (dark_tint[channel] - base) * dark_fill)) <= 1, dark
+            assert dark["high"][channel] - dark["low"][channel] < probe["high"][channel] - probe["low"][channel], dark
+        for channel, (base, selected) in enumerate(zip(light["baseline"][:3], light["darkSelected"][:3])):
+            assert abs(selected - (base + (dark_tint[channel] - base) * dark_fill)) <= 1, light
+            assert selected < light["selected"][channel], light
         grass_light = await host.evaluate("""async () => {
             const { testGrassLightingRender } = await import("/tools/test-grass-lighting-render.mjs");
             return await testGrassLightingRender();

@@ -51,7 +51,7 @@ function batchSprites(THREE, sprites) {
     return { mesh, update };
 }
 
-function placedModel(THREE, selectionCenter) {
+function placedModel(THREE, selectionCenter, selectionGlow) {
     const torch = createHeldTorch(THREE);
     const template = new THREE.Group();
     // O carvão e o cabo têm o mesmo eixo local, ligeiramente fora da origem.
@@ -62,7 +62,7 @@ function placedModel(THREE, selectionCenter) {
     if (selectionCenter) {
         const materials = new Set();
         template.traverse(part => { if (part.material) materials.add(part.material); });
-        for (const material of materials) configureBlockSelection(material, selectionCenter, true);
+        for (const material of materials) configureBlockSelection(material, selectionCenter, true, false, selectionGlow);
     }
     const batches = [torch.fire, torch.embers, torch.glows].map(parts =>
         batchSprites(THREE, parts.map(part => part.sprite)));
@@ -91,7 +91,7 @@ function placedModel(THREE, selectionCenter) {
     return { instance, update };
 }
 
-export function createPlacedTorches(THREE, scene, selectionCenter) {
+export function createPlacedTorches(THREE, scene, selectionCenter, selectionGlow) {
     let model, count = 0, previousTime;
     const wallAngle = Math.atan(0.35);
     function remove(chunk) {
@@ -102,7 +102,7 @@ export function createPlacedTorches(THREE, scene, selectionCenter) {
     }
     function sync(chunk, cells) {
         if (!cells?.length) { remove(chunk); return; }
-        model ??= placedModel(THREE, selectionCenter);
+        model ??= placedModel(THREE, selectionCenter, selectionGlow);
         const previous = chunk.torchModels;
         const next = new Map();
         for (const [x, y, z, type] of cells) {

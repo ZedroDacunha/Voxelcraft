@@ -1,7 +1,8 @@
 // Compara os pixels e as chamadas de desenho do mesmo bloco com os dois programas.
 import * as THREE from '../vendor/three/three.module.js';
 import {
-    BLOCK_SELECTION_EDGE, BLOCK_SELECTION_FILL, configureBlockSelection, updateBlockSelection,
+    BLOCK_SELECTION_GLOW_DEFAULT, configureBlockSelection, createSelectionGlow,
+    selectionWeightsAt, updateBlockSelection,
 } from '../world-block-selection.js';
 import { configureTorchFlicker } from '../world-lighting-effects.js';
 
@@ -29,8 +30,12 @@ export function testTerrainLight() {
     configureTorchFlicker(old);
     configureTorchFlicker(lit, sky);
     const center = new THREE.Vector3();
+    // O brilho do lugar é medido nos dois extremos: dia pleno (tinta branca, véu
+    // no teto do projeto) e breu (cinza-ardósia, véu no piso). A placa é a mesma;
+    // só o uniform muda, como o jogo faz a cada quadro.
+    const glow = createSelectionGlow();
     updateBlockSelection(center, null);
-    configureBlockSelection(lit, center);
+    configureBlockSelection(lit, center, false, false, glow);
     const face = new THREE.Mesh(geometry, old);
     const ambient = new THREE.AmbientLight(0xffffff, 1);
     scene.add(face, ambient);
@@ -109,16 +114,28 @@ export function testTerrainLight() {
         const cleanProbe = readProbe();
         updateBlockSelection(center, { x: 0, y: 0, z: -1 });
         // (24,24) é o miolo da célula, onde o contorno ainda não começou.
+        glow.value = BLOCK_SELECTION_GLOW_DEFAULT;
+        const dayWeights = { ...selectionWeightsAt(glow.value) };
         const selected = sample(24, 24);
         const neighbor = sample(8);
         const markedProbe = readProbe();
         // O destaque mora no shader do terreno: continua sendo uma chamada só.
         const probeCalls = renderer.info.render.calls;
+        // Breu: o mesmo alvo marcado, com o brilho no piso. A região que muda tem
+        // de continuar sendo exatamente uma célula, e o contraste tem de cair.
+        glow.value = 0;
+        const darkWeights = { ...selectionWeightsAt(glow.value) };
+        const darkSelected = sample(24, 24);
+        const darkProbe = readProbe();
+        glow.value = BLOCK_SELECTION_GLOW_DEFAULT;
         updateBlockSelection(center, null);
         const cleared = sample(24, 24);
+        const tint255 = (weights) => [weights.r, weights.g, weights.b].map(value => value * 255);
         return {
             selected, probe: compareProbe(cleanProbe, markedProbe), probeCalls,
-            fill: BLOCK_SELECTION_FILL, edge: BLOCK_SELECTION_EDGE,
+            fill: dayWeights.fill, edge: dayWeights.edge, tint: tint255(dayWeights),
+            darkSelected, darkProbe: compareProbe(cleanProbe, darkProbe),
+            darkFill: darkWeights.fill, darkEdge: darkWeights.edge, darkTint: tint255(darkWeights),
             neighbor, cleared, baseline, night, sun, shade, torch, oldTorch, torchNight, torchNoSceneLight, before, after,
         };
     } finally {

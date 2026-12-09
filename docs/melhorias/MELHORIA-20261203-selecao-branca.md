@@ -6,7 +6,7 @@ O jogo desenhava uma caixa de linhas escuras do tamanho de um bloco, inclusive e
 
 ## Depois
 
-O material mistura branco à cor da superfície visível do voxel selecionado: 7% no miolo da face e até 34% na faixa de 0,04 bloco que acompanha as arestas — os pesos e o teto de arte de 245/255 estão em [[MELHORIA-20261208-opacidade-selecao-bloco]] (o passe nasceu com 16% chatos, caiu para 10% e chegou a esse esquema). A mistura acontece depois da iluminação e do corte de transparência. Portas, camas e tochas seguem a geometria do terreno e as folhas conservam os espaços entre os pixels. No capim, a raiz identifica a planta inteira enquanto as pontas balançam. A mira do mouse e o toque usam o alvo de interação do jogo.
+O material mistura uma tinta à cor da superfície visível do voxel selecionado: 1,5–2,5% no miolo da face e 13–18% na faixa de 0,04 bloco que acompanha as arestas, com a tinta indo do cinza-ardósia no breu ao branco sob sol conforme a luz do voxel mirado — os pesos, as tintas e o teto de arte de 245/255 estão em [[MELHORIA-20261209-selecao-bloco-discreta]] (o passe nasceu com 16% chatos de branco, caiu para 10%, virou miolo + contorno em [[MELHORIA-20261208-opacidade-selecao-bloco]] e chegou a esse esquema atenuado). A mistura acontece depois da iluminação e do corte de transparência. Portas, camas e tochas seguem a geometria do terreno e as folhas conservam os espaços entre os pixels. No capim, a raiz identifica a planta inteira enquanto as pontas balançam. A mira do mouse e o toque usam o alvo de interação do jogo.
 
 ## Validação
 
