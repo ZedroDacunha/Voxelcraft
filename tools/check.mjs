@@ -2,7 +2,8 @@
 //
 //   npm run check
 //
-// 1. `node --check` em todos os módulos do jogo, ferramentas e testes;
+// 1. `node --check` em todos os módulos do jogo (raiz e `src/`, recursivo),
+//    ferramentas e testes;
 // 2. `tools/stamp-importmap.mjs --check` para garantir que o importmap e os
 //    hashes de cache no index.html batem com o conteúdo dos arquivos.
 //
@@ -15,19 +16,23 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-function filesWith(extension, directory = '.') {
-    return readdirSync(path.join(ROOT, directory), { withFileTypes: true })
-        .filter(entry => entry.isFile() && entry.name.endsWith(extension))
-        .map(entry => path.join(directory, entry.name))
-        .sort();
+// `vendor/three` fica de fora: é código de terceiros, copiado como está.
+const SKIPPED_DIRECTORIES = new Set(['.git', 'node_modules', 'vendor', '_site']);
+
+function filesRecursive(directory = '.') {
+    const found = [];
+    for (const entry of readdirSync(path.join(ROOT, directory), { withFileTypes: true })) {
+        const relative = path.join(directory, entry.name);
+        if (entry.isDirectory()) {
+            if (!SKIPPED_DIRECTORIES.has(entry.name)) found.push(...filesRecursive(relative));
+        } else if (entry.isFile() && (entry.name.endsWith('.js') || entry.name.endsWith('.mjs'))) {
+            found.push(relative);
+        }
+    }
+    return found;
 }
 
-// `vendor/three` fica de fora: é código de terceiros, copiado como está.
-const targets = [
-    ...filesWith('.js'),
-    ...filesWith('.mjs', 'tools'),
-    ...filesWith('.mjs', 'tests'),
-];
+const targets = filesRecursive().sort();
 
 let failures = 0;
 

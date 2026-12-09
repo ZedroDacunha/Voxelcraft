@@ -1,2 +1,5 @@
 node_modules/
 .DS_Store
+_site/
+.obsidian/workspace.json
+.obsidian/workspace-mobile.json
