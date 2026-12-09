@@ -14,7 +14,12 @@ import { acquireMeshScratch,storeMeshScratch,exactMeshBuffer } from '../../world
 const WaterSystem=createWaterSystemClass({BLOCKS,ID,WORLD_HEIGHT});
 const FACING_CODES=Object.freeze([DEFAULT_BLOCK_FACING,'north','east','west']);
 const SHAPE_CACHE=[];
-function cachedBlockShapes(type,facing,render){
+/**
+ * Caixas de hitbox/render de cama e porta, em cache por (tipo, orientação).
+ * Exportado para quem precisa da forma real de um bloco sem remontar nada —
+ * hoje, o decalque de rachadura (`world-block-crack.js`).
+ */
+export function cachedBlockShapes(type,facing,render){
     const key=type*4+FACING_CODES.indexOf(facing);
     return SHAPE_CACHE[key]??=(render==='bed'?bedShapes(bedPart(type),facing,bedColor(type)):[doorPartShape(type,facing)]);
 }

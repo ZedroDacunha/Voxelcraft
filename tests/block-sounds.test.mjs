@@ -78,7 +78,10 @@ test('a batida de cada golpe é mais curta e discreta que a quebra', () => {
 test('o motor toca a batida no ritmo do braço e ignora a grama alta', () => {
     const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     assert.match(source, /const phaseBefore = handAnim\.phase/);
-    assert.match(source, /if \(miningNow\) playMiningHits\(countStrikes\(phaseBefore, handAnim\.phase\)\)/);
+    // A cadência continua vindo da fase do braço (countStrikes) — agora ela
+    // também avisa o pulso da rachadura, com o mesmo número de golpes.
+    assert.match(source,
+        /const strikes = countStrikes\(phaseBefore, handAnim\.phase\);\s*\n\s*playMiningHits\(strikes\);\s*\n\s*if \(strikes > 0\) blockCrack\?\.strike\(strikes\);/);
 
     const motor = readFileSync(new URL('../src/audio/sound-engine.js', import.meta.url), 'utf8');
     const fn = motor.slice(motor.indexOf('function playMiningHits('));

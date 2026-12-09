@@ -112,7 +112,8 @@ export function resetSpeleothemTextureCache() {
  * geradas a partir dos limites já no espaço da célula — nada de espelhar malha
  * pronta, que inverteria o enrolamento dos triângulos e viraria as normais.
  */
-function cellYSpan(template, part) {
+/** Vão em Y (espaço da célula) de um anel do template: 0..altura ou 1-altura..1. */
+export function cellYSpan(template, part) {
     return template.kind === 'stalactite'
         ? [1 - part.max[1], 1 - part.min[1]]
         : [part.min[1], part.max[1]];
