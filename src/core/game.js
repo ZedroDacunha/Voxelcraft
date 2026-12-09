@@ -77,6 +77,14 @@ import { createFallingLeaves } from '../../world-falling-leaves.js';
 import { InstancedBlockManager, testInstancedMesh } from '../../world-instanced-manager.js';
 import { chunkKey, floorDiv, idx } from '../../world-grid.js';
 import { buildLightRegions, propagateBlockLightSpectrum, rebuildLocalBlockLight } from '../../world-light-region.js';
+// `blockLightSource` é a fonte única do mapa bloco → nível/espectro, usada na
+// semeadora da propagação de cor (`spectrumSourceAt`). A Etapa 2 tinha mais dois
+// nomes neste import (`tintWarmLight`, `WARM_COLOR`) que eram só de comentário e
+// saíram — junto com eles foi o `blockLightSource`, que **é** usado: o
+// `webgl` acusava `blockLightSource is not defined` na primeira edição de bloco
+// e o jogo parava antes de desenhar. O teste de higiene pega import não usado,
+// não o inverso; por isso a suíte Node ficava verde.
+import { blockLightSource } from '../../world-light-spectrum.js';
 import { updateCreatureVoxelLighting } from '../../world-creature-base.js';
 import {
     CHUNK_SIZE, DEATH_DROP_TTL, MAX_BREATH, MAX_HEALTH, MAX_HUNGER,

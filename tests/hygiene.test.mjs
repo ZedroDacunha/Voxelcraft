@@ -123,6 +123,74 @@ test('o código do jogo não tem sobra de sintonizador desligado', () => {
     assert.deepEqual(report, [], `constantes de debug fixas:\n${report.join('\n')}`);
 });
 
+// O outro lado da higiene: **nome usado e não declarado**. O teste de import
+// órfão pega o que sobra; nada pegava o que falta. Um `import { a, b, c }` em
+// que só `a` e `b` eram usados foi "limpo" removendo a linha inteira numa
+// revisão, e `c` ficou chamado no corpo do módulo: sintaxe válida, suíte Node
+// verde (nenhum teste importava aquele caminho de execução) e o jogo morria no
+// primeiro quadro com `c is not defined`. Este teste fecha o furo — só nomes
+// livres (fora de import/declaração/objeto), num conjunto conhecido de APIs do
+// projeto, para não confundir com globais do navegador.
+const FREE_NAMES = new Set([
+    // importados por nome em algum módulo do jogo — se não estiver no import do
+    // arquivo e aparecer livre, é bug
+    'blockLightSource', 'spectrumColor', 'mixSpectra', 'tintWarmLight', 'WARM_COLOR',
+    'COLOR_FULL', 'propagateBlockLightSpectrum', 'rebuildLocalBlockLight', 'buildLightRegions',
+    'glowMushroomVariantOfBlock', 'glowMushroomVariantAt', 'isGlowMushroom', 'isCaveFeatureBlock',
+    'mushroomPocketAt', 'CAVE_MUSHROOM_LIGHT', 'LIGHT_SPECTRA', 'packInstanceLight',
+    'averageSpeleothemLight', 'configureTorchFlicker', 'updateWorldLightingEffects',
+    'createCaveFeatureAssets', 'createBreakParticleSystem', 'updateChunkGeometry',
+]);
+
+test('nenhum módulo usa um nome conhecido sem importá-lo ou declará-lo', () => {
+    const report = [];
+    for (const file of SHIPPED) {
+        const source = read(file);
+        // Tira comentários de linha e bloco: a documentação cita APIs de outros
+        // módulos o tempo todo e não é uso.
+        const code = source
+            .replace(/\/\*[\s\S]*?\*\//g, '')
+            .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+        // O que o arquivo importa (por nome, default e namespace).
+        const declared = new Set();
+        for (const match of code.matchAll(/import\s*\{([^}]*)\}\s*from/g)) {
+            for (const part of match[1].split(',')) {
+                const name = part.split(/\bas\b/).pop().trim();
+                if (name) declared.add(name);
+            }
+        }
+        for (const match of code.matchAll(/import\s+(?:\*\s+as\s+)?(\w+)\s+from/g)) declared.add(match[1]);
+        // O que ele declara.
+        for (const match of code.matchAll(/(?:function|class)\s+(\w+)/g)) declared.add(match[1]);
+        for (const match of code.matchAll(/(?:const|let|var)\s+(\w+)/g)) declared.add(match[1]);
+        for (const match of code.matchAll(/(?:const|let|var)\s*\{([^}]*)\}/g)) {
+            for (const part of match[1].split(',')) {
+                const name = part.split(':').pop().trim();
+                if (name) declared.add(name);
+            }
+        }
+        // Parâmetros e desestruturação de parâmetro simplificados.
+        for (const match of code.matchAll(/(?:function\s*\w*|=>)\s*\(([^)]*)\)/g)) {
+            for (const part of match[1].split(',')) {
+                const name = part.split(/[=:]/)[0].trim();
+                if (/^[A-Za-z_$][\w$]*$/.test(name)) declared.add(name);
+            }
+        }
+        // `catch (e)`, laços e afins.
+        for (const match of code.matchAll(/catch\s*\(\s*(\w+)/g)) declared.add(match[1]);
+        for (const match of code.matchAll(/for\s*\(\s*(?:const|let|var)\s+(\w+)/g)) declared.add(match[1]);
+        // Propriedades de objeto (`{ name }` em literal) contam como declaração
+        // no destino, não aqui — mas são raras nos nomes desta lista.
+        for (const name of FREE_NAMES) {
+            const pattern = new RegExp(`(?<![\\w.$])${name}(?![\\w$])`, 'g');
+            if (!pattern.test(code)) continue;
+            if (declared.has(name)) continue;
+            report.push(`${file}: ${name}`);
+        }
+    }
+    assert.deepEqual(report, [], `nomes usados sem import/declaração:\n${report.join('\n')}`);
+});
+
 test('módulos de roupa com nome de proposta são dependências reais do personagem', () => {
     const outfit = read('src/player/player-outfit.js');
     const fabric = read('src/player/player-outfit-proposta-botas-aventureiro.js');
