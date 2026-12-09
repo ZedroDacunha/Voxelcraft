@@ -42,9 +42,12 @@ test('oclusão bloqueia a diagonal e não deixa atravessar pedra',()=>{
 });
 test('interpolação dos canais separados nos centros de voxels',()=>{
     const read=x=>({sky:15,block:x===0?14:12});
-    assert.deepEqual(sampleVoxelLight(.5,.5,.5,read),{sky:1,block:14/15});
-    assert.deepEqual(sampleVoxelLight(1,.5,.5,read),{sky:1,block:13/15});
-    assert.deepEqual(sampleVoxelLight(1.5,.5,.5,read),{sky:1,block:12/15});
+    // O `out` carrega também a matiz da luz artificial (Etapa 2 do cogumelo):
+    // sem célula colorida a força é 0 e o campo fica nulo — só o âmbar entra.
+    const flat={sky:1,block:0,hue:null,hueStrength:0};
+    assert.deepEqual(sampleVoxelLight(.5,.5,.5,read),{...flat,block:14/15});
+    assert.deepEqual(sampleVoxelLight(1,.5,.5,read),{...flat,block:13/15});
+    assert.deepEqual(sampleVoxelLight(1.5,.5,.5,read),{...flat,block:12/15});
 });
 test('o núcleo de produção interpola a luz artificial em faces e conserva RGB de céu',()=>{
     const c={cx:0,cz:0,maxY:4,data:new Uint8Array(S*S*H),skyLight:new Uint8Array(S*S*H),blockLight:new Uint8Array(S*S*H)};

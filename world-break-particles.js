@@ -176,7 +176,11 @@ export function createBreakParticleSystem({
     // alocação no nascimento nem no laço de render.
     const baseScratch = [0, 0, 0];
     const ambientScratch = { r: 0, g: 0, b: 0 };
-    const lightInput = { sky: 0, block: 0, ambient: ambientScratch, time: 0, held: null, x: 0, y: 0, z: 0 };
+    const lightInput = {
+        sky: 0, block: 0, ambient: ambientScratch, time: 0, held: null, x: 0, y: 0, z: 0,
+        // Matiz do cogumelo da célula (Etapa 2): três canais 0..1 e a força.
+        hue: [1, 1, 1], hueStrength: 0,
+    };
     const lightOut = { r: 0, g: 0, b: 0 };
     const sampleOut = { sky: 0, block: 0 };
     const sampleScratch = { sky: 0, block: 0 };
@@ -251,6 +255,8 @@ export function createBreakParticleSystem({
     function readLightInto(x, y, z) {
         sampleOut.sky = 0;
         sampleOut.block = 0;
+        sampleOut.hue = null;
+        sampleOut.hueStrength = 0;
         readLight(x, y, z, sampleOut);
         sampleOut.sky = lightLevelOrZero(sampleOut.sky);
         sampleOut.block = lightLevelOrZero(sampleOut.block);
@@ -325,6 +331,15 @@ export function createBreakParticleSystem({
             beginLightFrame();
             lightInput.sky = sampleOut.sky;
             lightInput.block = sampleOut.block;
+            const sampleHue = sampleOut.hue;
+            if (sampleHue) {
+                lightInput.hue[0] = sampleHue[0];
+                lightInput.hue[1] = sampleHue[1];
+                lightInput.hue[2] = sampleHue[2];
+                lightInput.hueStrength = sampleOut.hueStrength > 0 ? sampleOut.hueStrength : 0;
+            } else {
+                lightInput.hueStrength = 0;
+            }
         }
         for (let i = 0; i < total; i++) {
             const slot = acquireSlot(fragment, terrain);
@@ -435,6 +450,15 @@ export function createBreakParticleSystem({
             sampleOut.block = lightLevelOrZero(light.block);
             lightInput.sky = sampleOut.sky;
             lightInput.block = sampleOut.block;
+            const sampleHue = sampleOut.hue;
+            if (sampleHue) {
+                lightInput.hue[0] = sampleHue[0];
+                lightInput.hue[1] = sampleHue[1];
+                lightInput.hue[2] = sampleHue[2];
+                lightInput.hueStrength = sampleOut.hueStrength > 0 ? sampleOut.hueStrength : 0;
+            } else {
+                lightInput.hueStrength = 0;
+            }
         }
         for (let i = 0; i < total; i++) {
             const colorIndex = (Math.random() * palette.length) | 0;

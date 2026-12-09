@@ -13,6 +13,10 @@ export async function precompileWorldShaders(THREE, renderer, {
     dummy.setAttribute('color',new THREE.Float32BufferAttribute([1,1,1,1,1,1,1,1,1],3));
     for (const attr of ['torchInfluence','furnaceFlame','sandConnection','flamePhase'])
         dummy.setAttribute(attr,new THREE.Float32BufferAttribute([0,0,0],1));
+    // Atributo da luz colorida (Etapa 2 do cogumelo): rgb + força. O default
+    // `[1,1,1,0]` do shader só vale quando o atributo **falta**; no caminho de
+    // compilação antecipada ele existe sempre, então o dummy reproduz o neutro.
+    dummy.setAttribute('lightHue',new THREE.Float32BufferAttribute([1,1,1,0,1,1,1,0,1,1,1,0],4));
     let compiled = 0;
     try {
         for (const pass of passes) {

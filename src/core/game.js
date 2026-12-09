@@ -76,7 +76,7 @@ import { createBreakParticleSystem } from '../../world-break-particles.js';
 import { createFallingLeaves } from '../../world-falling-leaves.js';
 import { InstancedBlockManager, testInstancedMesh } from '../../world-instanced-manager.js';
 import { chunkKey, floorDiv, idx } from '../../world-grid.js';
-import { buildLightRegions, rebuildLocalBlockLight } from '../../world-light-region.js';
+import { buildLightRegions, propagateBlockLightSpectrum, rebuildLocalBlockLight } from '../../world-light-region.js';
 import { updateCreatureVoxelLighting } from '../../world-creature-base.js';
 import {
     CHUNK_SIZE, DEATH_DROP_TTL, MAX_BREATH, MAX_HEALTH, MAX_HUNGER,
@@ -175,7 +175,8 @@ import {
 } from '../../world-tall-grass.js';
 import { gammaForBrightness, installBrightnessToneMapping } from '../../world-brightness.js';
 import {
-    canPlantGlowMushroom, glowMushroomVariantAt, isCaveFeatureBlock, supportsGlowMushroom,
+    canPlantGlowMushroom, glowMushroomVariantOfBlock, isCaveFeatureBlock,
+    isGlowMushroom, supportsGlowMushroom,
 } from '../world/world-cave-features.js';
 import {
     averageSpeleothemLight, isSpeleothemExtension, isSpeleothemType, packInstanceLight,
@@ -300,6 +301,14 @@ class Chunk {
         this.data = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
         this.skyLight = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
         this.blockLight = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
+        // Matiz da luz artificial (Etapa 2 do cogumelo): 3 canais 0..254 por
+        // célula, ao lado do nível escalar. Nasce com o mundo e é preenchido no
+        // mesmo laço de luz — não há alocação por quadro. Zero = sem cor (o
+        // caminho quente âmbar de sempre).
+        this.blockLightColor = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT * 3);
+        // Um array por chunk, na ordem da última propagação de cor: o `World`
+        // troca a lista inteira de uma vez (nunca mexe numa view ao meio).
+        this.blockLightColorFlat = this.blockLightColor;
         this.maxY = 0;
         this.revision = 0;
         this.meshVersion = 0;
@@ -445,6 +454,84 @@ class World {
         rebuildSkyLightColumn(chunk, lx, lz, { WORLD_HEIGHT, ID, BLOCKS, idx, WaterSystem });
     }
 
+    /**
+     * O que uma célula emite, para a propagação de **cor**.
+     *
+     * A fornalha depende do estado (`burn > 0`), então o tipo sozinho não basta;
+     * o resto é `blockLightSource` ([[world-light-spectrum.js]]), que é a fonte
+     * única do mapa bloco → luz/espectro. A lista de fontes coloridas de um chunk
+     * é montada uma vez (`refreshSpectrumSources`) para a passada de cor não
+     * varrer 16 mil células procurando cogumelo em chunk que não tem nenhum.
+     */
+    spectrumSourceAt(chunk, index) {
+        const type = chunk.data[index];
+        if (type === ID.FURNACE) {
+            const y = Math.floor(index / (CHUNK_SIZE * CHUNK_SIZE));
+            const lx = index % CHUNK_SIZE;
+            const lz = Math.floor(index / CHUNK_SIZE) % CHUNK_SIZE;
+            const x = chunk.cx * CHUNK_SIZE + lx, z = chunk.cz * CHUNK_SIZE + lz;
+            return blockLightSource(type, { burning: furnaces.get(`${x},${y},${z}`)?.burn > 0 });
+        }
+        return blockLightSource(type);
+    }
+
+    /**
+     * Índices das células emissivas de um chunk — a lista curta que a passada de
+     * cor semeia, em vez de varrer 16 mil células por função de catálogo.
+     *
+     * A lista é montada uma vez por chunk e invalidada quando o bloco muda
+     * (`chunk.spectrumSources = undefined` em `setBlock`). Tochas de parede,
+     * fornalha (o estado `burn` é lido na hora), lanterna e os dois cogumelos
+     * entram; nada mais.
+     */
+    spectrumSourcesOf(chunk) {
+        if (!chunk) return null;
+        if (chunk.spectrumSources !== undefined) return chunk.spectrumSources;
+        let list = null;
+        for (let i = 0; i < chunk.data.length; i++) {
+            const block = BLOCKS[chunk.data[i]];
+            if (!block || !(block.light > 0)) continue;
+            (list ??= []).push(i);
+        }
+        if (list) chunk.coloredSpectrum = list.some(i => BLOCKS[chunk.data[i]]?.lightSpectrum);
+        chunk.spectrumSources = list;
+        return list;
+    }
+
+    /** O chunk tem fonte **colorida** (cogumelo)? Só ele justifica a passada. */
+    refreshSpectrumSources(chunk) {
+        if (!chunk) return false;
+        this.spectrumSourcesOf(chunk);
+        return chunk.coloredSpectrum === true;
+    }
+
+    /**
+     * Propaga a **cor** da luz artificial pela região e grava nos chunks.
+     *
+     * O nível já está propagado (`propagateLightChannel`); esta passada só
+     * distribui a matiz. Os acumuladores são **esparsos** (só as células que a
+     * luz colorida alcança), então o custo é o volume do cogumelo — algumas
+     * centenas de células — e não os 147 mil voxels da região. A saída é escrita
+     * direto no `blockLightColor` de cada chunk, sem cópia intermediária.
+     */
+    propagateSpectrum(region) {
+        const colors = this.spectrumScratch ??= {};
+        const colorOut = colors.out ??= [];
+        colorOut.length = region.length;
+        for (let i = 0; i < region.length; i++) colorOut[i] = region[i].blockLightColor;
+        const options = colors.options ??= {
+            emission: (type, chunk, index) => this.spectrumSourceAt(chunk, index),
+            sourcesOf: (chunk) => this.spectrumSourcesOf(chunk),
+            blocks: BLOCKS,
+            chunkSize: CHUNK_SIZE,
+            leavesId: ID.LEAVES,
+        };
+        options.waterIds ??= WaterSystem.waterIds ?? null;
+        return propagateBlockLightSpectrum(region, colorOut, {
+            ...options, scratch: colors.kernel ??= {},
+        });
+    }
+
     rebuildSkyLight(chunk) {
         // O alvo continua sendo o anel imediato, mas a luz de blocos usa um halo
         // externo para não perder emissores que ainda alcançam a borda do alvo.
@@ -501,6 +588,13 @@ class World {
             if(differs)part.blockLight.set(next);
             part.lightChanged=differs||skyChanged.has(part);
         }
+        // Cor da luz artificial: mesma região do canal de bloco, sem tocar no
+        // nível (o BFS acima já o propagou). Só vale a pena quando há **fonte
+        // colorida** em algum chunk da região — num mundo de tochas e fornalhas
+        // o caminho de cor fica desligado e a luz delas é idêntica, byte a byte.
+        if (hasBlockEmitter && blockLightRegion.some(part => this.refreshSpectrumSources(part))) {
+            this.propagateSpectrum(blockLightRegion);
+        }
         for (const part of region) if (part.lightChanged) {
             this.markChunkDirty(part);
             // A decoração relê a luz na hora, sem esperar a malha ser refeita:
@@ -549,6 +643,19 @@ class World {
                 if(dx&&dz)changed.add(this.getChunk(c.cx+dx,c.cz+dz));
             },
         });
+        // Cor da luz local: mesma região (os chunks tocados + os vizinhos de
+        // borda que o `changed` já juntou), com a âncora central no meio. É a
+        // passada barata — só percorre a região quando há fonte colorida nela.
+        if (changed.size) {
+            const region = [];
+            const seen = new Set();
+            for (const c of changed) {
+                if (!c || seen.has(c)) continue;
+                seen.add(c);
+                region.push(c);
+            }
+            if (region.length) this.propagateSpectrumRegion(region);
+        }
         for(const c of changed)if(c){
             this.markChunkDirty(c,1);
             // Tocha/cogumelo colocado ou quebrado: a luz local mudou, então as
@@ -556,6 +663,59 @@ class World {
             this.refreshDecorationLight(c);
         }
         return result;
+    }
+
+    /**
+     * A passada de cor para uma lista **esparsa** de chunks (a edição local toca
+     * o chunk da célula e os vizinhos de borda, não uma grade quadrada).
+     *
+     * `propagateBlockLightSpectrum` espera uma região retangular — aqui ela é
+     * montada como a caixa dos chunks tocados, com os ausentes entrando como
+     * chunks vazios (piso opaco, sem luz): o BFS não vaza para onde não há chunk
+     * carregado, do mesmo jeito que o nível não faz.
+     */
+    propagateSpectrumRegion(chunks) {
+        let minCx = Infinity, maxCx = -Infinity, minCz = Infinity, maxCz = -Infinity;
+        for (const c of chunks) {
+            minCx = Math.min(minCx, c.cx); maxCx = Math.max(maxCx, c.cx);
+            minCz = Math.min(minCz, c.cz); maxCz = Math.max(maxCz, c.cz);
+        }
+        const width = maxCx - minCx + 1, depth = maxCz - minCz + 1;
+        const scratch = this.spectrumScratch ??= {};
+        const out = scratch.localOut ??= [];
+        const region = scratch.localRegion ??= [];
+        region.length = 0;
+        out.length = 0;
+        // Região retangular (o kernel espera uma grade); chunk ausente entra como
+        // vazio opaco, e a cor dele é escrita num array descartável.
+        const voidOut = scratch.voidOut ??= new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT * 3);
+        for (let dz = 0; dz < depth; dz++) for (let dx = 0; dx < width; dx++) {
+            const chunk = chunks.find(c => c.cx === minCx + dx && c.cz === minCz + dz) ?? null;
+            region.push(chunk ?? this.emptySpectrumChunk());
+            out.push(chunk ? chunk.blockLightColor : voidOut);
+        }
+        const options = scratch.localOptions ??= {
+            blocks: BLOCKS, chunkSize: CHUNK_SIZE, leavesId: ID.LEAVES,
+            emission: (type, chunk, index) => this.spectrumSourceAt(chunk, index),
+            sourcesOf: (chunk) => (chunk.isSpectrumVoid ? null : this.spectrumSourcesOf(chunk)),
+        };
+        return propagateBlockLightSpectrum(region, out, { ...options, scratch: scratch.localKernel ??= {} });
+    }
+
+    /** Chunk vazio do truque da região esparsa: piso opaco, sem luz, sem cor. */
+    emptySpectrumChunk() {
+        const scratch = this.spectrumScratch ??= {};
+        const chunk = scratch.voidChunk ??= (() => {
+            const volume = CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT;
+            return {
+                cx: 0, cz: 0, isSpectrumVoid: true,
+                data: new Uint8Array(volume).fill(ID.STONE),
+                blockLight: new Uint8Array(volume),
+                blockLightColor: new Uint8Array(volume * 3),
+            };
+        })();
+        chunk.blockLight.fill(0);
+        return chunk;
     }
 
     propagateLightChannel(region, regionIndex, channel, seedEmitters) {
@@ -815,6 +975,12 @@ class World {
         if ((BLOCKS[oldType]?.light ?? 0) !== (BLOCKS[type]?.light ?? 0) || oldType === ID.FURNACE || type === ID.FURNACE) {
             this.refreshLightSourceChunk(cx, cz, chunk);
         }
+        // A lista curta de fontes de **cor** do chunk é cache: qualquer edição
+        // que troque o tipo de uma célula pode pôr ou tirar um cogumelo dela, e
+        // uma lista velha faria a passada de cor semear uma célula que já não
+        // emite (ou perder a recém-colocada). Um `undefined` é barato — a lista
+        // só é remontada no próximo `spectrumSourcesOf`, e só se ele acontecer.
+        if (oldType !== type) chunk.spectrumSources = undefined;
         if (this.gravity && !onlineGuest && oldType !== type) {
             if (isGravityBlock(type)) this.gravity.scheduleGravityCheck(this, x, y, z);
             if (!this.gravity.isSolidSupport(type)) this.gravity.scheduleGravityCheck(this, x, y + 1, z);
@@ -832,10 +998,16 @@ class World {
             const acima = this.getBlock(x, y + 1, z);
             if (isBedBlock(acima)) this.unsupportedBeds.push({ x, y: y + 1, z, type: acima });
         }
-        const torchEdit = oldType !== type &&
-            (oldType === 0 || BLOCKS[oldType]?.render === 'torch') &&
-            (type === 0 || BLOCKS[type]?.render === 'torch');
-        if (torchEdit) this.queueLocalLight(x,y,z);
+        // A troca de um emissor local (tocha, lanterna, cogumelo) vai pelo
+        // caminho barato do `rebuildLocalLight` — o raio de 14 células do kernel
+        // cobre o alcance dos dois cogumelos (6) com folga. O que importa é o
+        // **tipo anterior ou novo** ser emissor: apagar o cogumelo também tem de
+        // desfazer a luz dele, e trocá-lo por outro bloco qualquer conta.
+        const localEmitterEdit = oldType !== type &&
+            ((BLOCKS[oldType]?.light ?? 0) > 0 || (BLOCKS[type]?.light ?? 0) > 0) &&
+            (oldType === 0 || BLOCKS[oldType]?.solid === false) &&
+            (type === 0 || BLOCKS[type]?.solid === false);
+        if (localEmitterEdit) this.queueLocalLight(x,y,z);
         else this.lightDirty.add(chunk);
         if (type !== 0 && y > chunk.maxY) chunk.maxY = y;
 
@@ -1150,7 +1322,7 @@ class World {
         if (supportY < 0 || supportY >= WORLD_HEIGHT) return false;
         const support = chunk.data[idx(lx, supportY, lz)];
         if (support === 0) return false;
-        if (type === ID.GLOW_MUSHROOM) return supportsGlowMushroom(support, ID);
+        if (isGlowMushroom(type, ID)) return supportsGlowMushroom(support, ID);
         return BLOCKS[support]?.solid !== false;
     }
 
@@ -1190,8 +1362,12 @@ class World {
             }
             return packInstanceLight(sky, block, this.decorationLightScratch ??= [0, 0, 1]);
         };
-        if (type === ID.GLOW_MUSHROOM) {
-            const variant = glowMushroomVariantAt(wx, y, wz, seed);
+        const mushroomVariant = glowMushroomVariantOfBlock(type);
+        if (mushroomVariant >= 0) {
+            // A cor é a do **bloco** (o gerador já a escolheu pelo bolsão da
+            // âncora), não um sorteio novo por célula: um aglomerado de 3 sai
+            // todo vermelho ou todo azul, como nasceu.
+            const variant = mushroomVariant;
             const batch = `cave-mushroom-${variant}@${batchX},${batchZ}`;
             if (!this.decorations.hasType(batch)) {
                 this.decorations.registerType(batch, assets.geometries.mushroom[variant],
@@ -1252,7 +1428,7 @@ class World {
         const cellAt = (level) => (level < 0 || level >= WORLD_HEIGHT ? -1 : chunk.data[idx(lx, level, lz)]);
         const run = speleothemRunBounds(cellAt, y, ID, {
             ceilLimit: WORLD_HEIGHT - 1,
-            alsoFree: (cellType) => cellType === ID.GLOW_MUSHROOM,
+            alsoFree: (cellType) => isGlowMushroom(cellType, ID),
         });
         // A continuação do par existe no mundo? É ela quem fecha o porte.
         const partnerY = y + speleothemGrowthDirection(type, ID);
@@ -1948,14 +2124,28 @@ function updateContactShadows() {
 }
 
 const sampledObjectLight={sky:0,block:0};
-const voxelLightCell={sky:0,block:0};
+const voxelLightCell={sky:0,block:0,hue:null,hueStrength:0};
+const voxelLightHue=[1,1,1];
 function readObjectLight(x,y,z) {
     if(y<0)return null;
-    if(y>=WORLD_HEIGHT){voxelLightCell.sky=15;voxelLightCell.block=0;return voxelLightCell;}
+    if(y>=WORLD_HEIGHT){voxelLightCell.sky=15;voxelLightCell.block=0;voxelLightCell.hue=null;voxelLightCell.hueStrength=0;return voxelLightCell;}
     const chunk=world.getChunk(floorDiv(x,CHUNK_SIZE),floorDiv(z,CHUNK_SIZE));
     if(!chunk)return null;
     const i=idx(x-chunk.cx*CHUNK_SIZE,y,z-chunk.cz*CHUNK_SIZE);
     voxelLightCell.sky=chunk.skyLight[i];voxelLightCell.block=chunk.blockLight[i];
+    // Matiz da luz artificial (Etapa 2): três canais 0..1 e a força, no mesmo
+    // objeto reutilizado. Sem cogumelo na célula os campos são nulos/zero — o
+    // consumidor cai no âmbar de sempre sem alocar nada.
+    const cor = chunk.blockLightColor;
+    if (cor && chunk.blockLight[i] > 0) {
+        const base = i * 3, r = cor[base], g = cor[base + 1], b = cor[base + 2];
+        if (r || g || b) {
+            const peak = Math.max(r, g, b) || 1;
+            voxelLightHue[0] = r / peak; voxelLightHue[1] = g / peak; voxelLightHue[2] = b / peak;
+            voxelLightCell.hue = voxelLightHue;
+            voxelLightCell.hueStrength = (peak - Math.min(r, g, b)) / peak;
+        } else { voxelLightCell.hue = null; voxelLightCell.hueStrength = 0; }
+    } else { voxelLightCell.hue = null; voxelLightCell.hueStrength = 0; }
     return voxelLightCell;
 }
 function lightWorldObject(root,x,y,z) {
@@ -6113,7 +6303,7 @@ async function init() {
 
         // Se a posição para colocar o bloco contiver água, o bloco irá substituí-la normalmente!
         const blockAtTarget = world.getBlock(px, py, pz);
-        if (type === ID.GLOW_MUSHROOM) {
+        if (isGlowMushroom(type, ID)) {
             // Replantio: o cogumelo é criatura de caverna. Pega em pedra ou terra
             // (grama, pedregulho e cascalho contam) e só no escuro — com luz do
             // céu ele não vinga, então ninguém ilumina o jardim com ele.

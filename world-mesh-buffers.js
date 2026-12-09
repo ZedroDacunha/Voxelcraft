@@ -11,7 +11,7 @@
 // - cada atributo da GPU fica do tamanho que precisa, em vez de segurar o buffer
 //   grande inteiro só porque os primeiros vértices foram usados.
 
-const VERTEX_KEYS = ['positions', 'normals', 'uvs', 'colors', 'torchInfluence', 'furnaceFlame', 'sandConnection'];
+const VERTEX_KEYS = ['positions', 'normals', 'uvs', 'colors', 'torchInfluence', 'furnaceFlame', 'sandConnection', 'lightHue'];
 const INDEX_KEYS = ['indices', 'cutoutIndices', 'waterIndices'];
 const SCRATCH_KEYS = [...VERTEX_KEYS, ...INDEX_KEYS];
 
@@ -19,6 +19,7 @@ const SCRATCH_KEYS = [...VERTEX_KEYS, ...INDEX_KEYS];
 export function meshVertexBufferLength(key, capacity) {
     if (key === 'uvs') return capacity * 2;
     if (key === 'torchInfluence' || key === 'furnaceFlame' || key === 'sandConnection') return capacity;
+    if (key === 'lightHue') return capacity * 4;
     return capacity * 3;
 }
 
@@ -46,6 +47,7 @@ export function acquireMeshScratch(scratch, vertexCapacity, indexCapacity) {
         torchInfluence: scratch.torchInfluence,
         furnaceFlame: scratch.furnaceFlame,
         sandConnection: scratch.sandConnection,
+        lightHue: scratch.lightHue,
         indices: scratch.indices,
         cutoutIndices: scratch.cutoutIndices,
         waterIndices: scratch.waterIndices,
@@ -82,6 +84,7 @@ export function exactMeshBuffer(array, length) {
 const GEOMETRY_ATTRIBUTES=Object.freeze([
     ['position','positions',3],['normal','normals',3],['uv','uvs',2],['color','colors',3],
     ['torchInfluence','torchInfluence',1],['furnaceFlame','furnaceFlame',1],['sandConnection','sandConnection',1],
+    ['lightHue','lightHue',4],
 ]);
 function allocateGeometryBuffer(source,old){
     let capacity=old&&old.constructor===source.constructor?old.length:source.length;

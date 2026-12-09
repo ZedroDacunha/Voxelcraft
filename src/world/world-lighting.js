@@ -41,6 +41,12 @@ export function sampleVoxelLight(x, y, z, read, out = { sky: 0, block: 0 }) {
     const bx = Math.floor(x - 0.5), by = Math.floor(y - 0.5), bz = Math.floor(z - 0.5);
     const tx = x - 0.5 - bx, ty = y - 0.5 - by, tz = z - 0.5 - bz;
     let sky = 0, block = 0, weight = 0;
+    // Matiz da luz artificial (Etapa 2): o `read` pode devolver `hue` (três
+    // canais 0..1) e `hueStrength` quando a célula tem cor própria — cogumelo
+    // vermelho/azul. A coleção é ponderada pelo **nível** da célula, então quem
+    // ilumina mais manda na cor; sem nenhuma célula colorida a força fica 0 e o
+    // resultado é o âmbar de sempre.
+    let hueR = 0, hueG = 0, hueB = 0, hueWeight = 0, hueStrength = 0;
     for (let dz = 0; dz < 2; dz++) for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
         const w = (dx ? tx : 1-tx) * (dy ? ty : 1-ty) * (dz ? tz : 1-tz);
         if (w === 0) continue;
@@ -49,9 +55,24 @@ export function sampleVoxelLight(x, y, z, read, out = { sky: 0, block: 0 }) {
         sky += w * cell.sky;
         block += w * cell.block;
         weight += w;
+        const hue = cell.hue;
+        if (hue && cell.hueStrength > 0) {
+            const lit = w * cell.block;
+            hueR += hue[0] * lit; hueG += hue[1] * lit; hueB += hue[2] * lit;
+            hueWeight += lit;
+            hueStrength += w * cell.hueStrength;
+        }
     }
     out.sky = weight ? sky / (15*weight) : 0;
     out.block = weight ? block / (15*weight) : 0;
+    if (hueWeight > 0) {
+        const peak = Math.max(hueR, hueG, hueB) || 1;
+        out.hue = [hueR / peak, hueG / peak, hueB / peak];
+        out.hueStrength = (peak - Math.min(hueR, hueG, hueB)) / peak * Math.min(1, hueStrength);
+    } else {
+        out.hue = null;
+        out.hueStrength = 0;
+    }
     return out;
 }
 

@@ -22,10 +22,12 @@ import {
 import { CHAMBER_CELL_XZ, CHAMBER_CELL_Y } from './world-caves.js';
 import {
     CAVE_FEATURE_RULES,
+    GLOW_MUSHROOM_VARIANTS,
     columnHasNoSkylight,
     generateCaveFeatures,
     isMushroomAnchorAt,
     mushroomAnchorHash,
+    mushroomPocketAt,
     placeMushroomCluster,
     placeSpeleothems,
 } from './src/world/world-cave-features.js';
@@ -69,6 +71,7 @@ export function createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CO
         // funções na ordem em que se chamam, para o worker gerar exatamente as
         // mesmas estalactites, estalagmites e cogumelos que a thread principal.
         `const CAVE_FEATURE_RULES = ${JSON.stringify(CAVE_FEATURE_RULES)};`,
+        `const GLOW_MUSHROOM_VARIANTS = ${JSON.stringify(GLOW_MUSHROOM_VARIANTS)};`,
         `const SPELEOTHEM_RULES = ${JSON.stringify(SPELEOTHEM_RULES)};`,
         `const SPELEOTHEM_TEMPLATES = ${JSON.stringify(SPELEOTHEM_TEMPLATES)};`,
         `const clamp01 = ${clamp01.toString()};`,
@@ -96,6 +99,7 @@ export function createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CO
         placeSpeleothems.toString(),
         columnHasNoSkylight.toString(),
         mushroomAnchorHash.toString(),
+        mushroomPocketAt.toString(),
         isMushroomAnchorAt.toString(),
         placeMushroomCluster.toString(),
         generateCaveFeatures.toString(),

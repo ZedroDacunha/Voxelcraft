@@ -36,6 +36,7 @@
 
 import { clamp01 } from './world-math.js';
 import { torchFlickerAt, warmLightRGB, WARM_LIGHT_WEIGHT } from './world-lighting-effects.js';
+import { tintWarmLight } from './world-light-spectrum.js';
 import { heldLightAttenuation, heldLightWarmth } from './world-point-lights.js';
 
 /** `BRDF_Lambert` do three r160: `RECIPROCAL_PI * diffuseColor`. */
@@ -81,6 +82,8 @@ function positiveOrZero(value) {
 }
 
 const warmScratch = { r: 0, g: 0, b: 0 };
+const hueScratch = { r: 0, g: 0, b: 0 };
+const WARM_NEUTRAL = Object.freeze([1, 1, 1]);
 // Saída padrão de quem chama sem `out` — um objeto de módulo, não um literal no
 // parâmetro: a regra da casa é zero alocação, inclusive no caminho de conveniência.
 const defaultOut = { r: 0, g: 0, b: 0 };
@@ -205,10 +208,19 @@ export function particleLightInto(input, out = defaultOut) {
     // `screen` do avatar: duas fontes quentes não somam energia sem limite.
     const held = heldTorchWarmthAt(input?.held, input?.x ?? 0, input?.y ?? 0, input?.z ?? 0);
     const warmLevel = 1 - (1 - clamp01(blockLevel)) * (1 - held);
+    // Matiz do cogumelo (Etapa 2): o `hue` vem da cor do voxel (três canais
+    // 0..1) e `hueStrength` diz quanto dela entra. Sem cogumelo o campo é
+    // ausente, a força é 0 e a composição é o âmbar de sempre — byte a byte.
     warmLightRGB(warmLevel, warmScratch);
-    out.r = shade * ar + tuning.warmWeight * warmScratch.r;
-    out.g = shade * ag + tuning.warmWeight * warmScratch.g;
-    out.b = shade * ab + tuning.warmWeight * warmScratch.b;
+    // A matiz entra **na cor quente** (não no canal celeste): o farelo de um
+    // bloco ao lado de um cogumelo vermelho lê rubi, perto do azul lê cobalto.
+    // A normalização pelo pico (`tintWarmLight`) impede a soma de canais de
+    // chegar ao branco.
+    const strength = input?.hueStrength > 0 ? clamp01(input.hueStrength) : 0;
+    const hue = strength > 0 ? tintWarmLight(warmScratch, input.hue ?? WARM_NEUTRAL, strength, hueScratch) : warmScratch;
+    out.r = shade * ar + tuning.warmWeight * hue.r;
+    out.g = shade * ag + tuning.warmWeight * hue.g;
+    out.b = shade * ab + tuning.warmWeight * hue.b;
     const peak = Math.max(out.r, out.g, out.b);
     if (peak > tuning.ceiling) {
         const scale = tuning.ceiling / peak;

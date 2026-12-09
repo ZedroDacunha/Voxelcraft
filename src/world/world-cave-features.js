@@ -17,7 +17,7 @@
 // - nada é escrito em `y <= 2` (o fundo do mundo é intocável).
 import { hash2 } from '../../world-math.js';
 import { SPELEOTHEM_RULES, speleothemRollFromRun } from './world-cave-speleothems.js';
-import { CAVE_MUSHROOM_LIGHT, TILE } from '../../world-catalog.js';
+import { CAVE_MUSHROOM_LIGHT, ID, TILE } from '../../world-catalog.js';
 
 /**
  * Regras e proporções da decoração. Um objeto só (e congelado) para o worker
@@ -41,11 +41,28 @@ export const CAVE_FEATURE_RULES = Object.freeze({
     lightLevel: CAVE_MUSHROOM_LIGHT,
 });
 
-/** As duas cores de chapéu, calibradas pelo GUIA-DE-ARTE (§14.3, anti-saturação). */
+/**
+ * As duas variantes do cogumelo luminoso (Etapa 2), na ordem do índice
+ * `variant`: **0 = vermelho** (`RED_GLOW_MUSHROOM`, chapéu rubi) e **1 = azul**
+ * (`BLUE_GLOW_MUSHROOM`, chapéu cobalto-ciano).
+ *
+ * `block` é o id que o gerador planta e o render instancia; `spectrum` é a chave
+ * de `LIGHT_SPECTRA` (a cor da luz). O índice continua sendo o que o atlas, o
+ * lote instanciado (`cave-mushroom-0/1`) e o ícone usam — mudar a cor não muda
+ * a geometria (a Etapa 3 troca a silhueta, não esta tabela).
+ */
 export const GLOW_MUSHROOM_VARIANTS = Object.freeze([
-    Object.freeze({ name: 'turquesa', cap: TILE.GLOW_MUSHROOM_CAP }),
-    Object.freeze({ name: 'âmbar', cap: TILE.GLOW_MUSHROOM_CAP_AMBER }),
+    Object.freeze({ name: 'red', cap: TILE.GLOW_MUSHROOM_CAP_RED, block: ID.RED_GLOW_MUSHROOM, spectrum: 'red' }),
+    Object.freeze({ name: 'blue', cap: TILE.GLOW_MUSHROOM_CAP_BLUE, block: ID.BLUE_GLOW_MUSHROOM, spectrum: 'blue' }),
 ]);
+
+/** Índice de variante de um bloco de cogumelo (ou -1 para não-cogumelo). */
+export function glowMushroomVariantOfBlock(type) {
+    for (let i = 0; i < GLOW_MUSHROOM_VARIANTS.length; i++) {
+        if (GLOW_MUSHROOM_VARIANTS[i].block === type) return i;
+    }
+    return -1;
+}
 
 // Encaixe entre os degraus da formação: meio dezesseis-avo, como as peças da
 // cama (`world-bed.js`). Sem ele, duas caixas terminavam no mesmo plano e as
@@ -80,7 +97,12 @@ export function glowMushroomBoxes(variant = 0) {
 export function isCaveFeatureBlock(type, ID) {
     return type === ID.STALACTITE || type === ID.STALACTITE_TIP
         || type === ID.STALAGMITE || type === ID.STALAGMITE_TOP
-        || type === ID.GLOW_MUSHROOM;
+        || type === ID.RED_GLOW_MUSHROOM || type === ID.BLUE_GLOW_MUSHROOM;
+}
+
+/** O bloco é um cogumelo luminoso (qualquer uma das duas cores)? */
+export function isGlowMushroom(type, ID) {
+    return type === ID.RED_GLOW_MUSHROOM || type === ID.BLUE_GLOW_MUSHROOM;
 }
 
 /**
@@ -103,9 +125,32 @@ export function canPlantGlowMushroom({ support, skyLight = 0, below = 0 } = {}, 
     return (skyLight | 0) === 0;
 }
 
-/** Variação de cor (0..1) de um cogumelo, sortida da seed do mundo. */
-export function glowMushroomVariantAt(wx, y, wz, seed) {
+/**
+ * Cor de um cogumelo (0 = vermelho, 1 = azul), sortida da seed do mundo.
+ *
+ * `pocket` é o **bolsão** a que a célula pertence: o gerador sorteia a cor uma
+ * vez por aglomerado (`mushroomPocketAt`) e a repassa, para as 1–3 células do
+ * mesmo aglomerado saírem sempre da mesma cor. O render usa a mesma função com
+ * o bolsão da célula, e o resultado é idêntico bit a bit.
+ */
+export function glowMushroomVariantAt(wx, y, wz, seed, pocket = null) {
+    if (pocket !== null && pocket !== undefined) return pocket;
+    // Sem bolsão explícito (chamador antigo): deriva da célula. É determinístico
+    // e casado com o hash do gerador quando o aglomerado tem uma célula só.
     return hash2(wx * 5 - y, wz * 5 + y, seed + 41023) < 0.5 ? 0 : 1;
+}
+
+/**
+ * O bolsão de cor de uma coluna — o **mesmo** para o aglomerado inteiro.
+ *
+ * O sorteio é grosso de propósito (`hash2` sobre o bloco de 8×8 colunas): os
+ * bolsões de vermelho e azul alternam ao longo da galeria em vez de virarem
+ * confete, e um aglomerado atravessando a fronteira do bloco continua com a cor
+ * do bloco onde a âncora caiu (o gerador passa o bolsão da âncora).
+ */
+export function mushroomPocketAt(wx, wz, seed) {
+    const cellX = Math.floor(wx / 8), cellZ = Math.floor(wz / 8);
+    return hash2(cellX, cellZ, seed + 41017) < 0.5 ? 0 : 1;
 }
 
 /** Hash que decide se uma coluna abriga um aglomerado de cogumelos. */
@@ -272,8 +317,12 @@ export function generateCaveFeatures(chunk, terrain, heights = null) {
                     && columnHasNoSkylight(data, plane, column, y, surface, top)) {
                     const cluster = 1 + Math.floor(hash2(wx, wz, seed + 41071)
                         * rules.mushroomClusterMax);
+                    // A cor é do **bolsão** da âncora: as 1–3 células do
+                    // aglomerado saem todas dela, e o bolsão alterna ao longo da
+                    // galeria em vez de virar confete.
+                    const variant = mushroomPocketAt(wx, wz, seed);
                     placed += placeMushroomCluster(data, plane, CHUNK_SIZE, lx, lz, y, cluster,
-                        wx, wz, seed, ID, surface, top, rules);
+                        wx, wz, seed, ID, surface, top, rules, variant);
                 }
 
                 y = runTop + 1;
@@ -298,16 +347,24 @@ export function columnHasNoSkylight(data, plane, column, y, surface, top) {
 }
 
 /**
- * Aglomerado orgânico de 1 a 3 cogumelos: o primeiro na coluna sorteada e os
- * demais nos vizinhos determinísticos que também têm piso de pedra, ar livre e
- * escuridão. Nunca sobrescreve uma célula ocupada (inclusive espinhas).
+ * Aglomerado orgânico de 1 a 3 cogumelos **da mesma cor**: o primeiro na coluna
+ * sorteada e os demais nos vizinhos determinísticos que também têm piso de
+ * pedra, ar livre e escuridão. Nunca sobrescreve uma célula ocupada (inclusive
+ * espinhas).
+ *
+ * `variant` é o índice da cor (0 vermelho, 1 azul, ver `GLOW_MUSHROOM_VARIANTS`);
+ * todas as células escritas usam o bloco dela — um aglomerado de duas cores
+ * viraria confete e a leitura "bolsão vermelho / bolsão azul" se perderia.
+ * A cor vem de `mushroomPocketAt` na âncora, então o mesmo aglomerado nasce na
+ * mesma cor na thread principal e no worker.
  */
 export function placeMushroomCluster(data, plane, CHUNK_SIZE, lx, lz, y, cluster,
-    wx, wz, seed, ID, surface, top, rules = CAVE_FEATURE_RULES) {
+    wx, wz, seed, ID, surface, top, rules = CAVE_FEATURE_RULES, variant = 0) {
+    const block = GLOW_MUSHROOM_VARIANTS[variant]?.block ?? GLOW_MUSHROOM_VARIANTS[0].block;
     let placed = 0;
     const column = lx + lz * CHUNK_SIZE;
     if (data[column + y * plane] === 0 && data[column + (y - 1) * plane] === ID.STONE) {
-        data[column + y * plane] = ID.GLOW_MUSHROOM;
+        data[column + y * plane] = block;
         placed++;
     }
     for (let step = 0; step < rules.clusterOffsets.length && placed < cluster; step++) {
@@ -320,7 +377,7 @@ export function placeMushroomCluster(data, plane, CHUNK_SIZE, lx, lz, y, cluster
         if (data[neighborIndex] !== 0) continue;
         if (data[neighborColumn + (y - 1) * plane] !== ID.STONE) continue;
         if (!columnHasNoSkylight(data, plane, neighborColumn, y, surface, top)) continue;
-        data[neighborIndex] = ID.GLOW_MUSHROOM;
+        data[neighborIndex] = block;
         placed++;
     }
     return placed;

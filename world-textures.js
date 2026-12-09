@@ -27,19 +27,22 @@ import { SPELEOTHEM_ROLE } from './src/world/world-cave-speleothems.js';
 /**
  * Cogumelo luminoso das cavernas.
  *
- * As faixas de cor vêm do `GUIA-DE-ARTE.md` §14.3 e §13.2: o turquesa é o
- * ciano-gelo do diamante (`#30979d` → `#d8f8ff`) e o âmbar é o amarelo quente do
- * ouro (`#c89018` → `#f8d860`). Nenhuma primária pura, nenhum branco estourado —
- * o chapéu tem de brilhar no escuro sem virar um buraco branco na tela.
+ * As faixas de cor vêm do `GUIA-DE-ARTE.md` §14.3 e §13.2: o **rubi** é o
+ * vermelho do `#e63946` (sombra `#8f1f2a`, brilho `#ff5964`) e o **cobalto** é o
+ * azul do `#2b8cff`/`#4cc9f0` (sombra `#12407a`, brilho `#9fdcff`). Nenhuma
+ * primária pura (o vermelho `255, 0, 0` e o azul `0, 0, 255` ficam de fora) e
+ * nenhum branco estourado — o chapéu tem de brilhar no escuro sem virar um
+ * buraco branco na tela. O tom mais alto é o que casa com `#ff5964`/`#4cc9f0`,
+ * e a matiz da luz ([[world-catalog.js]] › `LIGHT_SPECTRA`) é a dessas faixas.
  *
  * A luz vem de cima e da esquerda (§5): o centro do domo fica deslocado para
  * lá, e as lamelas aparecem como estrias verticais na metade de baixo.
  */
-const MUSHROOM_CAP_TURQUOISE = Object.freeze([
-    [46, 112, 122], [74, 156, 164], [122, 198, 202], [178, 228, 234],
+const MUSHROOM_CAP_RED = Object.freeze([
+    [143, 31, 42], [198, 52, 62], [230, 57, 70], [255, 89, 100],
 ]);
-const MUSHROOM_CAP_AMBER = Object.freeze([
-    [152, 106, 26], [196, 146, 44], [226, 180, 74], [244, 214, 128],
+const MUSHROOM_CAP_BLUE = Object.freeze([
+    [18, 64, 122], [43, 140, 255], [76, 201, 240], [159, 220, 255],
 ]);
 // Haste clara e fria: creme mineral, não branco (branco puro é proibido).
 const MUSHROOM_STEM = Object.freeze([
@@ -60,7 +63,10 @@ function glowMushroomCapPixel(x, y, palette) {
     const level = dome * 2.5 + gill * 0.4 + (grain - 0.5) * 0.85;
     const tone = palette[Math.max(0, Math.min(palette.length - 1, Math.round(level)))];
     const jitter = (grain - 0.5) * 9;
-    return [tone[0] + jitter, tone[1] + jitter, tone[2] + jitter * 0.8];
+    // O topo do rubi é 255 no canal R: o jitter **não pode** estourar o byte,
+    // nem apagar o canal no piso (o `clamp` mantém o grão sem estourar).
+    const clamp = value => Math.max(0, Math.min(255, Math.round(value)));
+    return [clamp(tone[0] + jitter), clamp(tone[1] + jitter), clamp(tone[2] + jitter * 0.8)];
 }
 
 function glowMushroomStemPixel(x, y) {
@@ -74,7 +80,8 @@ function glowMushroomStemPixel(x, y) {
     const level = fiber * 1.1 + grain * 0.9 + lift * 0.7;
     const tone = MUSHROOM_STEM[Math.max(0, Math.min(MUSHROOM_STEM.length - 1, Math.round(level)))];
     const jitter = (grain - 0.5) * 7;
-    return [tone[0] + jitter, tone[1] + jitter, tone[2] + jitter];
+    const clamp = value => Math.max(0, Math.min(255, Math.round(value)));
+    return [clamp(tone[0] + jitter), clamp(tone[1] + jitter), clamp(tone[2] + jitter)];
 }
 
 // ---- Espeleotemas (estalactites e estalagmites) --------------------------
@@ -577,10 +584,10 @@ export function createTilePixelSource() {
                 const base = 168 + Math.floor(glow * 46) + (fleck > 0.9 ? 18 : 0);
                 return [base + j(6), base - 34 + j(6), 46 + j(5)];
             }
-            case TILE.GLOW_MUSHROOM_CAP:
-                return glowMushroomCapPixel(x, y, MUSHROOM_CAP_TURQUOISE);
-            case TILE.GLOW_MUSHROOM_CAP_AMBER:
-                return glowMushroomCapPixel(x, y, MUSHROOM_CAP_AMBER);
+            case TILE.GLOW_MUSHROOM_CAP_RED:
+                return glowMushroomCapPixel(x, y, MUSHROOM_CAP_RED);
+            case TILE.GLOW_MUSHROOM_CAP_BLUE:
+                return glowMushroomCapPixel(x, y, MUSHROOM_CAP_BLUE);
             case TILE.GLOW_MUSHROOM_STEM:
                 return glowMushroomStemPixel(x, y);
             case TILE.WATER: {
@@ -724,7 +731,10 @@ export function createTextureTools(THREE) {
         // desenhado com as mesmas caixas e os mesmos tiles do objeto no mundo —
         // ícone e decoração não têm como divergir.
         if (kind === 'cave-mushroom') {
-            const variante = mat === 'ambar' || mat === 'âmbar' ? 1 : 0;
+            // `mat` é a cor: `'red'`/`'blue'` escolhem o chapéu; os nomes antigos
+            // (`turquesa`/`âmbar`) continuam valendo para o save e as chamadas
+            // antigas, mapeados para o vermelho/azul da Etapa 2.
+            const variante = (mat === 'blue' || mat === 'azul' || mat === 'âmbar' || mat === 'ambar') ? 1 : 0;
             return (spriteCache[key] = createModelIconPixels(glowMushroomBoxes(variante), pixelDoTile(), {
                 size: TILE_PX, yaw: 36, pitch: 24, scale: 30, center: [0.5, 0.29, 0.5],
             }));

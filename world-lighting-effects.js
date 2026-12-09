@@ -16,6 +16,31 @@ vec3 voxelWarmLight(float level) {
 export const WARM_LIGHT_WEIGHT = 0.86;
 
 /**
+ * Curva quente **tingida** pela matiz do cogumelo — o mesmo termo do shader com
+ * a cor da fonte no lugar do âmbar.
+ *
+ * `warm` é o vetor de `voxelWarmLight(level)` (âmbar âmbar-dourado na
+ * intensidade certa), `hue` a matiz 0..1 interpolada do vértice e `strength`
+ * quanto dela misturar (0 = âmbar puro, 1 = matiz pura). O resultado é
+ * reescalado para o pico do âmbar: trocar a cor **não** troca a intensidade —
+ * o vermelho e o azul nascem com a mesma luminância que a tocha daria naquele
+ * nível, sem estourar a cena e sem apagar o chapéu.
+ *
+ * A normalização pelo pico é também o que impede o branco: vermelho + azul no
+ * mesmo vértice dá uma matiz magenta, não a soma dos três canais.
+ */
+export const HUE_LIGHT_GLSL = `
+vec3 voxelHueLight(vec3 warm, vec3 hue, float strength) {
+    float peak = max(max(hue.r, hue.g), hue.b);
+    vec3 tint = peak > 0.0001 ? hue / peak : vec3(1.0);
+    float s = clamp(strength, 0.0, 1.0);
+    float scale = max(max(warm.r, warm.g), warm.b);
+    vec3 lit = tint * scale;
+    return mix(warm, lit, s);
+}
+`;
+
+/**
  * `voxelWarmLight` em JavaScript, termo a termo: a tradução exata da curva
  * GLSL acima (mesmos três marcos de cor, mesmos `smoothstep`, mesmo ganho
  * `t * (0.72 + 0.28t)`), para quem precisa da temperatura quente **sem shader**
@@ -95,15 +120,21 @@ export function setVoxelObjectLight(uniform, light) {
     uniform.value.set(0.20+0.80*light.sky,Math.min(1,Math.max(0,light.block)));
 }
 export function configureTorchFlicker(material, skyUniforms) {
+    // A malha do terreno ganha o atributo `lightHue` (matiz da luz artificial,
+    // 4 bytes por vértice: RGB 0..1 + força). A cama na mão e as nuvens usam o
+    // mesmo material **sem** o atributo — o `defaultAttributeValues` cobre isso
+    // com a constante "quente" e uma força zero, então nunca falta buffer.
+    material.defaultAttributeValues ??= {};
+    material.defaultAttributeValues.lightHue = [1, 1, 1, 0];
     material.onBeforeCompile = shader => {
         shader.uniforms.uTorchTime = { value: 0 };
         shader.vertexShader = shader.vertexShader.replace(
             '#include <common>',
-            '#include <common>\nuniform float uTorchTime;\nattribute float torchInfluence;\nattribute float furnaceFlame;\nvarying float vTorchInfluence;\nvarying float vFurnaceFlame;'
+            '#include <common>\nuniform float uTorchTime;\nattribute float torchInfluence;\nattribute float furnaceFlame;\nattribute vec4 lightHue;\nvarying float vTorchInfluence;\nvarying float vFurnaceFlame;\nvarying vec3 vLightHue;\nvarying float vLightHueStrength;'
         );
         shader.vertexShader = shader.vertexShader.replace(
             '#include <color_vertex>',
-            '#include <color_vertex>\nvTorchInfluence = torchInfluence;\nvFurnaceFlame = furnaceFlame;'
+            '#include <color_vertex>\nvTorchInfluence = torchInfluence;\nvFurnaceFlame = furnaceFlame;\nvLightHue = lightHue.rgb;\nvLightHueStrength = lightHue.a;'
         );
         if (skyUniforms) {
             shader.uniforms.uTerrainDay = skyUniforms.daylight;
@@ -120,7 +151,7 @@ export function configureTorchFlicker(material, skyUniforms) {
         }
         shader.fragmentShader = shader.fragmentShader.replace(
             '#include <common>',
-            '#include <common>\nuniform float uTorchTime;\nvarying float vTorchInfluence;\nvarying float vFurnaceFlame;\n'+WARM_LIGHT_GLSL
+            '#include <common>\nuniform float uTorchTime;\nvarying float vTorchInfluence;\nvarying float vFurnaceFlame;\nvarying vec3 vLightHue;\nvarying float vLightHueStrength;\n'+WARM_LIGHT_GLSL+HUE_LIGHT_GLSL
         );
         shader.fragmentShader = shader.fragmentShader.replace(
             '#include <color_fragment>',
@@ -130,8 +161,16 @@ export function configureTorchFlicker(material, skyUniforms) {
         // O canal já incorpora AO; captura a cor do atlas antes da cor de céu.
         shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>',
             'vec3 voxelTorchAlbedo = diffuseColor.rgb;\n#include <color_fragment>');
+        // Cogumelo vermelho/azul: a **matiz** do vértice entra no lugar da
+        // curva âmbar, na força interpolada. `vLightHueStrength` só é > 0 perto
+        // de um cogumelo — o resto do mundo usa o mesmo termo `voxelWarmLight`
+        // de sempre, com o termo colorido somando zero.
         shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
-            '#include <emissivemap_fragment>\n totalEmissiveRadiance += voxelTorchAlbedo * (0.86 * voxelWarmLight(vTorchInfluence * torchFlicker));\n totalEmissiveRadiance += voxelTorchAlbedo * (0.48 * vFurnaceFlame * fireMask * firePulse);');
+            `#include <emissivemap_fragment>
+             float caveTorch = voxelWarmLight(vTorchInfluence * torchFlicker);
+             vec3 caveTint = vLightHueStrength > 0.001 ? voxelHueLight(caveTorch, vLightHue, vLightHueStrength) : caveTorch;
+             totalEmissiveRadiance += voxelTorchAlbedo * (0.86 * caveTint);
+             totalEmissiveRadiance += voxelTorchAlbedo * (0.48 * vFurnaceFlame * fireMask * firePulse);`);
         material.userData.torchFlickerShader = shader;
     };
     material.customProgramCacheKey = () => skyUniforms ? 'voxel-terrain-daylight-v4-warm' : 'voxel-torch-flicker-v8-warm';
