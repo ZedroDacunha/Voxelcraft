@@ -1153,18 +1153,22 @@ test('no breu e sob a tocha, a formação brilha como a STONE ao lado', async ()
     assert.match(render, /vColor\.rgb = color \* \(0\.18 \+ 0\.82 \* instanceColor\.r\);/, 'a curva de céu da formação mudou');
     assert.match(render, /vSpeleoTorch = instanceColor\.g \* color\.r;/, 'a influência de tocha da formação mudou');
     // A Etapa 2 do cogumelo trocou o termo direto pela variante **tingida**
-    // (`voxelHueLight`), que em força 0 é exatamente `voxelWarmLight`. As duas
-    // pontas ficam pinadas: a curva quente e o caminho quente preservado.
+    // (`voxelTerrainEmission`), que em força 0 é exatamente `voxelWarmLight`. As
+    // duas pontas ficam pinadas: a curva quente e o caminho quente preservado.
     // `vec3` e não `float`: `voxelWarmLight` devolve a cor âmbar inteira. Com
     // `float` o programa não compila (o GLSL é estrito) e a tela fica preta.
-    assert.match(efeitos, /vec3 caveTorch = voxelWarmLight\(vTorchInfluence \* torchFlicker\);/,
+    // Dois vetores: um com o tremor da chama (`caveWarm`) e a base estável dele
+    // (`caveSteady`), que é o que o canal frio do cogumelo usa.
+    assert.match(efeitos, /vec3 caveWarm = voxelWarmLight\(vTorchInfluence \* torchFlicker\);/,
         'a curva quente do terreno mudou');
+    assert.match(efeitos, /vec3 caveSteady = voxelWarmLight\(vTorchInfluence\);/,
+        'a base estável do canal frio sumiu');
     // A força da matiz é a **saturação** do RGB (não um quarto componente): o
     // programa do terreno já usava oito slots de atributo, o limite mínimo do
     // WebGL1, e um `vec4` a mais estourava a compilação no CI.
     assert.match(efeitos, /float caveHue = voxelHueStrengthOf\(vLightHue\);/,
         'o cálculo da força da matiz mudou');
-    assert.match(efeitos, /caveTint = caveHue > 0\.001 \? voxelHueLight\(caveTorch, vLightHue, caveHue\) : caveTorch;/,
+    assert.match(efeitos, /vec3 caveTint = voxelTerrainEmission\(caveWarm, caveSteady, vLightHue, caveHue\);/,
         'o desvio colorido do terreno mudou');
     assert.match(efeitos, /totalEmissiveRadiance \+= voxelTorchAlbedo \* \(0\.86 \* caveTint\);/,
         'a emissão do terreno mudou');
