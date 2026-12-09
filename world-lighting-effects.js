@@ -230,8 +230,15 @@ export function configureTorchFlicker(material, skyUniforms) {
              float caveHue = voxelHueStrengthOf(vLightHue);
              vec3 caveTint = voxelTerrainEmission(caveWarm, caveSteady, vLightHue, caveHue);
              // Anti-banda: modula a INTENSIDADE (nunca a matiz) e so no canal
-             // quente - o cogumelo continua estavel. Meio nivel de luz, 1/16/2.
-             caveTint *= 1.0 + voxelLightDither(gl_FragCoord.xy) / max(max(caveSteady.r, caveSteady.g), caveSteady.b) * (1.0 - caveHue);
+             // quente - o cogumelo continua estavel. O dither e' uma FRACAO do
+             // nivel (meio nivel de luz); dividir pelo pico converte o que era
+             // absoluto em fracao, mas o pico pode ser ZERO (uma face sem tocha
+             // nenhuma, onde so o ceu ilumina) — e divisao por zero em GLSL da
+             // Inf, que vira NaN e pinta a face de preto. A guarda preserva as
+             // faces sem luz artificial, exatamente como antes do dither.
+
+             float cavePeak = max(max(caveSteady.r, caveSteady.g), caveSteady.b);
+             if (cavePeak > 0.0001) caveTint *= 1.0 + voxelLightDither(gl_FragCoord.xy) / cavePeak * (1.0 - caveHue);
              totalEmissiveRadiance += voxelTorchAlbedo * (0.86 * caveTint);
              totalEmissiveRadiance += voxelTorchAlbedo * (0.48 * vFurnaceFlame * fireMask * firePulse);`);
         material.userData.torchFlickerShader = shader;
