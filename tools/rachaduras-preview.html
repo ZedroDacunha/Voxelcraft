@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rachaduras de quebra · Voxelcraft</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0 auto; padding: 24px; max-width: 1080px; background: #19221c; color: #edf0e7; font: 15px/1.5 system-ui, sans-serif }
+  h1 { font-size: 1.9rem; margin: 0 0 .4rem } h2 { font-size: 1.1rem; margin: 1.6rem 0 .5rem }
+  p.lede { color: #b9c4ad; margin: 0 0 1.2rem; max-width: 74ch }
+  canvas { display: block; image-rendering: pixelated }
+  figure { margin: 0; padding: 12px; background: #263228; border: 1px solid #526552 }
+  figcaption { margin-top: 6px; color: #d6dece; font-size: .85rem }
+  .linha { display: flex; flex-wrap: wrap; gap: 12px; align-items: stretch }
+  .linha figure { flex: 1 1 200px }
+  .controles { display: flex; flex-wrap: wrap; gap: 18px; align-items: end; padding: 12px; background: #263228; border: 1px solid #526552 }
+  label { display: grid; gap: 4px; font-size: .85rem; color: #d6dece }
+  select, input[type=range] { background: #1a241c; color: #edf0e7; border: 1px solid #526552; padding: 4px 6px }
+  output { color: #ffd98a }
+  table { border-collapse: collapse; font-size: .82rem; margin-top: 6px }
+  td, th { border: 1px solid #526552; padding: 2px 8px; text-align: right }
+  th { background: #263228 }
+  button { background: #3a4a38; color: #edf0e7; border: 1px solid #526552; padding: 6px 12px; cursor: pointer }
+</style>
+<main>
+<h1>Rachaduras de quebra</h1>
+<p class="lede">
+  Os dez estágios do decalque de mineração, assados por
+  <code>src/textures/crack-textures.js</code> com PRNG de seed fixa, e a simulação
+  animada da curva contínua de opacidade + pulso de golpe de
+  <code>src/world/world-block-crack.js</code> sobre quatro materiais, com a luz
+  do voxel mirada. Nada aqui é desenhado à mão: tudo sai dos mesmos módulos que
+  o jogo carrega.
+</p>
+
+<h2>Os dez estágios, lado a lado</h2>
+<figure>
+  <canvas id="faixa" height="128"></canvas>
+  <figcaption id="faixa-legenda">Estágios 0–9 (esquerda → direita), sobre pedra sob sol.</figcaption>
+</figure>
+
+<h2>Simulação de mineração</h2>
+<div class="controles">
+  <label>Velocidade da ferramenta
+    <input id="velocidade" type="range" min="0.4" max="6" step="0.1" value="1.6">
+    <output id="velocidade-valor">1,6 s por bloco</output>
+  </label>
+  <label>Iluminação do voxel
+    <select id="luz">
+      <option value="dia">Dia (sol a pino)</option>
+      <option value="tarde">Fim de tarde</option>
+      <option value="noite">Noite</option>
+      <option value="caverna">Caverna (breu)</option>
+      <option value="tocha">Caverna com tocha</option>
+    </select>
+  </label>
+  <label><input id="pulso" type="checkbox" checked> Pulso de golpe + lascas visíveis</label>
+  <label><button id="pausa" type="button">Pausar</button></label>
+</div>
+<div class="linha" id="materiais"></div>
+
+<h2>Medidas dos estágios (densidade monotônica)</h2>
+<table id="medidas"></table>
+
+<script type="module">
+import { ID, BLOCKS } from '../world-catalog.js';
+import { createTilePixelSource } from '../src/textures/block-textures.js';
+import { crackSheet, CRACK_STAGES, crackStageStatsAll } from '../src/textures/crack-textures.js';
+import { crackStageFor, crackOpacity, crackShadeInto, CRACK_TUNING } from '../src/world/world-block-crack.js';
+import { createHandAnimation, advanceHandAnimation, countStrikes } from '../world-hand-animation.js';
+
+const pixel = createTilePixelSource();
+const sheet = crackSheet();
+const F = sheet.frame;
+
+const LUZES = {
+    dia: { sky: 1, block: 0, nome: 'dia' },
+    tarde: { sky: 0.42, block: 0, nome: 'fim de tarde' },
+    noite: { sky: 0.18, block: 0, nome: 'noite' },
+    caverna: { sky: 0, block: 0, nome: 'caverna' },
+    tocha: { sky: 0.05, block: 0.72, nome: 'tocha' },
+};
+const MATERIAIS = [
+    { nome: 'Pedra', tile: BLOCKS[ID.STONE].tiles.side },
+    { nome: 'Madeira', tile: BLOCKS[ID.LOG].tiles.side },
+    { nome: 'Minério de diamante', tile: BLOCKS[ID.DIAMOND_ORE].tiles.side },
+    { nome: 'Terra', tile: BLOCKS[ID.DIRT].tiles.side },
+];
+
+// ---- Faixa dos dez estágios -------------------------------------------------
+const ESCALA_FAIXA = 4;
+const faixa = document.getElementById('faixa');
+faixa.width = CRACK_STAGES * F * ESCALA_FAIXA;
+faixa.height = F * ESCALA_FAIXA;
+function desenhaFaixa() {
+    const ctx = faixa.getContext('2d');
+    const tmp = document.createElement('canvas');
+    tmp.width = F; tmp.height = F;
+    const tctx = tmp.getContext('2d');
+    const imagem = tctx.createImageData(F, F);
+    const base = document.createElement('canvas');
+    base.width = F; base.height = F;
+    const bctx = base.getContext('2d');
+    const baseImagem = bctx.createImageData(F, F);
+    for (let y = 0; y < F; y++) for (let x = 0; x < F; x++) {
+        const cor = pixel(MATERIAIS[0].tile, x, y);
+        const i = (y * F + x) * 4;
+        baseImagem.data[i] = cor[0]; baseImagem.data[i + 1] = cor[1]; baseImagem.data[i + 2] = cor[2]; baseImagem.data[i + 3] = 255;
+    }
+    bctx.putImageData(baseImagem, 0, 0);
+    for (let estagio = 0; estagio < CRACK_STAGES; estagio++) {
+        // A folha é y-up (origem da DataTexture); o canvas é y-down: vira.
+        for (let y = 0; y < F; y++) for (let x = 0; x < F; x++) {
+            const o = ((F - 1 - y) * sheet.width + estagio * F + x) * 4;
+            const i = (y * F + x) * 4;
+            imagem.data[i] = sheet.data[o]; imagem.data[i + 1] = sheet.data[o + 1];
+            imagem.data[i + 2] = sheet.data[o + 2]; imagem.data[i + 3] = sheet.data[o + 3];
+        }
+        tctx.putImageData(imagem, 0, 0);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(base, estagio * F * ESCALA_FAIXA, 0, F * ESCALA_FAIXA, F * ESCALA_FAIXA);
+        ctx.drawImage(tmp, estagio * F * ESCALA_FAIXA, 0, F * ESCALA_FAIXA, F * ESCALA_FAIXA);
+        ctx.strokeStyle = '#526552';
+        ctx.strokeRect(estagio * F * ESCALA_FAIXA + 0.5, 0.5, F * ESCALA_FAIXA - 1, F * ESCALA_FAIXA - 1);
+    }
+}
+desenhaFaixa();
+
+// ---- Cartões de material ----------------------------------------------------
+const ESCALA = 6;
+const cartoes = MATERIAIS.map((material) => {
+    const figura = document.createElement('figure');
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = F * ESCALA;
+    const legenda = document.createElement('figcaption');
+    figura.append(canvas, legenda);
+    document.getElementById('materiais').append(figura);
+    const base = document.createElement('canvas');
+    base.width = base.height = F;
+    const bctx = base.getContext('2d');
+    const baseImagem = bctx.createImageData(F, F);
+    for (let y = 0; y < F; y++) for (let x = 0; x < F; x++) {
+        const cor = pixel(material.tile, x, y);
+        const i = (y * F + x) * 4;
+        baseImagem.data[i] = cor[0]; baseImagem.data[i + 1] = cor[1]; baseImagem.data[i + 2] = cor[2]; baseImagem.data[i + 3] = 255;
+    }
+    bctx.putImageData(baseImagem, 0, 0);
+    const composto = document.createElement('canvas');
+    composto.width = composto.height = F;
+    return { ...material, canvas, legenda, base, composto, progresso: 0, pulso: 0, mao: createHandAnimation(), fase: 0 };
+});
+
+const estado = { tempo: 1.6, luz: LUZES.dia, pulsoLigado: true, pausado: false };
+const cor = { r: 1, g: 1, b: 1 };
+
+function desenhaCartao(cartao) {
+    const ctx = cartao.canvas.getContext('2d');
+    const cctx = cartao.composto.getContext('2d');
+    const imagem = cctx.createImageData(F, F);
+    const opacidade = crackOpacity(cartao.progresso, cartao.pulso);
+    const estagio = crackStageFor(cartao.progresso);
+    for (let y = 0; y < F; y++) for (let x = 0; x < F; x++) {
+        const i = (y * F + x) * 4;
+        // Mesma conta do shader: mapa × cor da luz × opacidade do material.
+        const o = ((F - 1 - y) * sheet.width + estagio * F + x) * 4;
+        const alfa = (sheet.data[o + 3] / 255) * opacidade;
+        for (let c = 0; c < 3; c++) {
+            const tom = [cor.r, cor.g, cor.b][c];
+            const fundo = pixel(cartao.tile, x, y)[c] * tom;
+            const decalque = sheet.data[o + c] * tom;
+            imagem.data[i + c] = Math.max(0, Math.min(255, Math.round(fundo * (1 - alfa) + decalque * alfa)));
+        }
+        imagem.data[i + 3] = 255;
+    }
+    cctx.putImageData(imagem, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, F * ESCALA, F * ESCALA);
+    // Micro-escala do pulso: o decalque respira a cada golpe, como no jogo.
+    const escala = 1 + CRACK_TUNING.pulseScale * Math.min(1, cartao.pulso);
+    ctx.drawImage(cartao.composto, 0, 0, F, F,
+        (F * (1 - escala)) / 2 * ESCALA, (F * (1 - escala)) / 2 * ESCALA,
+        F * escala * ESCALA, F * escala * ESCALA);
+    cartao.legenda.textContent =
+        `${cartao.nome} · estágio ${estagio}/9 · opacidade ${opacidade.toFixed(2)} · pulso ${cartao.pulso.toFixed(2)}`;
+}
+
+// ---- Laço de simulação ------------------------------------------------------
+let anterior = performance.now();
+function quadro(agora) {
+    const dt = Math.min(0.05, (agora - anterior) / 1000);
+    anterior = agora;
+    if (!estado.pausado) {
+        crackShadeInto(estado.luz.sky, estado.luz.block, cor);
+        for (const cartao of cartoes) {
+            const antes = cartao.fase;
+            advanceHandAnimation(cartao.mao, dt, { mining: true });
+            cartao.fase = cartao.mao.phase;
+            const golpes = countStrikes(antes, cartao.fase);
+            if (golpes > 0 && estado.pulsoLigado) cartao.pulso = Math.min(1.5, cartao.pulso + golpes);
+            cartao.pulso *= Math.exp(-dt / CRACK_TUNING.pulseSeconds);
+            if (cartao.pulso < 0.002) cartao.pulso = 0;
+            cartao.progresso += dt / estado.tempo;
+            if (cartao.progresso >= 1.12) { cartao.progresso = 0; cartao.pulso = 0; }
+            desenhaCartao(cartao);
+        }
+    }
+    requestAnimationFrame(quadro);
+}
+requestAnimationFrame(quadro);
+
+// ---- Controles ---------------------------------------------------------------
+const velocidade = document.getElementById('velocidade');
+const velocidadeValor = document.getElementById('velocidade-valor');
+velocidade.addEventListener('input', () => {
+    estado.tempo = Number(velocidade.value);
+    velocidadeValor.textContent = `${velocidade.value.replace('.', ',')} s por bloco`;
+});
+document.getElementById('luz').addEventListener('change', (evento) => {
+    estado.luz = LUZES[evento.target.value];
+    crackShadeInto(estado.luz.sky, estado.luz.block, cor);
+    for (const cartao of cartoes) desenhaCartao(cartao);
+});
+document.getElementById('pulso').addEventListener('change', (evento) => {
+    estado.pulsoLigado = evento.target.checked;
+});
+document.getElementById('pausa').addEventListener('click', (evento) => {
+    estado.pausado = !estado.pausado;
+    evento.target.textContent = estado.pausado ? 'Retomar' : 'Pausar';
+});
+
+// ---- Tabela de medidas --------------------------------------------------------
+const medidas = crackStageStatsAll();
+const tabela = document.getElementById('medidas');
+const linhas = [
+    ['estágio', ...medidas.map(m => m.stage)],
+    ['pixels com tinta', ...medidas.map(m => m.ink)],
+    ['núcleo escuro', ...medidas.map(m => m.coreInk)],
+    ['reborde claro (1 px)', ...medidas.map(m => m.rimInk)],
+    ['tinta na aresta', ...medidas.map(m => m.edgeInk)],
+    ['cobertura (%)', ...medidas.map(m => (m.coverage * 100).toFixed(1))],
+];
+tabela.innerHTML = linhas.map(([rotulo, ...valores], indice) =>
+    `<tr>${indice === 0 ? `<th>${rotulo}</th>` : `<td style="text-align:left">${rotulo}</td>`}${valores.map(v => `<td>${v}</td>`).join('')}</tr>`).join('');
+</script>
+</main>
+</html>

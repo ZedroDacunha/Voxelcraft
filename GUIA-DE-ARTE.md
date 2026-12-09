@@ -405,3 +405,46 @@ autoral dos ícones (silhueta, contorno, cabo, paleta); `tests/sand-texture.test
 e os testes de arte/atlas validam a textura do mundo (continuidade *seamless*,
 leitura do ícone, versão de assets). Uma nova textura ou ícone entra pelo mesmo
 caminho: arte nossa, regras deste guia, testes passando.
+
+## 16. A rachadura de quebra: dano que é matéria, não interface
+
+**A fratura é uma rede só, e o dano acumula.** Os dez estágios do decalque de
+mineração (`src/textures/crack-textures.js`) não são dez desenhos sorteados: são
+**uma única rede de fraturas** — ponto de impacto, ramificações primárias em
+zigue-zague, linhas de clivagem secundárias e bolsões de lasca no núcleo — vista
+em dez progressos. Cada amostra da rede nasce num progresso próprio, então o
+estágio 5 contém o 4 inteiro: quebrar bloco é abrir caminho na pedra, não
+trocar de carimbo. A consequência prática é testável: a tinta de qualquer pixel
+só cresce de um estágio para o seguinte (`tests/block-break-cracks.test.mjs`).
+
+**Três atos, como pede o olho.** Nos estágios 0–2, trincas finas irradiam do
+centro de impacto sem sujar o bloco; nos 3–6, o zigue-zague ramifica rumo às
+bordas; nos 7–9, o sulco abre, o núcleo ganha bolsões escuros e as fraturas
+encostam nas arestas do quadro. A seed é fixa (`mulberry32`) e o grão é `hash2`:
+nada de sorteio do sistema, pela regra do §13.1.
+
+**Sulco tem fundo, não traço preto chapado.** A rachadura é um sulco na matéria,
+então leva o par gravura/relevo do §5 **invertido**: núcleo escuro
+semitransparente (sombra, nunca preto fechado) e dois rebordos de 1 px — o claro
+no lado que pega luz (baixo/direita), o escuro no lado oposto. É o que faz o
+dano ler como profundidade em cima de pedra, madeira, minério ou terra, e não
+como decalque colado. O rebordo claro fica abaixo do teto de arte 245/255 do
+§13.2.
+
+**A luz do decalque é a luz do voxel.** O decalque não se ilumina sozinho: a cor
+dele vem de `skyLight`+`blockLight` da face miradas, pela mesma conta dos blocos
+em queda (§13.2 vale aqui também — nada estoura, nada brilha no breu). Rachadura
+em caverna é quase invisível; sob tocha, esquenta com ela; de noite, azula com o
+céu. E a rotação discreta de UV (0/90/180/270°, derivada de `(x, y, z)` e da
+face) existe para dois blocos vizinhos não mostrarem a mesma fratura carimbada.
+
+**O decalque veste a hitbox, e some onde não há volume.** Cama, porta e
+estalactite/estalagmite recebem a caixa das próprias formas de render; tocha,
+flor, muda e cogumelo não recebem nada — um cubo de rachadura flutuando em volta
+de um cabo de tocha lê como defeito, e o retorno desses blocos vem das lascas,
+do som e do braço. Interromper a mineração zera tudo no mesmo quadro.
+
+**Quem confere.** `tools/rachaduras-preview.html` mostra os dez estágios lado a
+lado e a simulação animada sobre pedra, madeira, minério de diamante e terra,
+com velocidade de ferramenta e luz dia/caverna; a mudança inteira está em
+[[MELHORIA-20261209-animacao-rachaduras-quebra]].

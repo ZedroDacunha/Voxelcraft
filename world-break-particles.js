@@ -51,8 +51,13 @@ export function createBreakParticleSystem({
      * `blockType` é o caminho da quebra de bloco (a cor vem do catálogo). Para
      * o golpe num bicho, passe `color` — e, se quiser um estouro mais junto que
      * o de um bloco, `count`, `spread` e `speed` (0..1 na prática).
+     *
+     * `origin`/`direction` são o caminho do **golpe de mineração**: em vez de
+     * nascer nos octantes do bloco, a lasca nasce num ponto da face atingida e
+     * voa para fora dela (`direction` é a normal da face). É como a rachadura
+     * cospe farelo a cada batida do braço, sem esperar o bloco cair.
      */
-    function spawn(x, y, z, blockType, { color = null, count = particlesPerBreak, spread = 1, speed = 1, impact = false } = {}) {
+    function spawn(x, y, z, blockType, { color = null, count = particlesPerBreak, spread = 1, speed = 1, impact = false, origin = null, direction = null } = {}) {
         if (!enabled()) return;
         if (particles.length >= maxParticles) return;
         const scene = getScene();
@@ -70,7 +75,7 @@ export function createBreakParticleSystem({
                 (Math.random() * 3 + 1) * speed,
                 (Math.random() - 0.5) * 3 * speed,
             );
-            const remnant = isBlock && !impact && i % 4 === 0;
+            const remnant = isBlock && !impact && !origin && i % 4 === 0;
             let scale = 1;
             if (isBlock) {
                 // Distribui as origens pelos oito octantes do bloco quebrado.
@@ -92,6 +97,23 @@ export function createBreakParticleSystem({
                     mesh.position.set(x + 0.5 + Math.cos(angle) * 0.46, y + 0.06, z + 0.5 + Math.sin(angle) * 0.46);
                     velocity.set(Math.cos(angle) * speed * 1.7, 0.5 + Math.random() * speed, Math.sin(angle) * speed * 1.7);
                     scale *= 0.55; mesh.scale.setScalar(scale);
+                }
+                if (origin) {
+                    // Farelo do golpe de mineração: nasce colado à face atingida
+                    // e sai pela normal dela, miúdo e rápido — é pó, não é bloco.
+                    mesh.position.set(
+                        origin[0] + (Math.random() - 0.5) * spread * 0.5,
+                        origin[1] + (Math.random() - 0.5) * spread * 0.5,
+                        origin[2] + (Math.random() - 0.5) * spread * 0.5,
+                    );
+                    const along = (0.8 + Math.random() * 1.2) * speed;
+                    velocity.set(
+                        (direction?.[0] ?? 0) * along + (Math.random() - 0.5) * 1.1,
+                        (direction?.[1] ?? 0) * along + 0.35 + Math.random() * 1.1,
+                        (direction?.[2] ?? 0) * along + (Math.random() - 0.5) * 1.1,
+                    );
+                    scale = 0.42 + Math.random() * 0.24;
+                    mesh.scale.setScalar(scale);
                 }
             } else {
                 mesh.position.set(

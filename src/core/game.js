@@ -4,7 +4,7 @@ import { createFirstPersonBody } from '../player/player-first-person-body.js';
 import { openDatabase as dbOpen, storeRequest as dbRun } from '../../world-storage.js';
 import { clamp01, hash2, mulberry32, Noise2D, smoothstep } from '../../world-math.js';
 import {
-    ATLAS_UV_PAD_PX, BLOCKS, CAVE_MUSHROOM_LIGHT, FUEL, ID, ITEMS, atlasUV, matchRecipe, RECIPES, SMELT, TILE_PX,
+    ATLAS_UV_PAD_PX, BLOCKS, CAVE_MUSHROOM_LIGHT, FUEL, ID, ITEMS, atlasUV, matchRecipe, RECIPES, SMELT,
 } from '../world/world-catalog.js';
 import { findSpawn, TerrainGenerator } from '../../world-terrain.js';
 import { createTerrainWorkerSource } from '../../world-terrain-worker.js';
@@ -36,7 +36,7 @@ import { renderInventoryPlayer } from '../inventory/inventory-player-preview.js'
 import { createInventoryPlayerRotation } from '../inventory/inventory-player-rotation.js';
 import { createTextureTools } from '../textures/texture-atlas.js';
 import { createSuffocationFeedback, suffocationTextures } from './game-suffocation-feedback.js';
-import { createCrackCanvas } from '../textures/crack-textures.js';
+import { createBlockCrack, CRACK_TUNING } from '../world/world-block-crack.js';
 import { createSoundEngine } from '../audio/sound-engine.js';
 import { caveAmbienceLevel } from '../../world-ambient-sounds.js';
 import { createHaptics } from '../audio/haptics.js';
@@ -178,8 +178,8 @@ import {
     canPlantGlowMushroom, glowMushroomVariantAt, isCaveFeatureBlock, supportsGlowMushroom,
 } from '../world/world-cave-features.js';
 import {
-    averageSpeleothemLight, isSpeleothemExtension, packInstanceLight, speleothemBatchKey,
-    speleothemCellWeights, speleothemGrowthDirection, speleothemPartnerCell,
+    averageSpeleothemLight, isSpeleothemExtension, isSpeleothemType, packInstanceLight,
+    speleothemBatchKey, speleothemCellWeights, speleothemGrowthDirection, speleothemPartnerCell,
     speleothemRollFromRun, speleothemRunBounds,
 } from '../world/world-cave-speleothems.js';
 import { attachSpeleothemDaylight, createCaveFeatureAssets, updateSpeleothemLighting } from '../world/world-cave-features-render.js';
@@ -2080,30 +2080,51 @@ function dropSelectedItem() {
     updateHotbarUI();
 }
 
-const CRACK_STAGES = 10;
-let crackMesh = null, crackTexture = null;
+let blockCrack = null;
 
+/**
+ * Monta o decalque de rachadura da mineração.
+ *
+ * A arte (dez estágios assados uma vez) mora em `src/textures/crack-textures.js`
+ * e a animação em `src/world/world-block-crack.js`; aqui entra só o que é do
+ * jogo: a luz do voxel mirado, a orientação de cama/porta, o `roll` das
+ * formações de caverna e as lascas de cada golpe.
+ */
 function createCrackAssets() {
-    // A geração do canvas da rachadura mora em `src/textures/crack-textures.js`
-    // (extraída do game.js para o fatiamento das texturas); aqui só montamos a
-    // CanvasTexture e o mesh, que dependem do scene do jogo.
-    const { canvas } = createCrackCanvas({ TILE_PX, CRACK_STAGES });
-    crackTexture = new THREE.CanvasTexture(canvas);
-    crackTexture.magFilter = THREE.NearestFilter;
-    crackTexture.minFilter = THREE.NearestFilter;
-    crackTexture.generateMipmaps = false;
-    crackTexture.colorSpace = THREE.SRGBColorSpace;
-    crackTexture.repeat.set(1 / CRACK_STAGES, 1);
+    blockCrack = createBlockCrack({
+        THREE,
+        getScene: () => scene,
+        readLight: (x, y, z, out) => sampleVoxelLight(x, y, z, readObjectLight, out),
+        daylight: () => daylightForObjects(worldSky.day),
+        blockFacing: (x, y, z) => world.getBlockFacing(x, y, z),
+        speleothemRoll: (x, y, z, type) => speleothemRollForCrack(x, y, z, type),
+        spawnChips: (origin, direction, type, count) => breakParticles.spawn(
+            Math.floor(origin[0]), Math.floor(origin[1]), Math.floor(origin[2]), type,
+            { count, origin, direction, spread: CRACK_TUNING.chipSpread, speed: CRACK_TUNING.chipSpeed },
+        ),
+    });
+}
 
-    crackMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(1.003, 1.003, 1.003),
-        new THREE.MeshBasicMaterial({
-            map: crackTexture, transparent: true, depthWrite: false,
-            polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-        })
-    );
-    crackMesh.visible = false;
-    scene.add(crackMesh);
+/**
+ * O mesmo `roll` que o render das cavernas usa para instanciar a formação — o
+ * decalque precisa da geometria **exata** do cone (template, micro-escala e vão
+ * em Y), senão a rachadura flutua em volta da estalactite.
+ */
+function speleothemRollForCrack(x, y, z, type) {
+    if (!isSpeleothemType(type, ID)) return null;
+    let baseY = y, baseType = type;
+    if (isSpeleothemExtension(type, ID)) {
+        const partner = speleothemPartnerCell(type, x, y, z, ID);
+        baseY = partner.y;
+        baseType = partner.partner;
+    }
+    const chunk = world.getChunk(floorDiv(x, CHUNK_SIZE), floorDiv(z, CHUNK_SIZE));
+    if (!chunk) return null;
+    return {
+        roll: world.speleothemRollFor(chunk, x - chunk.cx * CHUNK_SIZE, baseY, z - chunk.cz * CHUNK_SIZE,
+            baseType, baseType === ID.STALACTITE),
+        baseY,
+    };
 }
 
 const mining = { active: false, x: 0, y: 0, z: 0, progress: 0, cooldown: 0 };
@@ -2114,7 +2135,7 @@ let lastAttackAt = -Infinity;
 function resetMining() {
     mining.active = false;
     mining.progress = 0;
-    if (crackMesh) crackMesh.visible = false;
+    blockCrack?.clear();
 }
 
 function breakBlock(x, y, z) {
@@ -2311,7 +2332,7 @@ function updateMining(dt, options) {
 
     if (currentHit.y === 0 && !isCreative()) {
         mining.progress = 0;
-        crackMesh.visible = false;
+        blockCrack?.clear();
         return;
     }
     if (mining.cooldown > 0) return;
@@ -2344,9 +2365,21 @@ function updateMining(dt, options) {
         mining.cooldown = 0.2;
         return;
     }
-    crackMesh.position.set(mining.x + 0.5, mining.y + 0.5, mining.z + 0.5);
-    crackTexture.offset.x = Math.min(CRACK_STAGES - 1, Math.floor(mining.progress * CRACK_STAGES)) / CRACK_STAGES;
-    crackMesh.visible = mining.progress > 0;
+    blockCrack?.setTarget(currentHit);
+    blockCrack?.setProgress(mining.progress);
+}
+
+/**
+ * Fecha o quadro da rachadura: pulso, luz e opacidade avançam aqui, uma vez por
+ * quadro, e o decalque some **imediatamente** quando a mineração interrompe —
+ * soltar o botão, abrir inventário/chat, dormir ou morrer.
+ */
+function updateCrackVisual(dt) {
+    if (!blockCrack) return;
+    const miningNow = leftHeld && mining.active && mining.progress > 0
+        && !inventoryOpen && !chat.open && !dead && !sleep.active && playing();
+    if (!miningNow) blockCrack.clear();
+    blockCrack.update(dt);
 }
 
 function selectedItemText() {
@@ -2528,7 +2561,11 @@ function updateHand(dt) {
     const miningNow = Boolean(leftHeld && currentHit && currentHit.y !== 0);
     const phaseBefore = handAnim.phase;
     advanceHandAnimation(handAnim, dt, { mining: miningNow });
-    if (miningNow) playMiningHits(countStrikes(phaseBefore, handAnim.phase));
+    if (miningNow) {
+        const strikes = countStrikes(phaseBefore, handAnim.phase);
+        playMiningHits(strikes);
+        if (strikes > 0) blockCrack?.strike(strikes);
+    }
     const { swing, dip } = handSwingAmount(handAnim);
     const hasSword = item?.tool?.type === 'sword';
     const armSwing = hasSword ? 0 : swing;
@@ -6635,6 +6672,7 @@ function animate() {
     // inclui a linha que apaga sozinha).
     renderChat();
     updateHand(dt);
+    updateCrackVisual(dt);
     updateAmbient(dt);
     updateCaveAmbience();
     updateGrassWind(dt);
