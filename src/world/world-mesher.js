@@ -61,7 +61,8 @@ export function extractChunkMeshSnapshot(chunk,getChunk,{getFacing=()=>DEFAULT_B
     const size=plane*height,stateSize=CS2*(maxY+1);
     const voxels=meshSnapshotArray(scratch,'voxels',size),sky=meshSnapshotArray(scratch,'sky',size),light=meshSnapshotArray(scratch,'light',size);
     const states=meshSnapshotArray(scratch,'states',stateSize);
-    if(scratch){voxels.fill(0,0,size);sky.fill(0,0,size);light.fill(0,0,size);states.fill(0,0,stateSize);}
+    const hue=meshSnapshotArray(scratch,'hue',size*3);
+    if(scratch){voxels.fill(0,0,size);sky.fill(0,0,size);light.fill(0,0,size);states.fill(0,0,stateSize);hue.fill(0,0,size*3);}
     // Copia a região central por linhas; borda amostra o vizinho correto.
     // A ausência de cardinal é sólida, a diagonal ausente é ar (legado).
     const neighbors=scratch?(scratch.neighbors??=new Array(9)):new Array(9);
@@ -78,6 +79,10 @@ export function extractChunkMeshSnapshot(chunk,getChunk,{getFacing=()=>DEFAULT_B
                     voxels[dst+k]=part.data[i+k];
                     sky[dst+k]=part.skyLight?.[i+k]??0;
                     light[dst+k]=part.blockLight?.[i+k]??0;
+                    // Matiz da luz artificial: 3 bytes por célula, empacotados na
+                    // escala de 0..254. Zero = "sem cor" (o caminho quente).
+                    const cor=part.blockLightColor;
+                    if(cor){const s=(i+k)*3, d=(dst+k)*3;hue[d]=cor[s];hue[d+1]=cor[s+1];hue[d+2]=cor[s+2];}
                 }
             }else if(!(dx&&dz))voxels.fill(1,dst,dst+count);
             x+=count;
@@ -94,10 +99,11 @@ export function extractChunkMeshSnapshot(chunk,getChunk,{getFacing=()=>DEFAULT_B
     }
     const meshVersion=meshVersionOf(chunk);
     return {cx:chunk.cx,cz:chunk.cz,maxY,height,revision:meshVersion,meshVersion,
-        voxels:voxels.subarray(0,size),sky:sky.subarray(0,size),light:light.subarray(0,size),states:states.subarray(0,stateSize)};
+        voxels:voxels.subarray(0,size),sky:sky.subarray(0,size),light:light.subarray(0,size),states:states.subarray(0,stateSize),
+        hue:hue.subarray(0,size*3)};
 }
-const SNAPSHOT_KEYS=['voxels','sky','light','states'];
-const RESULT_KEYS=['positions','normals','uvs','colors','torchInfluence','furnaceFlame','sandConnection','indices'];
+const SNAPSHOT_KEYS=['voxels','sky','light','states','hue'];
+const RESULT_KEYS=['positions','normals','uvs','colors','torchInfluence','sandConnection','lightHue','indices'];
 function transferBuffers(packet,keys){
     const transferSet=new Set();
     for(const key of keys){
@@ -210,7 +216,33 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
     };
 
     const ambientOcclusionWeight = type => type===0?0:voxelOcclusionWeight(BLOCKS[type]);
+    // Amostradores da matiz: à diferença do nível (que passa por
+    // `averageCornerLight`), a cor precisa do **peso** de cada amostra — a média
+    // simples de um canto com um vizinho de nível 6 e outro de nível 1 daria 50%
+    // de azul onde a luz real é 86% vermelha. O peso é o próprio nível.
+    const huePeak = new Float32Array(3);
+    const emptyHue = new Float32Array(3);
+    const hueAt=(x,y,z)=>{
+        if(y<0||y>=snapshot.height)return emptyHue;
+        const base=index(x,y,z)*3;
+        huePeak[0]=snapshot.hue[base]/254;huePeak[1]=snapshot.hue[base+1]/254;huePeak[2]=snapshot.hue[base+2]/254;
+        return huePeak;
+    };
+    const averageCornerHue = (w0,w1,w2,w3,
+        h0,h1,h2,h3, opaqueA, opaqueB, out)=>{
+        // Mesma regra do `averageCornerLight`: dois vizinhos opacos descartam a
+        // diagonal. O denominador é a soma dos pesos (nunca o 60 fixo).
+        let r=w0*h0[0], g=w0*h0[1], b=w0*h0[2], total=w0;
+        r+=w1*h1[0]; g+=w1*h1[1]; b+=w1*h1[2]; total+=w1;
+        r+=w2*h2[0]; g+=w2*h2[1]; b+=w2*h2[2]; total+=w2;
+        if(!(opaqueA&&opaqueB)){ r+=w3*h3[0]; g+=w3*h3[1]; b+=w3*h3[2]; total+=w3; }
+        if(total<=0){out[0]=out[1]=out[2]=0;return out;}
+        out[0]=r/total;out[1]=g/total;out[2]=b/total;
+        return out;
+    };
     const shade = scratch.shade ??= new Float32Array(4);
+    // Matiz de canto do vértice: RGB 0..1 + força 0..1 (0 = quente puro).
+    const hueShade = scratch.hueShade ??= new Float32Array(4);
     const ambientOcclusionAt = (lx, y, lz, face, corner, includeAO = true) => {
         let axisA, axisB;
         if (face.dir[0] !== 0) { axisA = 1; axisB = 2; }
@@ -249,15 +281,34 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
         // no atributo existente, sem aumentar bytes do worker ou da GPU.
         shade[0] = shade[1] = shade[2] = base;
         shade[3] = local * ao;
+        // Matiz da luz artificial (Etapa 2 do cogumelo): a cor do canto,
+        // ponderada pela intensidade de cada amostra, e a **força** — quanto
+        // ela se afasta do âmbar. Sem nenhum cogumelo por perto a força é 0 e o
+        // shader reproduz o caminho quente de sempre, byte a byte.
+        const w0 = blockLightAt(baseX, baseY, baseZ);
+        const w1 = blockLightAt(baseX + ax, baseY + ay, baseZ + az);
+        const w2 = blockLightAt(baseX + bx, baseY + by, baseZ + bz);
+        const w3 = opaqueA && opaqueB ? 0 : blockLightAt(baseX + ax + bx, baseY + ay + by, baseZ + az + bz);
+        averageCornerHue(
+            w0, w1, w2, w3,
+            hueAt(baseX, baseY, baseZ), hueAt(baseX + ax, baseY + ay, baseZ + az),
+            hueAt(baseX + bx, baseY + by, baseZ + bz),
+            hueAt(baseX + ax + bx, baseY + ay + by, baseZ + az + bz),
+            opaqueA, opaqueB, hueShade);
+        // Força = saturação da matiz. Uma célula quente (254,254,254) tem
+        // saturação 0; uma vermelha pura tem 1. É o que o shader interpola.
+        const hi = Math.max(hueShade[0], hueShade[1], hueShade[2]);
+        const lo = Math.min(hueShade[0], hueShade[1], hueShade[2]);
+        hueShade[3] = hi > 0 ? (hi - lo) / hi : 0;
     };
 
     // Buffers de rascunho reaproveitados entre chunks: `growTypedArray` pode
     // trocar as arrays no meio do caminho, e `storeScratch()` devolve a versão
     // final para a próxima malha usar.
-    let { positions, normals, uvs, colors, torchInfluence, furnaceFlame, sandConnection, indices, cutoutIndices, waterIndices } =
+    let { positions, normals, uvs, colors, torchInfluence, sandConnection, lightHue, indices, cutoutIndices, waterIndices } =
         acquireMeshScratch(scratch, CS * CS * 8, CS * CS * 12);
     const storeScratch = () => storeMeshScratch(scratch, {
-        positions, normals, uvs, colors, torchInfluence, furnaceFlame, sandConnection, indices, cutoutIndices, waterIndices,
+        positions, normals, uvs, colors, torchInfluence, sandConnection, lightHue, indices, cutoutIndices, waterIndices,
     });
     let vertexCount = 0, indexCount = 0, cutoutIndexCount = 0, waterIndexCount = 0;
     const growTypedArray = (array, required) => {
@@ -318,9 +369,12 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
                     normals = growTypedArray(normals, (vertexCount + 4) * 3);
                     uvs = growTypedArray(uvs, (vertexCount + 4) * 2);
                     colors = growTypedArray(colors, (vertexCount + 4) * 3);
-                    torchInfluence = growTypedArray(torchInfluence, vertexCount + 4);
-                    furnaceFlame = growTypedArray(furnaceFlame, vertexCount + 4);
+                    // `vec2`: x é a luz da tocha, y o fogo da fornalha. Fundidos
+                    // num atributo só para o programa do terreno não passar dos oito
+                    // slots de vértice do WebGL1 (o limite mínimo).
+                    torchInfluence = growTypedArray(torchInfluence, (vertexCount + 4) * 2);
                     sandConnection = growTypedArray(sandConnection, vertexCount + 4);
+                    lightHue = growTypedArray(lightHue, (vertexCount + 4) * 3);
                     const sandMask = !shape && f.kind==='top' ? sandConnectionMaskAt(blockAt,lx,y,lz,t) : 0;
                     let target, targetOffset;
                     if (renderMode === 'cutout' || renderMode === 'door' || renderMode === 'bed') {
@@ -362,9 +416,18 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
                         }
                         ambientOcclusionAt(lx, y, lz, f, c, renderMode !== 'liquid');
                         colors[p] = shade[0]; colors[p + 1] = shade[1]; colors[p + 2] = shade[2];
-                        torchInfluence[vertex] = shade[3];
-                        furnaceFlame[vertex] = furnaceFlameFace ? 1 : 0;
+                        const torchSlot = vertex * 2;
+                        torchInfluence[torchSlot] = shade[3];
+                        torchInfluence[torchSlot + 1] = furnaceFlameFace ? 1 : 0;
                         sandConnection[vertex] = sandMask;
+                        // Só RGB: a força é a saturação da matiz, derivada no
+                        // shader. O quarto componente custava um atributo de
+                        // vértice inteiro num programa que já usava oito — o
+                        // limite mínimo do WebGL1.
+                        const hueSlot = vertex * 3;
+                        lightHue[hueSlot] = hueShade[0];
+                        lightHue[hueSlot + 1] = hueShade[1];
+                        lightHue[hueSlot + 2] = hueShade[2];
                     }
                     vertexCount += 4;
                     target[targetOffset] = ndx; target[targetOffset + 1] = ndx + 1;
@@ -393,8 +456,9 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
     return {revision:snapshot.revision,meshVersion:snapshot.meshVersion??snapshot.revision,vertexCount,indexCount,cutoutIndexCount,waterIndexCount,torchCells,
         positions:borrow?meshView(positions,vertexCount*3):exactMeshBuffer(positions,vertexCount*3),normals:borrow?meshView(normals,vertexCount*3):exactMeshBuffer(normals,vertexCount*3),
         uvs:borrow?meshView(uvs,vertexCount*2):exactMeshBuffer(uvs,vertexCount*2),colors:borrow?meshView(colors,vertexCount*3):exactMeshBuffer(colors,vertexCount*3),
-        torchInfluence:borrow?meshView(torchInfluence,vertexCount):exactMeshBuffer(torchInfluence,vertexCount),furnaceFlame:borrow?meshView(furnaceFlame,vertexCount):exactMeshBuffer(furnaceFlame,vertexCount),
-        sandConnection:borrow?meshView(sandConnection,vertexCount):exactMeshBuffer(sandConnection,vertexCount),indices:mergedIndices};
+        torchInfluence:borrow?meshView(torchInfluence,vertexCount*2):exactMeshBuffer(torchInfluence,vertexCount*2),
+        sandConnection:borrow?meshView(sandConnection,vertexCount):exactMeshBuffer(sandConnection,vertexCount),
+        lightHue:borrow?meshView(lightHue,vertexCount*3):exactMeshBuffer(lightHue,vertexCount*3),indices:mergedIndices};
 }
 
 export function markChunkDirty(dirty,chunk,priority=0){

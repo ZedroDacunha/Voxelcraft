@@ -17,8 +17,11 @@ test('buffers de vértice têm o tamanho certo por atributo', () => {
     assert.equal(meshVertexBufferLength('normals', 10), 30);
     assert.equal(meshVertexBufferLength('colors', 10), 30);
     assert.equal(meshVertexBufferLength('uvs', 10), 20);
-    assert.equal(meshVertexBufferLength('torchInfluence', 10), 10);
-    assert.equal(meshVertexBufferLength('furnaceFlame', 10), 10);
+    // `torchInfluence` passou a ser vec2: x = tocha, y = fogo da fornalha. Os
+    // dois eram atributos separados e o programa do terreno batia no teto de
+    // oito slots de vértice do WebGL1 quando a matiz do cogumelo entrou.
+    assert.equal(meshVertexBufferLength('torchInfluence', 10), 20);
+    assert.equal(meshVertexBufferLength('lightHue', 10), 30);
 });
 
 test('primeira aquisição cria todas as arrays com a capacidade pedida', () => {
@@ -29,8 +32,8 @@ test('primeira aquisição cria todas as arrays com a capacidade pedida', () => 
     assert.equal(arrays.normals.length, VERTICES * 3);
     assert.equal(arrays.uvs.length, VERTICES * 2);
     assert.equal(arrays.colors.length, VERTICES * 3);
-    assert.equal(arrays.torchInfluence.length, VERTICES);
-    assert.equal(arrays.furnaceFlame.length, VERTICES);
+    assert.equal(arrays.torchInfluence.length, VERTICES * 2);
+    assert.equal(arrays.lightHue.length, VERTICES * 3);
     for (const key of ['indices', 'cutoutIndices', 'waterIndices']) {
         assert.equal(arrays[key].length, INDEXES, key);
         assert.equal(arrays[key] instanceof Uint32Array, true, key);
@@ -135,9 +138,13 @@ test('o mesher usa os buffers de rascunho e copia o tamanho exato', () => {
     assert.match(mesherSource, /storeScratch\(\);/, 'malha vazia também devolve o rascunho');
     assert.match(mesherSource, /storeMeshScratch\(scratch, \{/);
     assert.match(mesherSource, /exactMeshBuffer\(positions,\s*vertexCount\s*\*\s*3\)/);
-    assert.match(mesherSource, /exactMeshBuffer\(torchInfluence,\s*vertexCount\)/);
+    assert.match(mesherSource, /exactMeshBuffer\(torchInfluence,\s*vertexCount\s*\*\s*2\)/);
     // as alocações por malha não existem mais
     assert.doesNotMatch(mesherSource, /new Float32Array\(initialVertexCapacity \* 3\)/);
     assert.doesNotMatch(mesherSource, /positions\.subarray\(0, vertexCount \* 3\)/);
     assert.doesNotMatch(mesherSource, /torchInfluence\.subarray\(0, vertexCount\)/);
+    // O atributo `furnaceFlame` deixou de existir; o booleano por face ainda
+    // se chama `furnaceFlameFace` e vai para o y do `torchInfluence`.
+    assert.doesNotMatch(mesherSource, /furnaceFlame\[vertex\]/);
+    assert.doesNotMatch(mesherSource, /growTypedArray\(furnaceFlame/);
 });

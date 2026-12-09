@@ -11,6 +11,36 @@ import {
 
 export const WORLD_SAVE_VERSION = 1;
 
+/**
+ * Migração dos **blocos** que a Etapa 2 do cogumelo luminoso substituiu.
+ *
+ * O 150 antigo (um cogumelo só, chapéu turquesa) virou dois blocos com luz
+ * colorida (153 vermelho e 154 azul). Aplicada na leitura do save, **antes** de
+ * o mundo ser montado: um mundo antigo com 150 no mapa vira 153 (vermelho), a
+ * variante que preserva o ida-e-volta dos testes e a presença do cogumelo no
+ * mesmo lugar. `GLOW_MUSHROOM` continua existindo como alias do catálogo para
+ * código de terceiros e save antigo em memória — esta tabela é a única
+ * autoridade sobre o que entra no mundo.
+ */
+export const LEGACY_BLOCK_MAP = Object.freeze({
+    [ID.GLOW_MUSHROOM]: ID.RED_GLOW_MUSHROOM,
+});
+
+/** Migração dos **itens**: o item 150 antigo vira pilha de vermelho (153). */
+export const LEGACY_ITEM_MAP = Object.freeze({
+    [ID.GLOW_MUSHROOM]: ID.RED_GLOW_MUSHROOM,
+});
+
+/** Bloco de save antigo → bloco atual (ou o mesmo, se não é legado). */
+export function migrateLegacyBlock(type) {
+    return LEGACY_BLOCK_MAP[type] ?? type;
+}
+
+/** Item de save antigo → item atual (ou o mesmo, se não é legado). */
+export function migrateLegacyItem(id) {
+    return LEGACY_ITEM_MAP[id] ?? id;
+}
+
 // Converte o estado do jogo para o formato persistido e valida saves antes
 // que qualquer dado carregado seja aplicado ao mundo.
 export function createWorldSaveCodec({ version = WORLD_SAVE_VERSION } = {}) {
@@ -72,7 +102,7 @@ export function createWorldSaveCodec({ version = WORLD_SAVE_VERSION } = {}) {
     function sanitizeStack(stack) {
         if (!stack) return null;
         if (stack.id === ID.WATER) return null;
-        const id = LEGACY_MINERAL_ITEM_MAP[stack.id] ?? stack.id;
+        const id = migrateLegacyItem(LEGACY_MINERAL_ITEM_MAP[stack.id] ?? stack.id);
         const item = ITEMS[id];
         if (!item || !Number.isInteger(stack.count) || stack.count < 1 || stack.count > item.maxStack) {
             console.warn('Pilha inválida descartada durante o carregamento do save:', stack);
@@ -151,8 +181,12 @@ export function createWorldSaveCodec({ version = WORLD_SAVE_VERSION } = {}) {
                 for (let cursor = 0; cursor < flat.length; cursor += 2) {
                     const index = flat[cursor], type = flat[cursor + 1];
                     if (!Number.isInteger(index) || index < 0 || index >= maxIndex) throw new Error('índice inválido');
-                    if (type !== 0 && !BLOCKS[type]) throw new Error('bloco inválido');
-                    chunkEdits.set(index, type);
+                    // Saves da Etapa 1 trazem o cogumelo 150; ele entra no
+                    // mundo como a variante vermelha (a cor mais próxima da
+                    // presença do antigo) em vez de virar "bloco inválido".
+                    const migrated = type === 0 ? 0 : migrateLegacyBlock(type);
+                    if (migrated !== 0 && !BLOCKS[migrated]) throw new Error('bloco inválido');
+                    chunkEdits.set(index, migrated);
                 }
                 edits.set(String(key), chunkEdits);
             }

@@ -21,16 +21,48 @@ export const TILE = { GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, WOOD: 4, C
                // Cascalho: granulado mineral (seixos + grãos), desenhado em
                // src/textures/block-textures.js.
                GRAVEL: 46,
-               // Cogumelo luminoso das cavernas: chapéu em duas cores minerais
-               // (turquesa e âmbar) e haste clara. A estalactite/estalagmite
-               // reaproveita a pedra (`TILE.STONE`) — é a mesma rocha, afilada.
-               GLOW_MUSHROOM_CAP: 47, GLOW_MUSHROOM_CAP_AMBER: 48, GLOW_MUSHROOM_STEM: 49 };
+               // Cogumelo luminoso das cavernas: dois chapéus bioluminescentes
+               // — rubi e cobalto-ciano — e a haste clara comum aos dois. Os
+               // números 47/48/49 são os mesmos desde a Etapa 1, então o atlas,
+               // a grade de ícones e os saves antigos não mudam de célula. A
+               // estalactite/estalagmite reaproveita a pedra (`TILE.STONE`).
+               GLOW_MUSHROOM_CAP_RED: 47, GLOW_MUSHROOM_CAP_BLUE: 48, GLOW_MUSHROOM_STEM: 49 };
+/** Nomes legados dos tiles do cogumelo (a Etapa 2 trocou turquesa/âmbar por rubi/cobalto). */
+export const LEGACY_TILE_ALIASES = Object.freeze({
+    GLOW_MUSHROOM_CAP: 47, GLOW_MUSHROOM_CAP_AMBER: 48,
+});
 export const TILE_PX = 32;
 
 // Luz artificial do cogumelo luminoso das cavernas. A tocha emite 14: o
 // cogumelo fica muito abaixo, o suficiente para marcar um ponto de interesse no
-// fundo da galeria sem tornar a tocha dispensável (faixa pedida: 5–6).
+// fundo da galeria sem tornar a tocha dispensável (faixa pedida: 6–7; o valor
+// final é 6, o mesmo desde a Etapa 1 — os testes e o `uCaveGlow` já dependiam
+// dele e a leitura no breu foi aprovada).
 export const CAVE_MUSHROOM_LIGHT = 6;
+
+/**
+ * Espectro linear de cada luz artificial colorida, por `lightSpectrum` do bloco.
+ *
+ * Os valores são **amplitudes por canal** (0..1) que a propagação semeia e que o
+ * shader usa como matiz. A tocha, a fornalha e a lanterna de mofim **não têm
+ * entrada aqui**: elas emitem a luz quente âmbar-dourada de sempre
+ * (`voxelWarmLight`), reproduzida byte a byte pelo caminho escalar — nenhuma
+ * regressão visual no que já estava aprovado.
+ *
+ * - vermelho rubi `(1.0, 0.22, 0.18)`: a mesma matiz de `#ff5964`/`#e63946`;
+ * - azul bioluminescente `(0.20, 0.50, 1.0)`: cobalto-ciano de `#4cc9f0`/`#2b8cff`,
+ *   com contraste garantido sobre a `STONE` escura.
+ */
+export const LIGHT_SPECTRA = Object.freeze({
+    red: Object.freeze([1.0, 0.22, 0.18]),
+    blue: Object.freeze([0.20, 0.50, 1.0]),
+});
+
+/** Espectro de um bloco emissor colorido, ou `null` para a luz quente âmbar. */
+export function lightSpectrumOf(block) {
+    const key = block?.lightSpectrum;
+    return key ? (LIGHT_SPECTRA[key] ?? null) : null;
+}
 
 const allFaces = (t) => ({ top: t, side: t, bottom: t });
 
@@ -90,6 +122,11 @@ export const ID = { GRASS: 1, STONE: 2, LOG: 3, DIRT: 4, COBBLE: 5, PLANKS: 6, L
              // como parte dela: quebrar qualquer metade derruba as duas, o mesmo
              // contrato da cama e da porta.
              STALACTITE_TIP: 151, STALAGMITE_TOP: 152,
+             // Etapa 2 do cogumelo luminoso: o bloco antigo (150) virou **duas
+             // variantes** com espectro de luz próprio. O 150 continua no jogo
+             // como alias legado (`GLOW_MUSHROOM`) — saves antigos e o código
+             // que ainda o cita continuam válidos.
+             RED_GLOW_MUSHROOM: 153, BLUE_GLOW_MUSHROOM: 154,
              ...MEAT_IDS };
 
 /**
@@ -170,14 +207,25 @@ export const BLOCKS = {
         render: 'instanced', solid: false, opaque: false, tiles: allFaces(TILE.STONE) },
     [ID.STALAGMITE_TOP]: { name: 'Topo de estalagmite', hardness: 1.2, drop: null, collectible: false, tool: 'pickaxe',
         render: 'instanced', solid: false, opaque: false, tiles: allFaces(TILE.STONE) },
-    // Cogumelo bioluminescente: luz 6, bem abaixo da tocha (14) — cria ponto de
-    // interesse no fundo da galeria sem dispensar a tocha. O bloco não é
-    // "coletável" (o ícone dele é o modelo, não um cubo — o mesmo arranjo da
-    // porta): o item de mesmo ID é declarado à mão mais abaixo.
-    [ID.GLOW_MUSHROOM]: { name: 'Cogumelo luminoso', hardness: 0.1, drop: ID.GLOW_MUSHROOM,
-        collectible: false, tool: null, light: CAVE_MUSHROOM_LIGHT,
+    // Cogumelos bioluminescentes (Etapa 2). Cada cor é **um bloco próprio**, com
+    // luz 6 (bem abaixo da tocha, 14) e o seu espectro: vermelho rubi
+    // `LIGHT_SPECTRA.red` e azul cobalto `LIGHT_SPECTRA.blue`. A propagação e o
+    // mesher carregam os três canais, então o brilho da parede vizinha é da cor
+    // do cogumelo — sem mudar a luz quente da tocha.
+    //
+    // O bloco não é "coletável" (o ícone dele é o modelo, não um cubo — o mesmo
+    // arranjo da porta): o item de mesmo ID é declarado à mão mais abaixo, e o
+    // ícone sai das caixas de `glowMushroomBoxes(variant)`.
+    [ID.RED_GLOW_MUSHROOM]: { name: 'Cogumelo luminoso vermelho', hardness: 0.1,
+        drop: ID.RED_GLOW_MUSHROOM, collectible: false, tool: null,
+        light: CAVE_MUSHROOM_LIGHT, lightSpectrum: 'red',
         render: 'instanced', solid: false, opaque: false,
-        tiles: { top: TILE.GLOW_MUSHROOM_CAP, side: TILE.GLOW_MUSHROOM_CAP, bottom: TILE.GLOW_MUSHROOM_STEM } },
+        tiles: { top: TILE.GLOW_MUSHROOM_CAP_RED, side: TILE.GLOW_MUSHROOM_CAP_RED, bottom: TILE.GLOW_MUSHROOM_STEM } },
+    [ID.BLUE_GLOW_MUSHROOM]: { name: 'Cogumelo luminoso azul', hardness: 0.1,
+        drop: ID.BLUE_GLOW_MUSHROOM, collectible: false, tool: null,
+        light: CAVE_MUSHROOM_LIGHT, lightSpectrum: 'blue',
+        render: 'instanced', solid: false, opaque: false,
+        tiles: { top: TILE.GLOW_MUSHROOM_CAP_BLUE, side: TILE.GLOW_MUSHROOM_CAP_BLUE, bottom: TILE.GLOW_MUSHROOM_STEM } },
     [ID.TORCH]: { name: 'Tocha', hardness: 0.3, drop: ID.TORCH, tool: null, light: 14, render: 'torch', solid: false, tiles: allFaces(TILE.TORCH_FLAME) },
     // Lanterna: um bloco sólido que ilumina (o sistema de luz pega qualquer
     // bloco com `light`), feito com o pó que o Mofim solta.
@@ -192,6 +240,18 @@ export const BLOCKS = {
     [ID.WOOL_BLOCK_BLACK]: { name: 'Bloco de lã preta', hardness: 0.6, drop: ID.WOOL_BLOCK_BLACK, tool: null, tiles: allFaces(TILE.WOOL_BLACK) },
     [ID.WATER]: { name: 'Água',      hardness: 100, drop: null, tool: null, render: 'liquid', solid: false, collectible: false, tiles: allFaces(TILE.WATER) }, // Água só existe no mundo
 };
+
+/**
+ * O 150 (`GLOW_MUSHROOM`) é **alias legado**: a Etapa 1 tinha um cogumelo só e a
+ * Etapa 2 o dividiu em dois blocos com espectro próprio (153/154).
+ *
+ * Ele **não** está em `BLOCKS` — um bloco ali é um tipo colocável, e ter dois
+ * tipos para a mesma célula quebraria a unicidade item/bloco do catálogo. Quem
+ * carrega um save antigo passa por `migrateLegacyBlock` ([[world-save-codec.js]])
+ * e o 150 vira vermelho antes de tocar o mundo; `ID.GLOW_MUSHROOM` continua
+ * exportado para o código e as ferramentas antigas perguntarem o número.
+ */
+export const LEGACY_GLOW_MUSHROOM_ID = 150;
 
 BLOCKS[ID.WATER].waterLevel = 1;
 BLOCKS[ID.WATER].waterSource = true;
@@ -280,13 +340,24 @@ ITEMS[ID.MOFIM_DUST] = {
     sprite: { kind: 'mofim-dust', mat: 'glow' }, iconTile: nextTile++,
 };
 
-// Cogumelo luminoso: o bloco não é coletável (para não ganhar o cubo automático
-// do atlas) e o item entra aqui, com o ícone desenhado a partir do **modelo** —
-// o mesmo arranjo da porta e da cama, em que o ícone e o objeto no mundo saem da
-// mesma fonte. `block` devolve o bloco na hora de plantar.
+// Cogumelos luminosos: o bloco não é coletável (para não ganhar o cubo
+// automático do atlas) e o item entra aqui, com o ícone desenhado a partir do
+// **modelo** — o mesmo arranjo da porta e da cama, em que o ícone e o objeto no
+// mundo saem da mesma fonte. `block` devolve o bloco na hora de plantar.
+// `mat` é a cor: `'red'`/`'blue'` escolhem o chapéu em `spritePixels`.
+ITEMS[ID.RED_GLOW_MUSHROOM] = {
+    name: 'Cogumelo luminoso vermelho', maxStack: 64, block: ID.RED_GLOW_MUSHROOM,
+    sprite: { kind: 'cave-mushroom', mat: 'red' }, iconTile: nextTile++,
+};
+ITEMS[ID.BLUE_GLOW_MUSHROOM] = {
+    name: 'Cogumelo luminoso azul', maxStack: 64, block: ID.BLUE_GLOW_MUSHROOM,
+    sprite: { kind: 'cave-mushroom', mat: 'blue' }, iconTile: nextTile++,
+};
+// Item do alias 150: mesma pilha e mesmo bloco do vermelho, com ícone próprio
+// para o inventário antigo continuar legível mesmo antes de migrar. Não ganha
+// célula nova no atlas (reaproveita a do vermelho) — o save converte a pilha.
 ITEMS[ID.GLOW_MUSHROOM] = {
-    name: 'Cogumelo luminoso', maxStack: 64, block: ID.GLOW_MUSHROOM,
-    sprite: { kind: 'cave-mushroom', mat: 'turquesa' }, iconTile: nextTile++,
+    ...ITEMS[ID.RED_GLOW_MUSHROOM], name: 'Cogumelo luminoso',
 };
 
 // Fardos de lã: um item por cor, que stacka. É o que a ovelha solta.

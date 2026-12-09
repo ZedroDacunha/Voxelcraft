@@ -38,6 +38,7 @@ import {
     speleothemRunBounds, speleothemTemplatesFor, speleothemCellUV,
 } from '../src/world/world-cave-speleothems.js';
 import { averageCornerLight, voxelOcclusionWeight } from '../src/world/world-lighting.js';
+import { isGlowMushroom } from '../src/world/world-cave-features.js';
 import { worldFixture } from './helpers/world-fixture.mjs';
 import { withStubCanvas } from './helpers/texture-canvas.mjs';
 
@@ -244,7 +245,7 @@ test('a recuperação do porte pelo mundo dá o mesmo resultado do gerador', () 
                     if (type !== ID.STALACTITE && type !== ID.STALAGMITE) continue;
                     const kind = FAMILIA[type];
                     const run = speleothemRunBounds(cellAt, y, ID, {
-                        ceilLimit: WORLD_HEIGHT - 1, alsoFree: cell => cell === ID.GLOW_MUSHROOM,
+                        ceilLimit: WORLD_HEIGHT - 1, alsoFree: cell => isGlowMushroom(cell, ID),
                     });
                     const dir = kind === 'stalagmite' ? 1 : -1;
                     const extensao = kind === 'stalagmite' ? ID.STALAGMITE_TOP : ID.STALACTITE_TIP;
@@ -405,7 +406,7 @@ test('geração deixa vão livre >= 3 e pé-direito >= 5 em todas as amostras', 
                     if (!isSpeleothemBase(cellAt(y), ID)) continue;
                     formações++;
                     const run = speleothemRunBounds(cellAt, y, ID, {
-                        ceilLimit: WORLD_HEIGHT - 1, alsoFree: cell => cell === ID.GLOW_MUSHROOM,
+                        ceilLimit: WORLD_HEIGHT - 1, alsoFree: cell => isGlowMushroom(cell, ID),
                     });
                     assert.ok(run.headroom >= SPELEOTHEM_RULES.minHeadroom,
                         `pé-direito ${run.headroom} em ${cx},${cz} ${lx},${y},${lz}`);
@@ -1151,7 +1152,21 @@ test('no breu e sob a tocha, a formação brilha como a STONE ao lado', async ()
     assert.match(puro, /0\.58 \+ Math\.max\(0, Math\.min\(3, level \| 0\)\) \* 0\.14/, 'a escada dos espeleotemas saiu da do mesher');
     assert.match(render, /vColor\.rgb = color \* \(0\.18 \+ 0\.82 \* instanceColor\.r\);/, 'a curva de céu da formação mudou');
     assert.match(render, /vSpeleoTorch = instanceColor\.g \* color\.r;/, 'a influência de tocha da formação mudou');
-    assert.match(efeitos, /totalEmissiveRadiance \+= voxelTorchAlbedo \* \(0\.86 \* voxelWarmLight\(vTorchInfluence \* torchFlicker\)\);/,
+    // A Etapa 2 do cogumelo trocou o termo direto pela variante **tingida**
+    // (`voxelHueLight`), que em força 0 é exatamente `voxelWarmLight`. As duas
+    // pontas ficam pinadas: a curva quente e o caminho quente preservado.
+    // `vec3` e não `float`: `voxelWarmLight` devolve a cor âmbar inteira. Com
+    // `float` o programa não compila (o GLSL é estrito) e a tela fica preta.
+    assert.match(efeitos, /vec3 caveTorch = voxelWarmLight\(vTorchInfluence \* torchFlicker\);/,
+        'a curva quente do terreno mudou');
+    // A força da matiz é a **saturação** do RGB (não um quarto componente): o
+    // programa do terreno já usava oito slots de atributo, o limite mínimo do
+    // WebGL1, e um `vec4` a mais estourava a compilação no CI.
+    assert.match(efeitos, /float caveHue = voxelHueStrengthOf\(vLightHue\);/,
+        'o cálculo da força da matiz mudou');
+    assert.match(efeitos, /caveTint = caveHue > 0\.001 \? voxelHueLight\(caveTorch, vLightHue, caveHue\) : caveTorch;/,
+        'o desvio colorido do terreno mudou');
+    assert.match(efeitos, /totalEmissiveRadiance \+= voxelTorchAlbedo \* \(0\.86 \* caveTint\);/,
         'a emissão do terreno mudou');
     for (const constante of ['0.392, 0.091, 0.014', '0.888, 0.319, 0.068', '1.0, 0.624, 0.242', 't * (0.72 + 0.28 * t)']) {
         assert.ok(efeitos.includes(constante), `a curva quente mudou: ${constante}`);

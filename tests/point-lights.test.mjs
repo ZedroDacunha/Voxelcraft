@@ -79,8 +79,17 @@ function alcanceDaTochaColocada() {
 test('tocha e lanterna iluminam; o resto não', () => {
     assert.ok(heldLightFor(ID.TORCH), 'a tocha ilumina');
     assert.ok(heldLightFor(ID.MOFIM_LANTERN), 'a lanterna ilumina');
+    // Os cogumelos da Etapa 2 **também** iluminam na mão — fraco e da cor
+    // deles — então saíram da lista do "não ilumina" e ganharam o próprio teste
+    // (glow-mushrooms.test.mjs). O resto continua apagado.
     for (const other of [undefined, null, 0, ID.STONE, ID.PLANKS, ID.MOFIM_DUST, ID.COBBLE]) {
         assert.equal(heldLightFor(other), null, `${other} não ilumina`);
+    }
+    for (const mushroom of [ID.RED_GLOW_MUSHROOM, ID.BLUE_GLOW_MUSHROOM]) {
+        const spec = heldLightFor(mushroom);
+        assert.ok(spec, `${mushroom} ilumina fraco na mão`);
+        assert.ok(spec.base < heldLightFor(ID.TORCH).base * 0.2, 'bem mais fraco que a tocha');
+        assert.ok(spec.distance < heldLightFor(ID.TORCH).distance, 'e de alcance curto');
     }
 });
 
@@ -176,7 +185,11 @@ test('o halo da mão cai devagar, sem buraco depois de 3–4 blocos', () => {
 
 test('a 1–2 blocos a parede ganha relevo quente sem estourar', () => {
     const pico = picoDoTremor();
-    for (const spec of HELD_LIGHTS.values()) {
+    // Tocha e lanterna: as duas luzes de **trabalho** que precisam segurar a
+    // parede clara sem estourar. O cogumelo é um brilho fraco de cor (~11% da
+    // candela) e tem o próprio teste de calibração em glow-mushrooms.test.mjs;
+    // ele nunca chega perto destes limites.
+    for (const spec of [heldLightFor(ID.TORCH), heldLightFor(ID.MOFIM_LANTERN)]) {
         const piso = pisoGeometrico(spec);
         const picoCandela = spec.base + spec.flicker * pico;
         assert.ok(piso >= 0.5, `o deslocamento lateral segura a chama a ${piso.toFixed(2)} bloco da parede à frente`);
@@ -210,7 +223,10 @@ test('a cor da mão é o núcleo âmbar-dourado da tocha colocada', () => {
 
 test('o calor do avatar acompanha a candela sem encostar no teto', () => {
     const pico = picoDoTremor();
-    for (const spec of HELD_LIGHTS.values()) {
+    // Tocha e lanterna: o avatar e a manga ficam no âmbar cheio. O cogumelo
+    // brilha bem menos por projeto (a mão não pode virar um lustre) e a
+    // calibração dele mora em glow-mushrooms.test.mjs.
+    for (const spec of [heldLightFor(ID.TORCH), heldLightFor(ID.MOFIM_LANTERN)]) {
         let lo = Infinity, hi = -Infinity;
         for (let i = 0; i < 4000; i++) {
             const calor = heldLightWarmth(heldLightIntensity(spec, i * 0.005));

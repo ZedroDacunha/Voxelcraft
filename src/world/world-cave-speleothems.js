@@ -448,6 +448,11 @@ export function speleothemCellWeights(roll) {
 export function averageSpeleothemLight({ read, x, z, levels, weights = null }) {
     let sky = 0;
     let block = 0;
+    // Matiz da luz artificial das células ocupadas (média ponderada): o
+    // espeleotema ao lado de um cogumelo vermelho fica com a rocha manchada de
+    // rubi; ao lado de um azul, de cobalto. Sem nenhuma cor, a força fica zero e
+    // o caminho quente segue idêntico.
+    let hueR = 0, hueG = 0, hueB = 0, hueW = 0;
     let total = 0;
     for (let i = 0; i < levels.length; i++) {
         const y = levels[i];
@@ -455,6 +460,13 @@ export function averageSpeleothemLight({ read, x, z, levels, weights = null }) {
         if (!(weight > 0)) continue;
         const center = read(x, y, z);
         if (!center) continue;
+        // `tint` é opcional: quem lê pode devolver `{ r, g, b, strength }` em
+        // 0..1, e a média usa a força como peso.
+        const tint = center.tint;
+        if (tint && tint.strength > 0) {
+            const w = weight * tint.strength;
+            hueR += tint.r * w; hueG += tint.g * w; hueB += tint.b * w; hueW += w;
+        }
         // Cada amostra é consumida na hora, em escalares: o `read` do jogo reusa um
         // único objeto de trabalho, então nada aqui pode guardar referência a ele.
         // Amostra indisponível repete o centro em vez de votar zero — na divisa de
@@ -479,8 +491,15 @@ export function averageSpeleothemLight({ read, x, z, levels, weights = null }) {
     }
     if (!total) return { sky: 0, block: 0 };
     // `averageCornerLight` já devolve 0..1 (divisor 60 = 4 amostras × 15); volta
-    // para a escala dos arrays de luz.
-    return { sky: (sky / total) * 15, block: (block / total) * 15 };
+    // para a escala dos arrays de luz. A matiz sai normalizada pelo pico (o mesmo
+    // "nunca branco" do mesher) com a força média em 0..1.
+    const result = { sky: (sky / total) * 15, block: (block / total) * 15 };
+    if (hueW > 0) {
+        const peak = Math.max(hueR, hueG, hueB) / hueW;
+        result.hue = [hueR / hueW / peak, hueG / hueW / peak, hueB / hueW / peak];
+        result.hueStrength = Math.min(1, hueW / total);
+    }
+    return result;
 }
 
 /**
@@ -501,6 +520,22 @@ export function packInstanceLight(skyLevel, blockLevel, out = [0, 0, 1]) {
     out[0] = Math.max(0, Math.min(15, skyLevel)) / 15;
     out[1] = Math.max(0, Math.min(15, blockLevel)) / 15;
     out[2] = 1;
+    return out;
+}
+
+/**
+ * Versão com **matiz**: além de céu/bloco, empacota a cor da luz artificial
+ * (0..1 nos três canais) e a força dela, em cinco slots.
+ *
+ * O layout de três slots (R = céu, G = bloco, B = 1) é o contrato do capim e dos
+ * espeleotemas; os cogumelos usam esta versão, que mantém os dois primeiros e
+ * usa B para a **força** da cor (0 = quente puro). Assim um único atributo de
+ * instância carrega nível e matiz sem outro buffer.
+ */
+export function packInstanceLightTinted(skyLevel, blockLevel, tint = null, out = [0, 0, 1]) {
+    out[0] = Math.max(0, Math.min(15, skyLevel)) / 15;
+    out[1] = Math.max(0, Math.min(15, blockLevel)) / 15;
+    out[2] = tint && tint[3] > 0 ? Math.min(1, tint[3]) : 1;
     return out;
 }
 

@@ -8,6 +8,15 @@ import { configureTorchFlicker } from '../world-lighting-effects.js';
 
 export function testTerrainLight() {
     const renderer = new THREE.WebGLRenderer();
+    // Sem isto, um shader que não compila só aparece como "tudo preto": o three
+    // engole o log do driver e o teste mede a cor de limpeza do alvo. Guardar o
+    // erro e devolvê-lo faz a falha dizer **qual linha** do GLSL quebrou.
+    const shaderErrors = [];
+    renderer.debug.onShaderError = (gl, program, vs, fs) => {
+        const log = [gl.getProgramInfoLog(program), gl.getShaderInfoLog(vs), gl.getShaderInfoLog(fs)]
+            .filter(Boolean).map(text => String(text).trim()).filter(Boolean).join('\n');
+        shaderErrors.push(log || 'programa recusado sem log do driver');
+    };
     const target = new THREE.WebGLRenderTarget(32, 32);
     // A 32x32 cada bloco tem 16 px, menos do que a faixa de 0,04 do contorno; o
     // miolo e a aresta do destaque são medidos num alvo de 256 (128 px por bloco).
@@ -18,8 +27,11 @@ export function testTerrainLight() {
     camera.position.z = 2;
     const geometry = new THREE.PlaneGeometry(2, 2);
     const count = geometry.attributes.position.count;
-    for (const name of ['torchInfluence', 'furnaceFlame', 'color']) {
-        const size = name === 'color' ? 3 : 1;
+    // `torchInfluence` é vec2 (tocha, fornalha) desde a Etapa 2 do cogumelo:
+    // os dois dividiam atributos e o programa do terreno chegava ao limite de
+    // oito slots de vértice do WebGL1.
+    for (const name of ['torchInfluence', 'color']) {
+        const size = name === 'torchInfluence' ? 2 : 3;
         geometry.setAttribute(name, new THREE.Float32BufferAttribute(new Float32Array(count * size).fill(size === 3 ? 1 : 0), size));
     }
     const atlas = new THREE.DataTexture(new Uint8Array([180, 180, 180, 255]), 1, 1);
@@ -94,7 +106,8 @@ export function testTerrainLight() {
         sky.lightDirection.value.z = -1;
         const shade = sample();
         const after = renderer.info.render.calls;
-        geometry.attributes.torchInfluence.array.fill(1);
+        // Só o canal da tocha (x); y é o fogo da fornalha e continua 0.
+        for (let i = 0; i < count; i++) geometry.attributes.torchInfluence.setX(i, 1);
         geometry.attributes.torchInfluence.needsUpdate = true;
         const torch = sample();
         sky.daylight.value = 0;
@@ -131,6 +144,9 @@ export function testTerrainLight() {
         updateBlockSelection(center, null);
         const cleared = sample(24, 24);
         const tint255 = (weights) => [weights.r, weights.g, weights.b].map(value => value * 255);
+        if (shaderErrors.length) {
+            throw new Error(`o programa do terreno não compilou:\n${shaderErrors.join('\n')}`);
+        }
         return {
             selected, probe: compareProbe(cleanProbe, markedProbe), probeCalls,
             fill: dayWeights.fill, edge: dayWeights.edge, tint: tint255(dayWeights),

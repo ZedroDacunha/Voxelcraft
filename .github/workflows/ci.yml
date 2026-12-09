@@ -46,3 +46,17 @@ jobs:
           node tools/serve.mjs &
           curl --fail --silent --show-error --head --retry 30 --retry-connrefused --retry-delay 1 --max-time 2 http://localhost:8000/
           CHROME_BIN="$(command -v google-chrome)" python tools/test-online-browser.py
+
+      # O log do job não é legível fora do Actions; a annotation do check run é.
+      # O script grava a última etapa no ci-diagnostico.txt e este passo a
+      # publica, para a falha dizer onde parou em vez de só "exit 1".
+      - name: Publicar diagnóstico da partida
+        if: failure()
+        run: |
+          if [ -f ci-diagnostico.txt ]; then
+            while IFS= read -r linha; do
+              echo "::error title=Partida online::$linha"
+            done < ci-diagnostico.txt
+          else
+            echo "::error title=Partida online::o teste falhou antes de gravar diagnóstico"
+          fi

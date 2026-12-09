@@ -46,15 +46,15 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;background
 <span><i class="swatch" style="background:#d2ae58"></i>Ouro</span>
 <span><i class="swatch" style="background:#b0bac0"></i>Estalactite (teto)</span>
 <span><i class="swatch" style="background:#96a0a8"></i>Estalagmite (piso)</span>
-<span><i class="swatch" style="background:#78f0d6"></i>Cogumelo turquesa</span>
-<span><i class="swatch" style="background:#ffb05c"></i>Cogumelo âmbar</span>
+<span><i class="swatch" style="background:#ff5964"></i>Cogumelo vermelho</span>
+<span><i class="swatch" style="background:#4cc9f0"></i>Cogumelo azul</span>
 </div>
 <script type="module">
 import { TerrainGenerator } from '../world-terrain.js';
 import { ID } from '../world-catalog.js';
 import { CHUNK_SIZE, WORLD_HEIGHT } from '../world-save-settings.js';
 import { BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS, WATER_LEVEL } from '../src/world/world-constants.js';
-import { glowMushroomVariantAt, isCaveFeatureBlock } from '../src/world/world-cave-features.js';
+import { GLOW_MUSHROOM_VARIANTS, isCaveFeatureBlock, isGlowMushroom } from '../src/world/world-cave-features.js';
 
 const SIZE = CHUNK_SIZE * 8;
 const PLANE = SIZE * SIZE;
@@ -101,14 +101,19 @@ function exposedAt(volume, x, y, z) {
 /**
  * Cor da decoração subterrânea — a mesma leitura que se tem no jogo: as espinhas
  * são mineral claro (mais claro no teto, para a seção vertical mostrar de onde
- * penduram) e o cogumelo usa a cor do chapéu sorteada pela seed da caverna.
+ * penduram) e o cogumelo usa a cor **do bloco**: o gerador já escolheu a
+ * variante pelo bolsão da âncora, então a prévia mostra os aglomerados vermelhos
+ * e azuis exatamente como o mundo mostra.
  */
+const MUSHROOM_PREVIEW = Object.freeze({
+    0: [255, 89, 100, 255],   // rubi #ff5964
+    1: [76, 201, 240, 255],   // cobalto #4cc9f0
+});
 function decorationColor(type, x, y, z, seed) {
     if (type === ID.STALACTITE) return [176,186,192,255];
     if (type === ID.STALAGMITE) return [150,160,168,255];
-    if (type === ID.GLOW_MUSHROOM) {
-        return glowMushroomVariantAt(x, y, z, seed) === 0 ? [120,240,214,255] : [255,176,92,255];
-    }
+    const variant = GLOW_MUSHROOM_VARIANTS.findIndex(entry => entry.block === type);
+    if (variant >= 0) return MUSHROOM_PREVIEW[variant];
     return null;
 }
 function paint(context, width, height, pixels) {
@@ -147,12 +152,15 @@ async function generate() {
             await new Promise(resolve => requestAnimationFrame(resolve));
         }
         const caveSeed = generator.caves.seed;
-        const tally = { spires: 0, mushrooms: 0 };
+        const tally = { spires: 0, mushrooms: 0, red: 0, blue: 0 };
         for (let y = 0; y < WORLD_HEIGHT; y++) for (let z = 0; z < SIZE; z++) for (let x = 0; x < SIZE; x++) {
             const feature = volume[x + z * SIZE + y * PLANE];
             if (!isCaveFeatureBlock(feature, ID)) continue;
-            if (feature === ID.GLOW_MUSHROOM) tally.mushrooms++;
-            else tally.spires++;
+            if (isGlowMushroom(feature, ID)) {
+                tally.mushrooms++;
+                if (feature === ID.RED_GLOW_MUSHROOM) tally.red++;
+                else tally.blue++;
+            } else tally.spires++;
         }
         const planPixels = new Uint8ClampedArray(PLANE * 4);
         for (let z = 0; z < SIZE; z++) for (let x = 0; x < SIZE; x++) {
@@ -186,7 +194,8 @@ async function generate() {
         paint(planContext, SIZE, SIZE, planPixels);
         paint(verticalContext, SIZE, WORLD_HEIGHT, verticalPixels);
         status.textContent = 'Seed ' + seed + ' · 8 × 8 chunks · corte Y=' + sliceY + ' / Z=' + sliceZ
-            + ' · ' + tally.spires + ' espinhas · ' + tally.mushrooms + ' cogumelos';
+            + ' · ' + tally.spires + ' espinhas · ' + tally.mushrooms + ' cogumelos'
+            + ' (' + tally.red + ' vermelhos / ' + tally.blue + ' azuis)';
     } finally {
         button.disabled = false;
     }

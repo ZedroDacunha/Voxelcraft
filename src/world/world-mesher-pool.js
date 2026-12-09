@@ -10,7 +10,7 @@ export function mesherPoolSize(cores=globalThis.navigator?.hardwareConcurrency,o
     return Math.max(1,Math.min(MAX_MESHER_WORKERS,requested));
 }
 
-const INPUT_KEYS=['voxels','sky','light','states'];
+const INPUT_KEYS=['voxels','sky','light','states','hue'];
 /** HIGH preempta a fila NORMAL, não aborta trabalho CPU já em execução.
  * Um slot por worker, snapshots apenas no despacho; pump e drain por frame. */
 export function createMesherPool({

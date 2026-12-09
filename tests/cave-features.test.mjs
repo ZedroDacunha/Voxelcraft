@@ -10,7 +10,7 @@ import { createTerrainWorkerSource } from '../world-terrain-worker.js';
 import {
     CAVE_FEATURE_RULES, GLOW_MUSHROOM_VARIANTS,
     canPlantGlowMushroom, columnHasNoSkylight,
-    generateCaveFeatures, glowMushroomBoxes, glowMushroomVariantAt, isCaveFeatureBlock,
+    generateCaveFeatures, glowMushroomBoxes, glowMushroomVariantAt, isCaveFeatureBlock, isGlowMushroom,
     isMushroomAnchorAt, placeMushroomCluster, placeSpeleothems, supportsGlowMushroom,
 } from '../src/world/world-cave-features.js';
 // A morfologia das formações mudou de módulo: os testes de porte, par de gotejo,
@@ -155,7 +155,7 @@ test('formações só nascem com pé-direito >= 5 e deixam vão livre >= 3 para 
                     // que o gerador mediu antes de escrever a primeira célula.
                     const run = speleothemRunBounds(cellAt, y, ID, {
                         ceilLimit: WORLD_HEIGHT - 1,
-                        alsoFree: type => type === ID.GLOW_MUSHROOM,
+                        alsoFree: type => isGlowMushroom(type, ID),
                     });
                     assert.equal(cellAt(run.floorY - 1), ID.STONE,
                         `piso da corrida não é pedra em ${cx},${cz} ${lx},${y},${lz}`);
@@ -211,7 +211,7 @@ test('cogumelos só nascem no escuro, sobre pedra e nas camadas médias/profunda
             for (let lz = 0; lz < CHUNK_SIZE; lz++) {
                 for (let lx = 0; lx < CHUNK_SIZE; lx++) {
                     const i = at(lx, y, lz);
-                    if (chunk.data[i] !== ID.GLOW_MUSHROOM) continue;
+                    if (!isGlowMushroom(chunk.data[i], ID)) continue;
                     mushrooms++;
                     assert.ok(y >= 3, `cogumelo no fundo do mundo (y=${y})`);
                     assert.ok(y <= CAVE_FEATURE_RULES.mushroomMaxY,
@@ -236,7 +236,7 @@ test('cada cogumelo pertence a um aglomerado de 1 a 3 ancorado numa coluna sorte
         for (let y = 3; y < WORLD_HEIGHT; y++) {
             for (let lz = 0; lz < CHUNK_SIZE; lz++) {
                 for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-                    if (chunk.data[at(lx, y, lz)] !== ID.GLOW_MUSHROOM) continue;
+                    if (!isGlowMushroom(chunk.data[at(lx, y, lz)], ID)) continue;
                     const wx = cx * CHUNK_SIZE + lx;
                     const wz = cz * CHUNK_SIZE + lz;
                     let anchored = false;
@@ -276,11 +276,24 @@ test('placeMushroomCluster planta de 1 a 3 cogumelos e nunca ocupa célula preen
     for (let lz = 0; lz < CHUNK_SIZE; lz++) {
         for (let lx = 0; lx < CHUNK_SIZE; lx++) data[at(lx, y - 1, lz)] = ID.STONE;
     }
-    const placed = placeMushroomCluster(data, PLANE, CHUNK_SIZE, 8, 8, y, 3, 8, 8, 18473, ID, 48, 47);
-    assert.ok(placed >= 1 && placed <= 3, `aglomerado de ${placed} cogumelos`);
-    assert.equal(data[at(8, y, 8)], ID.GLOW_MUSHROOM, 'a âncora sempre planta o primeiro');
-    const total = data.reduce((count, type) => count + (type === ID.GLOW_MUSHROOM ? 1 : 0), 0);
-    assert.equal(total, placed, 'contagem devolvida bate com as células escritas');
+    // O aglomerado inteiro sai **da mesma cor**: 0 = vermelho, 1 = azul.
+    for (const variant of [0, 1]) {
+        const planted = new Uint8Array(PLANE * WORLD_HEIGHT);
+        for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+            for (let lx = 0; lx < CHUNK_SIZE; lx++) planted[at(lx, y - 1, lz)] = ID.STONE;
+        }
+        const expected = GLOW_MUSHROOM_VARIANTS[variant].block;
+        const count = placeMushroomCluster(planted, PLANE, CHUNK_SIZE, 8, 8, y, 3, 8, 8, 18473, ID, 48, 47,
+            CAVE_FEATURE_RULES, variant);
+        assert.ok(count >= 1 && count <= 3, `aglomerado de ${count} cogumelos`);
+        assert.equal(planted[at(8, y, 8)], expected, 'a âncora sempre planta o primeiro');
+        // Nenhuma célula do aglomerado tem a cor da outra variante.
+        const other = GLOW_MUSHROOM_VARIANTS[1 - variant].block;
+        const total = planted.reduce((acc, type) => acc + (type === expected ? 1 : 0), 0);
+        const crossed = planted.reduce((acc, type) => acc + (type === other ? 1 : 0), 0);
+        assert.equal(total, count, 'contagem devolvida bate com as células escritas');
+        assert.equal(crossed, 0, 'o aglomerado não mistura as duas cores');
+    }
 
     // Célula já ocupada (estalagmite) não é sobrescrita.
     const busy = new Uint8Array(PLANE * WORLD_HEIGHT);
@@ -307,7 +320,7 @@ test('geração nunca escreve no fundo do mundo nem sobrescreve bloco sólido', 
             }
         }
         // Decoração é sempre não-sólida: nada de formação virar parede.
-        for (const type of [...SPIRES, ID.GLOW_MUSHROOM]) {
+        for (const type of [...SPIRES, ID.RED_GLOW_MUSHROOM, ID.BLUE_GLOW_MUSHROOM]) {
             assert.equal(BLOCKS[type].solid, false, `${BLOCKS[type].name} não pode ser sólido`);
             assert.equal(BLOCKS[type].opaque, false, `${BLOCKS[type].name} não pode ser opaco`);
             assert.equal(BLOCKS[type].render, 'instanced', `${BLOCKS[type].name} precisa ir para o lote instanciado`);
@@ -315,20 +328,33 @@ test('geração nunca escreve no fundo do mundo nem sobrescreve bloco sólido', 
     }
 });
 
-test('cogumelo emite luz suave, menor que a da tocha, e continua coletável', () => {
-    const mushroom = BLOCKS[ID.GLOW_MUSHROOM];
-    assert.equal(mushroom.light, CAVE_MUSHROOM_LIGHT);
-    assert.ok(mushroom.light >= 5 && mushroom.light <= 6, `luz ${mushroom.light} fora da faixa 5–6`);
-    assert.ok(mushroom.light < BLOCKS[ID.TORCH].light, 'mais fraco que a tocha');
-    assert.ok(mushroom.light < BLOCKS[ID.MOFIM_LANTERN].light, 'mais fraco que a lanterna');
-    assert.equal(CAVE_FEATURE_RULES.lightLevel, mushroom.light, 'regras e catálogo dizem a mesma coisa');
-    // Coleta: quebrar solta o item e o item replanta o mesmo bloco.
-    assert.equal(mushroom.drop, ID.GLOW_MUSHROOM);
-    assert.equal(ITEMS[ID.GLOW_MUSHROOM].block, ID.GLOW_MUSHROOM);
-    assert.equal(ITEMS[ID.GLOW_MUSHROOM].maxStack, 64);
-    assert.ok(ITEMS[ID.GLOW_MUSHROOM].iconTile >= Object.keys(TILE).length, 'ícone não invade célula de tile');
-    // Quebrar à mão funciona (sem requiresTool) e as formações não soltam item.
-    assert.notEqual(mushroom.requiresTool, true);
+test('cada cogumelo emite luz suave, menor que a da tocha, e continua coletável', () => {
+    // Etapa 2: **dois** blocos, um por cor, com espectro próprio. O antigo 150
+    // não é um bloco colocado (o save o migra para o vermelho) — o alias existe
+    // só no `ID`.
+    for (const variant of GLOW_MUSHROOM_VARIANTS) {
+        const block = BLOCKS[variant.block];
+        assert.ok(block, `bloco do cogumelo ${variant.name} ausente`);
+        assert.equal(block.light, CAVE_MUSHROOM_LIGHT);
+        assert.ok(block.light >= 6 && block.light <= 7, `luz ${block.light} fora da faixa 6–7`);
+        assert.ok(block.light < BLOCKS[ID.TORCH].light, 'mais fraco que a tocha');
+        assert.ok(block.light < BLOCKS[ID.MOFIM_LANTERN].light, 'mais fraco que a lanterna');
+        assert.equal(block.lightSpectrum, variant.spectrum, 'o espectro do bloco é o da variante');
+        assert.equal(CAVE_FEATURE_RULES.lightLevel, block.light, 'regras e catálogo dizem a mesma coisa');
+        // Coleta: quebrar solta o item e o item replanta o **mesmo** bloco.
+        assert.equal(block.drop, variant.block);
+        const item = ITEMS[variant.block];
+        assert.equal(item.block, variant.block);
+        assert.equal(item.maxStack, 64);
+        assert.equal(item.sprite.mat, variant.name, `ícone ${variant.name}`);
+        assert.ok(item.iconTile >= Object.keys(TILE).length, 'ícone não invade célula de tile');
+        assert.notEqual(block.requiresTool, true, 'quebrar à mão funciona');
+    }
+    assert.notEqual(ITEMS[ID.RED_GLOW_MUSHROOM].iconTile, ITEMS[ID.BLUE_GLOW_MUSHROOM].iconTile,
+        'vermelho e azul têm células próprias no atlas (ícones distintos)');
+    // O alias 150 continua nomeável, mas não é um bloco inserível no mundo.
+    assert.equal(ID.GLOW_MUSHROOM, 150, 'o 150 histórico não muda de número');
+    assert.equal(BLOCKS[ID.GLOW_MUSHROOM], undefined, 'o 150 não é um bloco: o save o migra');
     for (const type of SPIRES) {
         assert.equal(BLOCKS[type].drop, null, `${BLOCKS[type].name} só libera o espaço`);
         assert.equal(BLOCKS[type].collectible, false);
@@ -358,12 +384,18 @@ test('o cogumelo é feito de caixas puras dentro do voxel e não fecha o vão', 
     }
     const mushroomTop = Math.max(...glowMushroomBoxes(0).map(part => part.max[1]));
     assert.ok(mushroomTop <= 0.75, `cogumelo alto demais (${mushroomTop})`);
-    assert.equal(GLOW_MUSHROOM_VARIANTS.length, 2, 'turquesa e âmbar');
+    assert.equal(GLOW_MUSHROOM_VARIANTS.length, 2, 'vermelho e azul');
     assert.notEqual(GLOW_MUSHROOM_VARIANTS[0].cap, GLOW_MUSHROOM_VARIANTS[1].cap);
+    assert.deepEqual(GLOW_MUSHROOM_VARIANTS.map(v => v.name), ['red', 'blue']);
+    assert.deepEqual(GLOW_MUSHROOM_VARIANTS.map(v => v.spectrum), ['red', 'blue']);
     const stem = glowMushroomBoxes(0)[0].tiles.side;
     assert.equal(stem, TILE.GLOW_MUSHROOM_STEM, 'haste usa o tile claro próprio');
-    assert.equal(glowMushroomBoxes(0)[1].tiles.top, TILE.GLOW_MUSHROOM_CAP);
-    assert.equal(glowMushroomBoxes(1)[1].tiles.top, TILE.GLOW_MUSHROOM_CAP_AMBER);
+    assert.equal(glowMushroomBoxes(0)[1].tiles.top, TILE.GLOW_MUSHROOM_CAP_RED);
+    assert.equal(glowMushroomBoxes(1)[1].tiles.top, TILE.GLOW_MUSHROOM_CAP_BLUE);
+    // As duas cores compartilham a mesma haste e a mesma silhueta: a Etapa 2
+    // muda só o chapéu (a silhueta própria vem na Etapa 3).
+    assert.equal(glowMushroomBoxes(0).length, glowMushroomBoxes(1).length);
+    assert.deepEqual(glowMushroomBoxes(0).map(b => [b.min, b.max]), glowMushroomBoxes(1).map(b => [b.min, b.max]));
 });
 
 test('a cor do cogumelo é determinística e as duas aparecem no mundo', () => {
@@ -379,7 +411,7 @@ test('a cor do cogumelo é determinística e as duas aparecem no mundo', () => {
         for (let y = 3; y < WORLD_HEIGHT; y++) {
             for (let lz = 0; lz < CHUNK_SIZE; lz++) {
                 for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-                    if (chunk.data[at(lx, y, lz)] !== ID.GLOW_MUSHROOM) continue;
+                    if (!isGlowMushroom(chunk.data[at(lx, y, lz)], ID)) continue;
                     seen.add(glowMushroomVariantAt(cx * CHUNK_SIZE + lx, y, cz * CHUNK_SIZE + lz, worldSeed));
                 }
             }
@@ -459,7 +491,7 @@ test('generateCaveFeatures é utilizável fora do TerrainGenerator e devolve qua
             const ceiling = chunk.data[at(lx, 16, lz)];
             // O piso recebe estalagmite (e a continuação do par logo acima) ou, no
             // escuro, um cogumelo; o teto recebe estalactite (continuação abaixo).
-            assert.ok([0, ID.STALAGMITE, ID.STALAGMITE_TOP, ID.GLOW_MUSHROOM].includes(floor),
+            assert.ok([0, ID.STALAGMITE, ID.STALAGMITE_TOP, ID.RED_GLOW_MUSHROOM, ID.BLUE_GLOW_MUSHROOM].includes(floor),
                 `bloco inesperado no piso do salão: ${floor}`);
             assert.ok([0, ID.STALACTITE, ID.STALACTITE_TIP].includes(ceiling),
                 `bloco inesperado no teto do salão: ${ceiling}`);
@@ -640,7 +672,7 @@ test('toda a decoração de um lote cabe em um InstancedMesh por tipo, com swap-
 test('a decoração não muda a luz do mundo: não sólida, não opaca, não oclui', async () => {
     const { isAirLikeVegetation, rebuildSkyLightColumn, voxelOcclusionWeight } = await import('../src/world/world-lighting.js');
     const { idx } = await import('../world-grid.js');
-    for (const type of [ID.STALACTITE, ID.STALACTITE_TIP, ID.STALAGMITE, ID.STALAGMITE_TOP, ID.GLOW_MUSHROOM]) {
+    for (const type of [ID.STALACTITE, ID.STALACTITE_TIP, ID.STALAGMITE, ID.STALAGMITE_TOP, ID.RED_GLOW_MUSHROOM, ID.BLUE_GLOW_MUSHROOM]) {
         assert.ok(isAirLikeVegetation(BLOCKS[type]), `${BLOCKS[type].name} precisa ser tratada como ar`);
         assert.equal(voxelOcclusionWeight(BLOCKS[type]), 0, 'decoração não faz sombra de canto');
     }
@@ -659,8 +691,10 @@ test('a decoração não muda a luz do mundo: não sólida, não opaca, não ocl
     assert.equal(chunk.skyLight[idx(5, 11, 5)], 15, 'a formação não interrompe a luz do céu');
     assert.equal(chunk.skyLight[idx(5, 10, 5)], 0, 'a pedra continua zerando a coluna');
     // O cogumelo é fonte de luz de bloco: entra no mapa como a tocha entra.
-    chunk.data[idx(6, 11, 6)] = ID.GLOW_MUSHROOM;
-    assert.equal(BLOCKS[ID.GLOW_MUSHROOM].light, CAVE_MUSHROOM_LIGHT);
+    chunk.data[idx(6, 11, 6)] = ID.RED_GLOW_MUSHROOM;
+    assert.equal(BLOCKS[ID.RED_GLOW_MUSHROOM].light, CAVE_MUSHROOM_LIGHT);
+    chunk.data[idx(7, 11, 7)] = ID.BLUE_GLOW_MUSHROOM;
+    assert.equal(BLOCKS[ID.BLUE_GLOW_MUSHROOM].light, CAVE_MUSHROOM_LIGHT);
 });
 
 test('editar a decoração (quebrar espinha, replantar cogumelo) vai e volta no save', async () => {
@@ -670,7 +704,7 @@ test('editar a decoração (quebrar espinha, replantar cogumelo) vai e volta no 
     const { PLAYER_INVENTORY_SIZE } = await import('../world-save-settings.js');
     const codec = createWorldSaveCodec({ version: WORLD_SAVE_VERSION });
     // Quebrou a estalactite da célula 900 e plantou um cogumelo na 901.
-    const edits = new Map([['-2,3', new Map([[900, 0], [901, ID.GLOW_MUSHROOM], [902, ID.STALAGMITE]])]]);
+    const edits = new Map([['-2,3', new Map([[900, 0], [901, ID.RED_GLOW_MUSHROOM], [902, ID.STALAGMITE], [903, ID.BLUE_GLOW_MUSHROOM]])]]);
     const world = { edits, editCache: new Map(), blockFacings: new BlockFacingStore() };
     const state = {
         seed: 97231, worldTime: 0.2, world,
@@ -680,14 +714,15 @@ test('editar a decoração (quebrar espinha, replantar cogumelo) vai e volta no 
         drops: [], chests: new Map(), furnaces: new Map(), bedSpawn: null,
     };
     // O cogumelo colhido está no inventário: o item precisa existir e ser válido.
-    state.inventory[0] = { id: ID.GLOW_MUSHROOM, count: 3, damage: 0 };
+    state.inventory[0] = { id: ID.BLUE_GLOW_MUSHROOM, count: 3, damage: 0 };
     const loaded = codec.validate(codec.build(state), 97231);
     assert.ok(loaded, 'o save com decoração editada é aceito');
     assert.equal(loaded.edits.get('-2,3').get(900), 0, 'estalactite quebrada persiste');
-    assert.equal(loaded.edits.get('-2,3').get(901), ID.GLOW_MUSHROOM, 'replantio persiste');
+    assert.equal(loaded.edits.get('-2,3').get(901), ID.RED_GLOW_MUSHROOM, 'replantio vermelho persiste');
+    assert.equal(loaded.edits.get('-2,3').get(903), ID.BLUE_GLOW_MUSHROOM, 'replantio azul persiste');
     assert.equal(loaded.edits.get('-2,3').get(902), ID.STALAGMITE, 'estalagmite persiste');
     // `sanitizeStack` descarta `damage: 0`; o que importa é o item voltar inteiro.
-    assert.deepEqual(loaded.inventory[0], { id: ID.GLOW_MUSHROOM, count: 3 });
+    assert.deepEqual(loaded.inventory[0], { id: ID.BLUE_GLOW_MUSHROOM, count: 3 });
 });
 
 test('os tiles novos são minerais: sem magenta de fallback, sem cor estourada', async () => {
@@ -709,8 +744,8 @@ test('os tiles novos são minerais: sem magenta de fallback, sem cor estourada',
         const pixel = createTilePixelSource();
         const ferramentas = createTextureTools(THREE);
         for (const [nome, tile] of [
-            ['chapéu turquesa', TILE.GLOW_MUSHROOM_CAP],
-            ['chapéu âmbar', TILE.GLOW_MUSHROOM_CAP_AMBER],
+            ['chapéu vermelho', TILE.GLOW_MUSHROOM_CAP_RED],
+            ['chapéu azul', TILE.GLOW_MUSHROOM_CAP_BLUE],
             ['haste', TILE.GLOW_MUSHROOM_STEM],
         ]) {
             let brilho = 0, saturacao = 0, tons = new Set();
@@ -746,16 +781,18 @@ test('os tiles novos são minerais: sem magenta de fallback, sem cor estourada',
             }
             return soma / (TILE_PX * TILE_PX);
         };
-        assert.ok(media(TILE.GLOW_MUSHROOM_STEM) > media(TILE.GLOW_MUSHROOM_CAP),
+        assert.ok(media(TILE.GLOW_MUSHROOM_STEM) > media(TILE.GLOW_MUSHROOM_CAP_RED),
             'a haste precisa ler mais clara que o chapéu');
+        assert.ok(media(TILE.GLOW_MUSHROOM_STEM) > media(TILE.GLOW_MUSHROOM_CAP_BLUE),
+            'a haste precisa ler mais clara que o chapéu azul');
         // Nenhum dos dois chapéus é cinza: cada um puxa para a sua cor.
-        const verdejante = pixel(TILE.GLOW_MUSHROOM_CAP, 16, 16);
-        assert.ok(verdejante[1] > verdejante[0] && verdejante[2] > verdejante[0], 'turquesa sem ciano');
-        const ambar = pixel(TILE.GLOW_MUSHROOM_CAP_AMBER, 16, 16);
-        assert.ok(ambar[0] > ambar[2] && ambar[1] > ambar[2], 'âmbar sem calor');
+        const rubi = pixel(TILE.GLOW_MUSHROOM_CAP_RED, 16, 16);
+        assert.ok(rubi[0] > rubi[1] && rubi[0] > rubi[2], 'vermelho sem rubi');
+        const cobalto = pixel(TILE.GLOW_MUSHROOM_CAP_BLUE, 16, 16);
+        assert.ok(cobalto[2] > cobalto[0] && cobalto[2] > cobalto[1], 'azul sem cobalto');
 
         // O ícone do item é o modelo desenhado com as mesmas caixas do mundo.
-        for (const cor of ['turquesa', 'ambar']) {
+        for (const cor of ['red', 'blue']) {
             const sprite = ferramentas.spritePixels('cave-mushroom', cor);
             assert.equal(sprite.length, TILE_PX, 'ícone na resolução do atlas');
             let cheios = 0, xs = [], ys = [];
@@ -772,7 +809,7 @@ test('os tiles novos são minerais: sem magenta de fallback, sem cor estourada',
         // As duas cores desenham silhuetas iguais: só o chapéu muda.
         const silhouette = cor => ferramentas.spritePixels('cave-mushroom', cor)
             .map(linha => linha.map(pixelCor => (pixelCor ? 1 : 0)).join('')).join('');
-        assert.equal(silhouette('turquesa'), silhouette('ambar'), 'as cores mudam de forma');
+        assert.equal(silhouette('red'), silhouette('blue'), 'as cores mudam de forma');
     } finally {
         delete globalThis.document;
     }

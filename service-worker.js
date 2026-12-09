@@ -25,7 +25,7 @@
 // versões antigas do cache.
 
 const CACHE_PREFIX = 'voxel-sandbox';
-const CACHE_VERSION = 'v65';
+const CACHE_VERSION = 'v67';
 const CACHE_NAME = `${CACHE_PREFIX}-${CACHE_VERSION}`;
 const OFFLINE_DOCUMENT = './index.html';
 const TOOLS_PATH = new URL('./tools/', self.location).pathname;
@@ -68,6 +68,11 @@ const MINIMUM_SHELL = [
     // do game.js via world-break-particles.js.
     './world-particle-lighting.js',
     './world-break-particles.js',
+    // Luz **com cor** (Etapa 2 do cogumelo): o mapa bloco → nível/espectro e a
+    // propagação esparsa da matiz. Entram no grafo do game.js pela luz colorida
+    // e pelas partículas; sem eles a casca offline perde a cor da caverna.
+    './world-light-spectrum.js',
+    './world-light-region.js',
     './world-save-worker.js',
     './world-terrain-worker.js',
     // Workers não herdam o importmap. Guarde os URLs sem query de todo

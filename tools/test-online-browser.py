@@ -1,8 +1,27 @@
 """Teste de duas sessões reais. Requer Playwright e o jogo em localhost:8000."""
 import asyncio
 import os
+import sys
+import traceback
 
 from playwright.async_api import async_playwright
+
+# Diagnóstico de CI: cada etapa anuncia o nome antes de rodar. Quando o job
+# falha, a última linha "etapa:" do log diz exatamente onde — sem isso o
+# rastro do Playwright aponta para a linha do assert e não para o bloco.
+_etapa = "início"
+_erros_pagina = []
+
+
+def etapa(nome):
+    global _etapa
+    _etapa = nome
+    print(f"etapa: {nome}", flush=True)
+
+
+def registrar_erro_pagina(error):
+    _erros_pagina.append(str(error))
+    print("Erro no jogo:", error, flush=True)
 
 
 async def copy_code(page):
@@ -21,22 +40,25 @@ async def main():
         host = await browser.new_page(viewport={"width": 800, "height": 520})
         guest = await browser.new_page(viewport={"width": 800, "height": 520}, has_touch=True)
         for page in (host, guest):
-            page.on("pageerror", lambda error: print("Erro no jogo:", error, flush=True))
+            page.on("pageerror", registrar_erro_pagina)
             await page.add_init_script("""localStorage.setItem('voxel-sandbox/game-settings/v1',
                 JSON.stringify({renderDistance: 2, graphics: '0.5', volume: 0}))""")
             await page.goto("http://localhost:8000/?debug&sw=0&mesherWorkers=2" + ("&touch=1" if page == guest else ""))
             await page.locator("#online-open").click()
 
+        etapa("convite: host abre a sala")
         await host.locator("#online-host").click()
         await guest.locator("#online-join").click()
         await guest.locator("#online-input").fill(await copy_code(host))
         await guest.locator("#online-next").click()
         await host.locator("#online-input").fill(await copy_code(guest))
         await host.locator("#online-next").click()
+        etapa("convite: os dois se encontram (peerPosition)")
         for page in (host, guest):
             await page.wait_for_function("window.dbg?.peerPosition()", timeout=120000)
         assert await host.evaluate("ACTIVE_WORLD.seed") == await guest.evaluate("ACTIVE_WORLD.seed")
 
+        etapa("blocos: réplica nas duas pontas")
         coords = await guest.evaluate("dbg.position().map(Math.floor)")
         coords[1] = min(61, coords[1] + 3)
         for sender, receiver, block in [(host, guest, 3), (guest, host, 1), (guest, host, 0)]:
@@ -45,6 +67,7 @@ async def main():
 
         # O HUD real precisa cobrir a câmera dentro de sólidos e sumir ao
         # restaurar o voxel. O host está pausado, então não há dano nem queda.
+        etapa("sufocamento: overlay cobre e limpa")
         await host.bring_to_front()
         eye = await host.evaluate("""async () => {
             const { EYE_STAND } = await import('/src/world/world-constants.js');
@@ -79,6 +102,7 @@ async def main():
 
         # O jogo real mantém a luz da mão mesmo guardada; tocha colocada
         # altera apenas o mapa de luz, sem objetos PointLight extras.
+        etapa("luz: tocha colocada e removida")
         torch_id = await host.evaluate("async () => (await import('/world-catalog.js')).ID.TORCH")
         assert await host.evaluate("dbg.pointLights()") == {"count": 1, "active": 0}
         assert await host.evaluate("([id,pos]) => dbg.setBlock(id,...pos)", [torch_id, coords])
@@ -92,12 +116,14 @@ async def main():
         assert stats["workers"] == 2 and stats["averageMs"] > 0, stats
         print("Worker mesher:", stats)
 
+        etapa("chat: colega envia e host recebe")
         await guest.locator("#btn-play").tap()
         await guest.locator('[data-touch="chat"]').tap()
         await guest.locator("#chat-input").fill("Oi, colega!")
         await guest.locator("#chat-input").press("Enter")
         await host.get_by_text("Colega: Oi, colega!", exact=True).wait_for()
 
+        etapa("saída: host volta ao menu e a sala do colega encerra")
         # O botão do título já existe no HTML antes de world-menu.js ligar o clique.
         async with host.expect_event("domcontentloaded"):
             await host.locator("#btn-worlds").click()
@@ -108,6 +134,7 @@ async def main():
             await guest.locator("#online-leave").click()
         await guest.locator("#btn-open-worlds").click()
         await guest.locator("#world-list .world-empty").wait_for()
+        etapa("save: IndexedDB em worker de módulo")
         # Prova IndexedDB real em Worker de módulo, sem fallback da página.
         worker_save = await host.evaluate("""async () => {
             const { openDatabase, storeRequest } = await import('/world-storage.js');
@@ -133,6 +160,7 @@ async def main():
             }
         }""")
         assert worker_save == {"wrote": True, "valid": True, "time": 123}, worker_save
+        etapa("render: água, terreno, capim, jogador, tocha, chuva, FXAA")
         pixels = await host.evaluate("""async () => {
             const { testWaterRender } = await import('/tools/test-water-render.mjs');
             return testWaterRender();
@@ -238,6 +266,7 @@ async def main():
         assert fxaa["before"]["edge"] == 0 and fxaa["after"]["edge"] > 10, fxaa
         assert all(fxaa[key]["error"] == 0 for key in fxaa), fxaa
         assert all(abs(a-b) <= 2 for a,b in zip(fxaa["directColor"]["center"],fxaa["filteredColor"]["center"])), fxaa
+        etapa("preview: chuva, sem erro de shader")
         await guest.close()
         shader_errors = []
         host.on("console", lambda msg: shader_errors.append(msg.text) if "Shader Error" in msg.text else None)
@@ -254,5 +283,31 @@ async def main():
         await browser.close()
 
 
+def _publicar_diagnostico(exc):
+    """Grava o rastro onde o CI consegue ler.
+
+    O sandbox de desenvolvimento não alcança o host dos logs do Actions, mas a
+    API de *annotations* do check run é pública para quem tem o token. O
+    workflow lê este arquivo e o publica; sem ele, uma falha do Playwright só
+    aparece como "exit 1" na linha do assert.
+    """
+    linha = f"etapa: {_etapa}"
+    detalhe = "".join(traceback.format_exception_only(type(exc), exc)).strip()
+    corpo = [linha, detalhe]
+    if _erros_pagina:
+        corpo.append("erros de página: " + " | ".join(_erros_pagina[:5]))
+    texto = "\n".join(corpo)
+    print("DIAGNOSTICO " + texto.replace("\n", " / "), flush=True)
+    try:
+        with open("ci-diagnostico.txt", "w", encoding="utf-8") as arquivo:
+            arquivo.write(texto + "\n")
+    except OSError:
+        pass
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except BaseException as exc:  # noqa: BLE001 — qualquer falha vira diagnóstico
+        _publicar_diagnostico(exc)
+        raise

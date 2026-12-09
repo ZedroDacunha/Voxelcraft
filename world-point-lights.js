@@ -17,6 +17,13 @@ import { ID } from './world-catalog.js';
 export const HELD_LIGHTS = new Map([
     [ID.TORCH, { color: 0xffcf87, base: 1.95, flicker: 0.18, distance: 13.5, decay: 0.82, offset: { x: 0.40, y: -0.32, z: -0.85 } }],
     [ID.MOFIM_LANTERN, { color: 0xffdc9a, base: 1.95, flicker: 0.06, distance: 16, decay: 0.85, offset: { x: 0.36, y: -0.35, z: -0.75 } }],
+    // Cogumelo na mão: um brilho curto e **fraco** da cor dele, bem abaixo da
+    // tocha (candela ~0,22 contra 1,95 = 11%) e com alcance de 4,5 blocos: dá
+    // para enxergar a parede a um passo, sem substituir uma tocha de verdade.
+    // A cor é a do espectro do bloco (`LIGHT_SPECTRA`), não o âmbar: segurar o
+    // vermelho tinge a mão e a manga de rubi, o azul de cobalto.
+    [ID.RED_GLOW_MUSHROOM, { color: 0xff4a52, base: 0.22, flicker: 0.02, distance: 4.5, decay: 0.9, offset: { x: 0.34, y: -0.30, z: -0.62 } }],
+    [ID.BLUE_GLOW_MUSHROOM, { color: 0x4aa8ff, base: 0.22, flicker: 0.02, distance: 4.5, decay: 0.9, offset: { x: 0.34, y: -0.30, z: -0.62 } }],
 ]);
 
 /** Especificação da luz do item segurado, ou `null` se ele não ilumina. */
