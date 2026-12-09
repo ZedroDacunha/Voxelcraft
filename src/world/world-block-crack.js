@@ -9,8 +9,9 @@
 //   **contínua** de opacidade em `miningProgress`, para não haver salto seco
 //   entre quadros;
 // - cada golpe do braço (`countStrikes`) dá um micro-pulso: reforço transitório
-//   de opacidade e micro-escala amortecidos em ~90 ms, mais 2–3 lascas
-//   (`world-break-particles.js`) saindo da face atingida;
+//   de opacidade e micro-escala amortecidos em ~90 ms. As lascas da batida
+//   saem do mesmo evento, mas quem as emite é o `game.js` via
+//   `spawnHitChips` de `world-break-particles.js` — um só dono para o farelo;
 // - cor e brilho acompanham `skyLight`+`blockLight` do voxel mirado pela mesma
 //   fórmula dos blocos em queda — rachadura não brilha no breu, esquenta junto
 //   da tocha e azula com a noite;
@@ -61,10 +62,6 @@ export const CRACK_TUNING = Object.freeze({
     polygonOffset: -3,
     renderOrder: 2,
     lightCeiling: 1.0,
-    chipCount: 2,
-    chipOffset: 0.06,
-    chipSpread: 0.18,
-    chipSpeed: 0.55,
 });
 
 /** Ordem das faces na `BoxGeometry` do THREE: +X, -X, +Y, -Y, +Z, -Z. */
@@ -156,8 +153,7 @@ export function crackShapeMode(type) {
  *   (`sampleVoxelLight` com o `read` do jogo);
  * - `daylight()`: o fator solar do dia (`daylightForObjects`);
  * - `blockFacing(x, y, z)`: a orientação de cama/porta guardada no mundo;
- * - `speleothemRoll(x, y, z, type)`: `{ roll, baseY }` do render das cavernas;
- * - `spawnChips(origin, direction, type, count)`: as lascas de cada golpe.
+ * - `speleothemRoll(x, y, z, type)`: `{ roll, baseY }` do render das cavernas.
  */
 export function createBlockCrack({
     THREE,
@@ -166,7 +162,6 @@ export function createBlockCrack({
     daylight = () => 1,
     blockFacing = () => DEFAULT_BLOCK_FACING,
     speleothemRoll = null,
-    spawnChips = null,
 }) {
     const texture = getCrackTexture(THREE);
     texture.repeat.set(1 / CRACK_STAGES, 1);
@@ -197,13 +192,10 @@ export function createBlockCrack({
     const lightTarget = { sky: 1, block: 0 };
     const lightSmooth = { sky: 1, block: 0 };
     const shadeOut = { r: 1, g: 1, b: 1 };
-    const chipOrigin = [0, 0, 0];
-    const chipDirection = [0, 0, 0];
     let boxReady = false;
     let stage = -1;
     let progress = 0;
     let pulse = 0;
-    let strikes = 0;
     let keyX = NaN, keyY = NaN, keyZ = NaN, keyType = -1;
 
     function cubeBox(x, y, z, out) {
@@ -312,22 +304,14 @@ export function createBlockCrack({
     }
 
     /**
-     * Um golpe do braço: pulso de opacidade/escala e 2–3 lascas saindo da face
-     * atingida. `count` vem de `countStrikes` (no máximo 2 por quadro).
+     * Um golpe do braço: pulso de opacidade e micro-escala. `count` vem de
+     * `countStrikes` (no máximo 2 por quadro). As lascas da batida não saem
+     * daqui: o evento de batida é um só, no `game.js`, que chama
+     * `spawnHitChips` — assim nenhum golpe emite farelo duas vezes.
      */
     function strike(count = 1) {
         if (!boxReady || progress <= 0) return;
         pulse = Math.min(1.5, pulse + count);
-        if (!spawnChips) return;
-        const reach = 0.5 + CRACK_TUNING.chipOffset;
-        chipOrigin[0] = target.x + 0.5 + target.nx * reach;
-        chipOrigin[1] = target.y + 0.5 + target.ny * reach;
-        chipOrigin[2] = target.z + 0.5 + target.nz * reach;
-        chipDirection[0] = target.nx;
-        chipDirection[1] = target.ny;
-        chipDirection[2] = target.nz;
-        spawnChips(chipOrigin, chipDirection, target.type, CRACK_TUNING.chipCount + strikes);
-        strikes = (strikes + 1) % 2;
     }
 
     /** Some já: soltou o botão, trocou de bloco, quebrou, abriu inventário. */
