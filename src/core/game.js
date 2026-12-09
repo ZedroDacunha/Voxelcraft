@@ -2683,6 +2683,12 @@ function updateHeldTorchLight() {
 // decaimento já calibrados — lida sem alocar nada por quadro. Mergulhada ou
 // guardada, `intensity` é 0 e a contribuição some sozinha.
 const particleHeldLight = { active: false, x: 0, y: 0, z: 0, intensity: 0, distance: 0, decay: 2 };
+// As luzes da cena que o céu pilota (`world-sky.js`): as partículas desenham com
+// `MeshBasicMaterial`, que não recebe luz nenhuma, então é daqui que sai a
+// irradiância do dia/crepúsculo/noite — já com chuva, tempestade e mergulho
+// aplicados, porque são as mesmas luzes que o terreno Lambert recebe. Preenchido
+// quando as luzes são criadas, lido a cada quadro sem alocar nada.
+const particleSceneLights = { hemi: null, sun: null };
 function readParticleHeldLight() {
     const light = heldTorchLight;
     if (!light || !(light.intensity > 0)) {
@@ -3762,10 +3768,11 @@ const breakParticles = createBreakParticleSystem({
     // Opção Partículas: desligada, a quebra e o golpe não lançam nada novo.
     enabled: () => GAME_SETTINGS.particles !== 'off',
     // Luz dinâmica dos fragmentos ([[world-particle-lighting.js]]): o voxel em
-    // que cada estilhaço/lasca está, o céu do momento e a tocha da mão. O Brilho
-    // de Gráficos continua entrando pela gama do renderer, como no resto do mundo.
+    // que cada estilhaço/lasca está, a irradiância das luzes da cena e a tocha da
+    // mão. O Brilho de Gráficos continua entrando pela gama do renderer, como no
+    // resto do mundo.
     readLight: (x, y, z, out) => sampleVoxelLight(x, y, z, readObjectLight, out),
-    getSkyState: () => worldSky,
+    getSceneLights: () => particleSceneLights,
     getHeldLight: readParticleHeldLight,
     getTime: () => performance.now() * 0.001,
 });
@@ -5557,6 +5564,8 @@ async function init() {
     sunLight = new THREE.DirectionalLight(0xffffff, 0.6);
     sunLight.position.set(10, 20, 10);
     scene.add(sunLight);
+    particleSceneLights.hemi = hemiLight;
+    particleSceneLights.sun = sunLight;
 
     camera = new THREE.PerspectiveCamera(GAME_SETTINGS.fov, window.innerWidth / window.innerHeight, 0.05, 300);
     scene.add(camera);
