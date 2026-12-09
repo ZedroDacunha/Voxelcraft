@@ -998,17 +998,21 @@ class World {
             const acima = this.getBlock(x, y + 1, z);
             if (isBedBlock(acima)) this.unsupportedBeds.push({ x, y: y + 1, z, type: acima });
         }
-        // A troca de um emissor local (tocha, lanterna, cogumelo) vai pelo
-        // caminho barato do `rebuildLocalLight` — o raio de 14 células do kernel
-        // cobre o alcance dos dois cogumelos (6) com folga. O que importa é o
-        // **tipo anterior ou novo** ser emissor: apagar o cogumelo também tem de
-        // desfazer a luz dele, e trocá-lo por outro bloco qualquer conta.
-        const localEmitterEdit = oldType !== type &&
-            ((BLOCKS[oldType]?.light ?? 0) > 0 || (BLOCKS[type]?.light ?? 0) > 0) &&
-            (oldType === 0 || BLOCKS[oldType]?.solid === false) &&
-            (type === 0 || BLOCKS[type]?.solid === false);
-        if (localEmitterEdit) this.queueLocalLight(x,y,z);
-        else this.lightDirty.add(chunk);
+        // Quem vai pelo caminho **barato** do `rebuildLocalLight` são só as
+        // fontes soltas no ar — a tocha e os dois cogumelos (não sólidos). O
+        // resto (lanterna de mofim, qualquer bloco sólido emissivo e qualquer
+        // troca que envolva sólido) continua no relight completo de
+        // `rebuildSkyLight`, exatamente como antes da Etapa 2: aquele caminho
+        // também acerta o céu e a vizinhança.
+        //
+        // Isto é o `torchEdit` de sempre com o cogumelo no lugar do `render ===
+        // 'torch'`: o cogumelo usa `render: 'instanced'`, mas é a mesma coisa —
+        // um emissor solto de 6 níveis que o kernel local cobre com folga.
+        const localEmitter = typeProto => typeProto === 0 ||
+            BLOCKS[typeProto]?.render === 'torch' || isGlowMushroom(typeProto, ID);
+        if (oldType !== type && localEmitter(oldType) && localEmitter(type)) {
+            this.queueLocalLight(x,y,z);
+        } else this.lightDirty.add(chunk);
         if (type !== 0 && y > chunk.maxY) chunk.maxY = y;
 
         this.rememberEdit(cx, cz, i, type);

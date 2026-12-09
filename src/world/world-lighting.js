@@ -47,6 +47,11 @@ export function sampleVoxelLight(x, y, z, read, out = { sky: 0, block: 0 }) {
     // ilumina mais manda na cor; sem nenhuma célula colorida a força fica 0 e o
     // resultado é o âmbar de sempre.
     let hueR = 0, hueG = 0, hueB = 0, hueWeight = 0, hueStrength = 0;
+    // O `hue` de `out` é um array **reutilizado** (não um literal por chamada):
+    // este laço roda várias vezes por quadro para o jogador
+    // (`samplePlayerLightingAt`) e a regra da casa é zero alocação no caminho
+    // de render.
+    const outHue = out.hue && typeof out.hue === 'object' && out.hue.length === 3 ? out.hue : null;
     for (let dz = 0; dz < 2; dz++) for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
         const w = (dx ? tx : 1-tx) * (dy ? ty : 1-ty) * (dz ? tz : 1-tz);
         if (w === 0) continue;
@@ -67,7 +72,9 @@ export function sampleVoxelLight(x, y, z, read, out = { sky: 0, block: 0 }) {
     out.block = weight ? block / (15*weight) : 0;
     if (hueWeight > 0) {
         const peak = Math.max(hueR, hueG, hueB) || 1;
-        out.hue = [hueR / peak, hueG / peak, hueB / peak];
+        const hue = outHue ?? (out.hue = [0, 0, 0]);
+        hue[0] = hueR / peak; hue[1] = hueG / peak; hue[2] = hueB / peak;
+        out.hue = hue;
         out.hueStrength = (peak - Math.min(hueR, hueG, hueB)) / peak * Math.min(1, hueStrength);
     } else {
         out.hue = null;
