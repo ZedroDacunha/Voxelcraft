@@ -283,5 +283,31 @@ async def main():
         await browser.close()
 
 
+def _publicar_diagnostico(exc):
+    """Grava o rastro onde o CI consegue ler.
+
+    O sandbox de desenvolvimento não alcança o host dos logs do Actions, mas a
+    API de *annotations* do check run é pública para quem tem o token. O
+    workflow lê este arquivo e o publica; sem ele, uma falha do Playwright só
+    aparece como "exit 1" na linha do assert.
+    """
+    linha = f"etapa: {_etapa}"
+    detalhe = "".join(traceback.format_exception_only(type(exc), exc)).strip()
+    corpo = [linha, detalhe]
+    if _erros_pagina:
+        corpo.append("erros de página: " + " | ".join(_erros_pagina[:5]))
+    texto = "\n".join(corpo)
+    print("DIAGNOSTICO " + texto.replace("\n", " / "), flush=True)
+    try:
+        with open("ci-diagnostico.txt", "w", encoding="utf-8") as arquivo:
+            arquivo.write(texto + "\n")
+    except OSError:
+        pass
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except BaseException as exc:  # noqa: BLE001 — qualquer falha vira diagnóstico
+        _publicar_diagnostico(exc)
+        raise
