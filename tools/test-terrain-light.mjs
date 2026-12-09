@@ -1,11 +1,17 @@
 // Compara os pixels e as chamadas de desenho do mesmo bloco com os dois programas.
 import * as THREE from '../vendor/three/three.module.js';
-import { configureBlockSelection, updateBlockSelection } from '../world-block-selection.js';
+import {
+    BLOCK_SELECTION_EDGE, BLOCK_SELECTION_FILL, configureBlockSelection, updateBlockSelection,
+} from '../world-block-selection.js';
 import { configureTorchFlicker } from '../world-lighting-effects.js';
 
 export function testTerrainLight() {
     const renderer = new THREE.WebGLRenderer();
     const target = new THREE.WebGLRenderTarget(32, 32);
+    // A 32x32 cada bloco tem 16 px, menos do que a faixa de 0,04 do contorno; o
+    // miolo e a aresta do destaque são medidos num alvo de 256 (128 px por bloco).
+    const PROBE = 256;
+    const probeTarget = new THREE.WebGLRenderTarget(PROBE, PROBE);
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 4);
     camera.position.z = 2;
@@ -29,11 +35,49 @@ export function testTerrainLight() {
     const ambient = new THREE.AmbientLight(0xffffff, 1);
     scene.add(face, ambient);
     renderer.setRenderTarget(target);
-    function sample(x = 16) {
+    function sample(x = 16, y = 16) {
         renderer.render(scene, camera);
         const pixel = new Uint8Array(4);
-        renderer.readRenderTargetPixels(target, x, 16, 1, 1, pixel);
+        renderer.readRenderTargetPixels(target, x, y, 1, 1, pixel);
         return [...pixel];
+    }
+    function readProbe() {
+        renderer.setRenderTarget(probeTarget);
+        renderer.render(scene, camera);
+        const pixels = new Uint8Array(PROBE * PROBE * 4);
+        renderer.readRenderTargetPixels(probeTarget, 0, 0, PROBE, PROBE, pixels);
+        renderer.setRenderTarget(target);
+        return pixels;
+    }
+    // Compara a placa com o alvo marcado e com ele limpo: a região que mudou É o
+    // destaque, sem depender de coordenada decorada. Devolve a caixa ocupada (em
+    // pixels, 128 por bloco), quantos pixels mudaram e o valor mais escuro/mais
+    // claro dentro dela — miolo e contorno medidos na GPU.
+    function compareProbe(clean, marked) {
+        let litPixels = 0, minX = PROBE, minY = PROBE, maxX = -1, maxY = -1;
+        const low = [255, 255, 255], high = [0, 0, 0];
+        for (let y = 0; y < PROBE; y += 1) {
+            for (let x = 0; x < PROBE; x += 1) {
+                const i = (y * PROBE + x) * 4;
+                if (marked[i] === clean[i] && marked[i + 1] === clean[i + 1] && marked[i + 2] === clean[i + 2]) continue;
+                litPixels += 1;
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+                for (let channel = 0; channel < 3; channel += 1) {
+                    if (marked[i + channel] < low[channel]) low[channel] = marked[i + channel];
+                    if (marked[i + channel] > high[channel]) high[channel] = marked[i + channel];
+                }
+            }
+        }
+        return {
+            clean: [clean[0], clean[1], clean[2]],
+            low: litPixels ? low : [0, 0, 0],
+            high,
+            litPixels,
+            box: litPixels ? [minX, minY, maxX - minX + 1, maxY - minY + 1] : [0, 0, 0, 0],
+        };
     }
     try {
         const baseline = sample();
@@ -59,19 +103,31 @@ export function testTerrainLight() {
         sky.daylight.value = 0;
         geometry.attributes.torchInfluence.array.fill(0);
         geometry.attributes.torchInfluence.needsUpdate = true;
-        // A placa ocupa quatro células. A normal +Z identifica o voxel logo atrás.
-        updateBlockSelection(center, { x: 0, y: 0, z: -1 });
-        const selected = sample(24);
-        const neighbor = sample(8);
+        // A placa ocupa quatro células. A normal +Z identifica o voxel logo atrás:
+        // a célula apontada é o quadrante [0,1]², ou seja, os pixels 16..31.
         updateBlockSelection(center, null);
-        const cleared = sample(24);
-        return { selected, neighbor, cleared, baseline, night, sun, shade, torch, oldTorch, torchNight, torchNoSceneLight, before, after };
+        const cleanProbe = readProbe();
+        updateBlockSelection(center, { x: 0, y: 0, z: -1 });
+        // (24,24) é o miolo da célula, onde o contorno ainda não começou.
+        const selected = sample(24, 24);
+        const neighbor = sample(8);
+        const markedProbe = readProbe();
+        // O destaque mora no shader do terreno: continua sendo uma chamada só.
+        const probeCalls = renderer.info.render.calls;
+        updateBlockSelection(center, null);
+        const cleared = sample(24, 24);
+        return {
+            selected, probe: compareProbe(cleanProbe, markedProbe), probeCalls,
+            fill: BLOCK_SELECTION_FILL, edge: BLOCK_SELECTION_EDGE,
+            neighbor, cleared, baseline, night, sun, shade, torch, oldTorch, torchNight, torchNoSceneLight, before, after,
+        };
     } finally {
         old.dispose();
         lit.dispose();
         geometry.dispose();
         atlas.dispose();
         target.dispose();
+        probeTarget.dispose();
         renderer.dispose();
         renderer.forceContextLoss();
     }

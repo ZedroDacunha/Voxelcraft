@@ -150,8 +150,23 @@ async def main():
         assert light["sun"][0] > light["baseline"][0] > light["shade"][0], light
         assert light["sun"][2] < light["baseline"][2] < light["shade"][2], light
         assert light["neighbor"] == light["cleared"] == light["baseline"], light
+        assert light["probeCalls"] == 1, light
+        # O destaque é medido na GPU comparando a placa com o alvo marcado e com ele
+        # limpo: a região que muda tem de ser exatamente uma célula (128x128 px na
+        # sonda de 256, 128 px por bloco), sem um pixel de vizinho. O miolo fica em
+        # BLOCK_SELECTION_FILL e o canto, onde as duas arestas se somam, satura em
+        # BLOCK_SELECTION_EDGE — os dois lidos do módulo, não decorados aqui.
+        probe, fill, edge = light["probe"], light["fill"], light["edge"]
+        assert probe["box"][2:] == [128, 128], probe
+        assert probe["box"][0] == 128, probe
+        assert probe["litPixels"] == 128 * 128, probe
+        for channel in range(3):
+            base = probe["clean"][channel]
+            assert abs(probe["low"][channel] - (base + (255 - base) * fill)) <= 1, probe
+            assert abs(probe["high"][channel] - (base + (255 - base) * edge)) <= 1, probe
+            assert probe["high"][channel] > probe["low"][channel], probe
         for base, selected in zip(light["baseline"][:3], light["selected"][:3]):
-            assert abs(selected - (base + (255 - base) * 0.10)) <= 1, light
+            assert abs(selected - (base + (255 - base) * fill)) <= 1, light
         grass_light = await host.evaluate("""async () => {
             const { testGrassLightingRender } = await import("/tools/test-grass-lighting-render.mjs");
             return await testGrassLightingRender();

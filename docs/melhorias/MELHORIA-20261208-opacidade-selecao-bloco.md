@@ -6,6 +6,8 @@ esfera: mundo
 arquivos_principais:
   - world-block-selection.js
   - tests/block-selection-highlight.test.mjs
+  - tools/test-terrain-light.mjs
+  - tools/test-online-browser.py
   - docs/melhorias/MELHORIA-20261203-selecao-branca.md
   - index.html
 tags: [selecao, destaque, hud, shader, arte, performance]
@@ -156,6 +158,15 @@ draw call, zero alocação por quadro (o caminho por quadro continua sendo um
 - [[docs/melhorias/MELHORIA-20261203-selecao-branca.md]] — os "16% de branco"
   estavam desatualizados havia duas revisões; o texto agora descreve o esquema
   miolo + contorno e aponta para esta melhoria.
+- `tools/test-terrain-light.mjs` — a sonda WebGL ganharia um pixel de contorno a
+  cada 16 px (menos de um pixel por bloco em 32×32), então o miolo passou a ser
+  amostrado no centro da célula e foi acrescentada uma sonda de 256×256 que
+  compara a placa com o alvo marcado e com ele limpo: devolve a caixa da região
+  que mudou, quantos pixels mudaram e o valor mais escuro/mais claro dentro dela.
+- `tools/test-online-browser.py` — a partida em dois navegadores fixava
+  `base + (255 - base) * 0.10`; agora lê `BLOCK_SELECTION_FILL` e
+  `BLOCK_SELECTION_EDGE` do próprio módulo e cobra o miolo, o contorno saturado e
+  uma região de exatamente 128×128 px (um bloco, nenhum vizinho).
 - `index.html` — hash de cache do módulo re-carimbado por `npm run stamp`.
 
 ## Validação
@@ -175,10 +186,12 @@ draw call, zero alocação por quadro (o caminho por quadro continua sendo um
   de 245/255 nas seis superfícies de referência, máscara estrita sem vazamento
   para os cinco vizinhos testados, e a cena com um único drawable antes e depois
   de 600 quadros de `updateBlockSelection`.
-- Ferramenta manual no navegador: `tools/test-terrain-light.mjs` devolve
-  `selected`/`neighbor`/`cleared` e os `renderer.info.render.calls` antes e
-  depois de trocar o material — o vizinho tem de continuar igual ao `cleared` e
-  os draw calls, iguais.
+- GPU de verdade, no CI (`tools/test-terrain-light.mjs` chamado por
+  `tools/test-online-browser.py`): a região que o destaque altera mede
+  **128×128 px numa sonda de 256** — um bloco de lado, 16384 pixels, nenhum
+  vizinho — e os valores lidos do framebuffer batem com `base + (255 - base) ×
+  0,07` no miolo e `× 0,34` no canto, com `renderer.info.render.calls == 1`
+  antes e depois. `neighbor` e `cleared` continuam iguais ao `baseline`.
 - Olho nu, seguindo [[TESTE-EM-NAVEGADOR]]: mirar pedra e minério numa caverna
   sem tocha (o alvo aparece pelo contorno, não por virar um cubo aceso), areia e
   lã branca ao meio-dia (nada estoura, o detalhe continua), vidro e folhas
