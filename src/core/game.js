@@ -2373,8 +2373,11 @@ function updateMining(dt, options) {
  * `world-block-crack.js` não emite nada — golpe nenhum lasca duas vezes. Se o
  * bloco caiu neste mesmo quadro, `updateMining` já zerou o progresso e a
  * quebra soltou a explosão completa: aqui não nasce nada.
+ *
+ * A luz não vem daqui: o pool amostra `skyLight`/`blockLight` exatamente no
+ * ponto de nascimento de cada lasca — `hit.point` deslocado na normal, do lado
+ * de fora da face — e a refaz a cada quadro enquanto ela voa.
  */
-const chipLight = { sky: 0, block: 0 };
 function emitMiningChips(strikes) {
     if (strikes <= 0) return;
     if (!mining.active || mining.progress <= 0 || !currentHit) return;
@@ -2383,20 +2386,12 @@ function emitMiningChips(strikes) {
     const held = inventory.slots[selectedSlot];
     const tool = held ? ITEMS[held.id]?.tool : null;
     const block = BLOCKS[hit.type];
-    // Luz do voxel vizinho à face atingida: a lasca já nasce na sombra da
-    // caverna ou no calor da tocha, como o decalque e os blocos em queda.
-    sampleVoxelLight(
-        hit.x + 0.5 + hit.nx * 0.5, hit.y + 0.5 + hit.ny * 0.5, hit.z + 0.5 + hit.nz * 0.5,
-        readObjectLight, chipLight,
-    );
-    chipLight.sky *= daylightForObjects(worldSky.day);
     breakParticles.spawnHitChips({
         point: chipPoint,
         nx: hit.nx, ny: hit.ny, nz: hit.nz,
         type: hit.type,
         strikes,
         toolMatch: Boolean(tool && tool.type === block?.tool && canHarvest(hit.type, held)),
-        light: chipLight,
     });
 }
 const chipPoint = new THREE.Vector3();
@@ -2680,6 +2675,28 @@ function updateHeldTorchLight() {
     if (!heldTorchLight || !camera || !world?.water) return;
     updateHeldPointLight(heldTorchLight,camera,inventory.slots[selectedSlot]?.id,
         world.water.headInWater,performance.now()*0.001);
+}
+
+// Retrato reutilizado da tocha segurada para as partículas de quebra e as lascas
+// de batida ([[world-particle-lighting.js]]): a mesma PointLight que ilumina o
+// mundo — posição já no espaço do mundo, candela já tremulante, corte e
+// decaimento já calibrados — lida sem alocar nada por quadro. Mergulhada ou
+// guardada, `intensity` é 0 e a contribuição some sozinha.
+const particleHeldLight = { active: false, x: 0, y: 0, z: 0, intensity: 0, distance: 0, decay: 2 };
+function readParticleHeldLight() {
+    const light = heldTorchLight;
+    if (!light || !(light.intensity > 0)) {
+        particleHeldLight.active = false;
+        return particleHeldLight;
+    }
+    particleHeldLight.active = true;
+    particleHeldLight.x = light.position.x;
+    particleHeldLight.y = light.position.y;
+    particleHeldLight.z = light.position.z;
+    particleHeldLight.intensity = light.intensity;
+    particleHeldLight.distance = light.distance;
+    particleHeldLight.decay = light.decay;
+    return particleHeldLight;
 }
 
 // =====================================================================
@@ -3744,6 +3761,13 @@ const breakParticles = createBreakParticleSystem({
     getImmersionAt: (x, y, z, halfHeight) => waterImmersionAt(world, x, y, z, halfHeight, WaterSystem),
     // Opção Partículas: desligada, a quebra e o golpe não lançam nada novo.
     enabled: () => GAME_SETTINGS.particles !== 'off',
+    // Luz dinâmica dos fragmentos ([[world-particle-lighting.js]]): o voxel em
+    // que cada estilhaço/lasca está, o céu do momento e a tocha da mão. O Brilho
+    // de Gráficos continua entrando pela gama do renderer, como no resto do mundo.
+    readLight: (x, y, z, out) => sampleVoxelLight(x, y, z, readObjectLight, out),
+    getSkyState: () => worldSky,
+    getHeldLight: readParticleHeldLight,
+    getTime: () => performance.now() * 0.001,
 });
 const targetRayHit={x:0,y:0,z:0,nx:0,ny:0,nz:0,type:0,dist:0};
 // A direção de mira do último `updateTarget`, nos dois modos (mouse ou toque):

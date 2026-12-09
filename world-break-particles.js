@@ -1,7 +1,8 @@
 import { atlasUV, BLOCKS, ID, TILE_PX } from './world-catalog.js';
 import { createTilePixelSource } from './src/textures/block-textures.js';
 import { DEFAULT_BLOCK_FACING, tileForBlockFace } from './world-block-orientation.js';
-import { crackShadeInto } from './src/world/world-block-crack.js';
+import { brightestExposedLight, particleLightInto, PARTICLE_LIGHT_TUNING } from './world-particle-lighting.js';
+import { clamp01 } from './world-math.js';
 
 /**
  * Números de projeto das lascas de batida. Tudo o que os testes conferem vem
@@ -9,6 +10,9 @@ import { crackShadeInto } from './src/world/world-block-crack.js';
  *
  * São miúdas e curtas de propósito: a leitura é tátil ("a picareta mordeu"),
  * sem tampar a mira nem o decalque da rachadura que cresce na mesma face.
+ *
+ * A **luz** delas (e a dos estilhaços da quebra) mora em
+ * [[world-particle-lighting.js]] › `PARTICLE_LIGHT_TUNING`.
  */
 export const HIT_CHIP_TUNING = Object.freeze({
     countMin: 3,
@@ -28,7 +32,6 @@ export const HIT_CHIP_TUNING = Object.freeze({
     /** Abertura do cone em volta da normal, e o soquezinho para cima. */
     coneSpread: 0.85,
     lift: 0.4,
-    lightSteps: 6,
 });
 
 /**
@@ -96,6 +99,32 @@ function gravelFragmentGeometry(cube) {
     return fragment;
 }
 
+/**
+ * Pool único de fragmentos: os estilhaços da quebra completa, o efeito de golpe
+ * num bicho e as lascas miúdas de cada batida de mineração.
+ *
+ * **Luz.** Cada fragmento guarda a própria **cor base pura** (albedo) em
+ * `Float32Array` e recebe por cima, a cada quadro, o vetor RGB composto por
+ * [[world-particle-lighting.js]]: `skyLight` do voxel tintado pela cor do céu
+ * (dia neutro, crepúsculo dourado, noite azul-fria), `blockLight` pela curva
+ * quente âmbar das tochas colocadas com o tremor da chama, e a tocha segurada
+ * pela atenuação de distância até o fragmento. Assim o estilhaço que cai da
+ * entrada iluminada da caverna para o poço escuro escurece **em voo**, e a lasca
+ * que salta perto da tocha da mão esquenta com ela.
+ *
+ * Para isso cada fragmento tem material próprio, e materiais, malhas, registros
+ * e vetores vêm de um pool de reuso: em regime nada é alocado — nem no
+ * nascimento, nem no `update`. O teto de materiais é o `maxParticles`.
+ *
+ * Dependências de luz (todas opcionais; sem `readLight` o pool pinta a cor base
+ * pura, como as ferramentas de inspeção e os testes de física esperam):
+ * - `readLight(x, y, z, out)`: `{ sky, block }` normalizados 0..1 do ponto — no
+ *   jogo, `sampleVoxelLight` com o `readObjectLight` dos chunks;
+ * - `getSkyState()`: `{ day, elevation }` do céu ([[world-sky.js]]);
+ * - `getHeldLight()`: retrato reutilizado da PointLight da mão
+ *   `{ active, x, y, z, intensity, distance, decay }`;
+ * - `getTime()`: segundos, para o tremor das chamas.
+ */
 export function createBreakParticleSystem({
     THREE,
     getScene,
@@ -108,30 +137,131 @@ export function createBreakParticleSystem({
     // Opção Partículas do menu de Efeitos: quando desligada, nada nasce — o que
     // já está no ar termina sozinho, sem congelar no meio do caminho.
     enabled = () => true,
+    readLight = null,
+    getSkyState = null,
+    getHeldLight = null,
+    getTime = null,
 }) {
     const particles = [];
     const geometry = new THREE.BoxGeometry(0.1, 0.1, 0.1);
-    const materials = new Map();
     let gravelGeometry;
+    const lightEnabled = typeof readLight === 'function';
 
-    // Um material por bloco (quebrar) ou por cor (golpe num bicho): o golpe não
-    // tem tipo de bloco, tem cor — a lã da ovelha, o pó do Mofim.
-    function materialFor(blockType, color) {
-        const key = color == null ? `b${blockType}` : `c${color}`;
-        if (!materials.has(key)) {
-            materials.set(key, color == null
-                ? new THREE.MeshLambertMaterial({ color: getBlockColor(blockType) })
-                : new THREE.MeshBasicMaterial({ color }));
+    // --- buffers do pool: cor base pura e luz amostrada, por fragmento --------
+    const baseRGB = new Float32Array(maxParticles * 3);
+    const lightSky = new Float32Array(maxParticles);
+    const lightBlock = new Float32Array(maxParticles);
+    const sampleAge = new Float32Array(maxParticles);
+    const voxelX = new Int32Array(maxParticles);
+    const voxelY = new Int32Array(maxParticles);
+    const voxelZ = new Int32Array(maxParticles);
+    // Objetos de trabalho: um só de cada, preenchidos e reutilizados — nenhuma
+    // alocação no nascimento nem no laço de render.
+    const baseScratch = [0, 0, 0];
+    const lightInput = { sky: 1, block: 0, day: 1, elevation: 1, time: 0, held: null, x: 0, y: 0, z: 0 };
+    const lightOut = { r: 1, g: 1, b: 1 };
+    const sampleOut = { sky: 1, block: 0 };
+    const sampleScratch = { sky: 0, block: 0 };
+    const colorScratch = new THREE.Color();
+
+    // --- pool de fragmentos: malha + material próprios + velocidade -----------
+    const freeSlots = [];
+    const warmupSlots = [];
+    let materialCount = 0;
+
+    /** Recicla um fragmento do pool (ou cria o primeiro lote). `shared` é o
+     * material do terreno, no caminho especial do cascalho. */
+    function acquireSlot(fragment, shared = null) {
+        let slot = freeSlots.pop();
+        if (slot) {
+            slot.mesh.geometry = fragment;
+        } else {
+            slot = {
+                mesh: new THREE.Mesh(fragment, new THREE.MeshBasicMaterial()),
+                material: null, velocity: new THREE.Vector3(),
+                isBlock: false, scale: 1, spin: 0, canBounce: false, life: 0,
+                lit: false, ownMaterial: true,
+            };
+            slot.material = slot.mesh.material;
+            materialCount += 1;
         }
-        return materials.get(key);
+        slot.mesh.material = shared ?? slot.material;
+        slot.ownMaterial = !shared;
+        return slot;
+    }
+
+    /** Devolve malha, material e registro ao pool, e desloca os buffers junto. */
+    function releaseSlot(i) {
+        const slot = particles[i];
+        getScene()?.remove(slot.mesh);
+        slot.mesh.material = slot.material;
+        slot.lit = false;
+        freeSlots.push(slot);
+        const count = particles.length;
+        particles.splice(i, 1);
+        baseRGB.copyWithin(i * 3, (i + 1) * 3, count * 3);
+        lightSky.copyWithin(i, i + 1, count);
+        lightBlock.copyWithin(i, i + 1, count);
+        sampleAge.copyWithin(i, i + 1, count);
+        voxelX.copyWithin(i, i + 1, count);
+        voxelY.copyWithin(i, i + 1, count);
+        voxelZ.copyWithin(i, i + 1, count);
+    }
+
+    /** Cor base pura (albedo) do fragmento corrente, em `baseScratch`. */
+    function baseFromHex(hex) {
+        colorScratch.setHex((Number.isFinite(hex) ? hex : 0xffffff) >>> 0);
+        baseScratch[0] = colorScratch.r;
+        baseScratch[1] = colorScratch.g;
+        baseScratch[2] = colorScratch.b;
+    }
+
+    function storeBase(i) {
+        const j = i * 3;
+        baseRGB[j] = baseScratch[0];
+        baseRGB[j + 1] = baseScratch[1];
+        baseRGB[j + 2] = baseScratch[2];
+    }
+
+    function storeLight(i, position) {
+        lightSky[i] = sampleOut.sky;
+        lightBlock[i] = sampleOut.block;
+        voxelX[i] = Math.floor(position.x);
+        voxelY[i] = Math.floor(position.y);
+        voxelZ[i] = Math.floor(position.z);
+        sampleAge[i] = 0;
+    }
+
+    /** Estado do céu, relógio e tocha da mão: uma leitura por quadro. */
+    function beginLightFrame() {
+        const sky = getSkyState ? getSkyState() : null;
+        lightInput.day = sky && Number.isFinite(sky.day) ? sky.day : 1;
+        lightInput.elevation = sky && Number.isFinite(sky.elevation) ? sky.elevation : 1;
+        lightInput.time = getTime ? getTime() : 0;
+        lightInput.held = getHeldLight ? getHeldLight() : null;
+    }
+
+    /** Cor final = albedo × luz RGB. Escreve no material, sem alocar. */
+    function writeLitColor(i, slot) {
+        particleLightInto(lightInput, lightOut);
+        const j = i * 3;
+        slot.mesh.material.color.setRGB(
+            baseRGB[j] * lightOut.r,
+            baseRGB[j + 1] * lightOut.g,
+            baseRGB[j + 2] * lightOut.b,
+        );
+    }
+
+    function writeBaseColor(slot) {
+        slot.mesh.material.color.setRGB(baseScratch[0], baseScratch[1], baseScratch[2]);
     }
 
     /**
-     * Solta um punhado de lascas.
+     * Solta um punhado de estilhaços.
      *
-     * `blockType` é o caminho da quebra de bloco (a cor vem do catálogo). Para
-     * o golpe num bicho, passe `color` — e, se quiser um estouro mais junto que
-     * o de um bloco, `count`, `spread` e `speed` (0..1 na prática).
+     * `blockType` é o caminho da quebra de bloco (a cor base vem do catálogo).
+     * Para o golpe num bicho, passe `color` — e, se quiser um estouro mais junto
+     * que o de um bloco, `count`, `spread` e `speed` (0..1 na prática).
      *
      * As lascas miúdas de **cada batida** (antes da quebra) têm caminho próprio:
      * `spawnHitChips`, que nasce no ponto de contato do raycast e voa num cone
@@ -145,12 +275,31 @@ export function createBreakParticleSystem({
 
         const terrain = blockType === ID.GRAVEL && color == null ? getTerrainMaterial?.() : null;
         const fragment = terrain ? (gravelGeometry ??= gravelFragmentGeometry(geometry)) : geometry;
-        const material = terrain ?? materialFor(blockType, color);
         const total = Math.max(0, Math.min(Math.round(count), maxParticles - particles.length));
+        if (total === 0) return;
+        baseFromHex(color != null ? color : getBlockColor?.(blockType));
+        // O cascalho desenha com o material do terreno (a textura do atlas), que
+        // é compartilhado com os chunks: esse caminho não recebe luz própria.
+        const lit = lightEnabled && !terrain;
+        if (lit) {
+            // Quebra completa: o voxel acabou de virar ar e a propagação regional
+            // ainda não chegou — combina com as faces vizinhas expostas para os
+            // estilhaços não nascerem pretos num campo ensolarado.
+            if (blockType != null) {
+                brightestExposedLight(readLight, isSolidAt, Math.floor(x), Math.floor(y), Math.floor(z), sampleOut, sampleScratch);
+            } else {
+                readLight(x, y, z, sampleOut);
+            }
+            beginLightFrame();
+            lightInput.sky = sampleOut.sky;
+            lightInput.block = sampleOut.block;
+        }
         for (let i = 0; i < total; i++) {
-            const mesh = new THREE.Mesh(fragment, material);
+            const slot = acquireSlot(fragment, terrain);
+            const mesh = slot.mesh;
             const isBlock = blockType != null;
-            const velocity = new THREE.Vector3(
+            const velocity = slot.velocity;
+            velocity.set(
                 (Math.random() - 0.5) * 3 * speed,
                 (Math.random() * 3 + 1) * speed,
                 (Math.random() - 0.5) * 3 * speed,
@@ -186,12 +335,24 @@ export function createBreakParticleSystem({
                 );
             }
             scene.add(mesh);
-            particles.push({
-                mesh, velocity, isBlock, scale,
-                spin: isBlock ? (Math.random() - 0.5) * 10 : 0,
-                canBounce: remnant,
-                life: (remnant ? 2.8 : 0.6) + Math.random() * 0.4,
-            });
+            const index = particles.length;
+            particles.push(slot);
+            slot.isBlock = isBlock;
+            slot.scale = scale;
+            slot.spin = isBlock ? (Math.random() - 0.5) * 10 : 0;
+            slot.canBounce = remnant;
+            slot.life = (remnant ? 2.8 : 0.6) + Math.random() * 0.4;
+            slot.lit = lit;
+            storeBase(index);
+            if (lit) {
+                storeLight(index, mesh.position);
+                lightInput.x = mesh.position.x;
+                lightInput.y = mesh.position.y;
+                lightInput.z = mesh.position.z;
+                writeLitColor(index, slot);
+            } else if (slot.ownMaterial) {
+                writeBaseColor(slot);
+            }
         }
     }
 
@@ -203,12 +364,11 @@ export function createBreakParticleSystem({
      *   `offsetMin..offsetMax` adiante na `normal`, nunca presas no voxel;
      * - saem num cone curto em volta da normal, com gravidade e vida de
      *   180–320 ms — curvas naturais, sem poluir a mira;
-     * - a cor vem da paleta do tile da face atingida, multiplicada pela luz do
-     *   voxel vizinho (`light` = `{ sky, block }` normalizados), então lasca em
-     *   caverna escura é sombra e lasca sob tocha é quente;
-     * - mesmo pool, mesma geometria e materiais em cache por
-     *   (bloco, face, cor da paleta, luz quantizada): nada de material novo por
-     *   lasca, nada de Vector3/Matrix4 no laço de render.
+     * - a cor base vem da paleta do tile da face atingida, e a luz é amostrada
+     *   **exatamente nesse ponto de nascimento**, fora da face: a lasca já nasce
+     *   na sombra da caverna, no calor da tocha da parede ou no da tocha da mão;
+     * - `light` (`{ sky, block }`) substitui a amostragem quando o chamador não
+     *   injeta `readLight` — é como os testes e as ferramentas de inspeção usam.
      */
     function spawnHitChips({ point, nx = 0, ny = 1, nz = 0, type, strikes = 1, toolMatch = false, light = null }) {
         if (!enabled()) return 0;
@@ -221,13 +381,33 @@ export function createBreakParticleSystem({
         if (total === 0) return 0;
         const faceKind = ny > 0.5 ? 'top' : ny < -0.5 ? 'bottom' : 'side';
         const palette = chipPaletteFor(type, faceKind);
-        const [skyQ, blockQ] = quantizeLight(light);
         const faceLength = Math.max(1e-6, Math.hypot(nx, ny, nz));
         const fx = nx / faceLength, fy = ny / faceLength, fz = nz / faceLength;
+        // `sampled`: o jogo injetou `readLight`, então a luz é lida no ponto de
+        // nascimento e refeita a cada quadro. Sem ele, vale a luz que o chamador
+        // informou (testes e ferramentas de inspeção), pintada só no nascimento.
+        const sampled = lightEnabled;
+        const painted = sampled || Boolean(light);
+        if (sampled) {
+            beginLightFrame();
+        } else if (light) {
+            // Luz informada pelo chamador (testes e ferramentas de inspeção):
+            // céu neutro, sem tremor nem mão — pintada só no nascimento, já que
+            // não há `readLight` para reiluminar em voo.
+            lightInput.day = 1; lightInput.elevation = 1; lightInput.time = 0; lightInput.held = null;
+            sampleOut.sky = clamp01(Number(light.sky) || 0);
+            sampleOut.block = clamp01(Number(light.block) || 0);
+            lightInput.sky = sampleOut.sky;
+            lightInput.block = sampleOut.block;
+        }
         for (let i = 0; i < total; i++) {
             const colorIndex = (Math.random() * palette.length) | 0;
-            const material = chipMaterial(type, faceKind, colorIndex, skyQ, blockQ);
-            const mesh = new THREE.Mesh(geometry, material);
+            const base = palette[Math.min(colorIndex, palette.length - 1)];
+            baseScratch[0] = base[0] / 255;
+            baseScratch[1] = base[1] / 255;
+            baseScratch[2] = base[2] / 255;
+            const slot = acquireSlot(geometry, null);
+            const mesh = slot.mesh;
             // Jitter tangencial: a distância à face fica só com o offset na
             // normal (projetamos o sorteio fora do eixo da face).
             let jx = (Math.random() - 0.5) * 0.12;
@@ -239,7 +419,7 @@ export function createBreakParticleSystem({
             mesh.position.set(point.x + fx * offset + jx, point.y + fy * offset + jy, point.z + fz * offset + jz);
             // Cone curto em volta da normal + soquezinho para cima.
             const speed = (1.5 + Math.random() * 1.1) * plan.energy;
-            const velocity = new THREE.Vector3(
+            slot.velocity.set(
                 fx * speed + (Math.random() - 0.5) * tuning.coneSpread * speed,
                 fy * speed + (Math.random() - 0.5) * tuning.coneSpread * speed + tuning.lift,
                 fz * speed + (Math.random() - 0.5) * tuning.coneSpread * speed,
@@ -248,44 +428,32 @@ export function createBreakParticleSystem({
             mesh.scale.setScalar(scale);
             mesh.rotation.y = Math.random() * Math.PI;
             scene.add(mesh);
-            particles.push({
-                mesh, velocity, isBlock: true, scale,
-                spin: (Math.random() - 0.5) * 12,
-                canBounce: false,
-                life: tuning.lifeMin + Math.random() * (tuning.lifeMax - tuning.lifeMin),
-            });
+            const index = particles.length;
+            particles.push(slot);
+            slot.isBlock = true;
+            slot.scale = scale;
+            slot.spin = (Math.random() - 0.5) * 12;
+            slot.canBounce = false;
+            slot.life = tuning.lifeMin + Math.random() * (tuning.lifeMax - tuning.lifeMin);
+            slot.lit = sampled;
+            storeBase(index);
+            if (sampled) {
+                // Luz incidente exatamente na face atingida, do lado de fora.
+                readLight(mesh.position.x, mesh.position.y, mesh.position.z, sampleOut);
+                lightInput.sky = sampleOut.sky;
+                lightInput.block = sampleOut.block;
+            }
+            if (painted) {
+                storeLight(index, mesh.position);
+                lightInput.x = mesh.position.x;
+                lightInput.y = mesh.position.y;
+                lightInput.z = mesh.position.z;
+                writeLitColor(index, slot);
+            } else {
+                writeBaseColor(slot);
+            }
         }
         return total;
-    }
-
-    function quantizeLight(light) {
-        const steps = HIT_CHIP_TUNING.lightSteps;
-        if (!light) return [steps, 0];
-        return [
-            Math.round(Math.max(0, Math.min(1, light.sky)) * steps),
-            Math.round(Math.max(0, Math.min(1, light.block)) * steps),
-        ];
-    }
-
-    const chipMaterials = new Map();
-    const chipShadeScratch = { r: 1, g: 1, b: 1 };
-    function chipMaterial(type, faceKind, colorIndex, skyQ, blockQ) {
-        const key = `${type}|${faceKind}|${colorIndex}|${skyQ}|${blockQ}`;
-        const cached = chipMaterials.get(key);
-        if (cached) return cached;
-        const palette = chipPaletteFor(type, faceKind);
-        const base = palette[Math.min(colorIndex, palette.length - 1)];
-        crackShadeInto(skyQ / HIT_CHIP_TUNING.lightSteps, blockQ / HIT_CHIP_TUNING.lightSteps, chipShadeScratch);
-        // `setRGB` cru, como nos blocos em queda: a paleta do tile já é sRGB de
-        // arte e o shade entra por cima, sem conversão dupla de color space.
-        const material = new THREE.MeshBasicMaterial();
-        material.color.setRGB(
-            Math.min(1, (base[0] / 255) * chipShadeScratch.r),
-            Math.min(1, (base[1] / 255) * chipShadeScratch.g),
-            Math.min(1, (base[2] / 255) * chipShadeScratch.b),
-        );
-        chipMaterials.set(key, material);
-        return material;
     }
 
     // Avança cada eixo até a primeira face sólida. O passo do jogo é limitado a 0,05 s.
@@ -328,14 +496,40 @@ export function createBreakParticleSystem({
         }
     }
 
+    /**
+     * Reiluminação em voo: a cor final é refeita a cada quadro na posição atual
+     * do fragmento. A leitura dos oito cantos do voxel fica em cache e só repete
+     * quando ele muda de voxel ou vence o intervalo de reamostragem (para pegar
+     * luz que mudou sem ele se mover: tocha colocada, propagação depois da
+     * quebra). A tocha da mão entra pela distância exata, sempre.
+     */
+    function relight(i, slot, dt) {
+        const position = slot.mesh.position;
+        const vx = Math.floor(position.x), vy = Math.floor(position.y), vz = Math.floor(position.z);
+        sampleAge[i] += dt;
+        if (vx !== voxelX[i] || vy !== voxelY[i] || vz !== voxelZ[i]
+            || sampleAge[i] >= PARTICLE_LIGHT_TUNING.resampleInterval) {
+            readLight(position.x, position.y, position.z, sampleOut);
+            lightSky[i] = sampleOut.sky;
+            lightBlock[i] = sampleOut.block;
+            voxelX[i] = vx; voxelY[i] = vy; voxelZ[i] = vz;
+            sampleAge[i] = 0;
+        }
+        lightInput.sky = lightSky[i];
+        lightInput.block = lightBlock[i];
+        lightInput.x = position.x;
+        lightInput.y = position.y;
+        lightInput.z = position.z;
+        writeLitColor(i, slot);
+    }
+
     function update(dt) {
-        const scene = getScene();
+        if (particles.length > 0 && lightEnabled) beginLightFrame();
         for (let i = particles.length - 1; i >= 0; i--) {
             const particle = particles[i];
             particle.life -= dt;
             if (particle.life <= 0) {
-                scene?.remove(particle.mesh);
-                particles.splice(i, 1);
+                releaseSlot(i);
                 continue;
             }
 
@@ -348,19 +542,44 @@ export function createBreakParticleSystem({
             }
             if (particle.isBlock) moveFragment(particle, dt);
             else position.addScaledVector(particle.velocity, dt);
+            if (particle.lit) relight(i, particle, dt);
         }
     }
 
     function clear() {
-        const scene = getScene();
-        for (const particle of particles) scene?.remove(particle.mesh);
-        particles.length = 0;
+        for (let i = particles.length - 1; i >= 0; i--) releaseSlot(i);
+    }
+
+    /** Materiais representativos para o pré-aquecimento do jogo (o programa de
+     * shader é um só: todos os fragmentos são `MeshBasicMaterial`). */
+    function warmupMaterials() {
+        if (warmupSlots.length === 0) {
+            for (const hex of [getBlockColor?.(ID.STONE), 0xffffff]) {
+                const slot = acquireSlot(geometry, null);
+                baseFromHex(hex);
+                writeBaseColor(slot);
+                warmupSlots.push(slot);
+            }
+            // O aquecimento só precisa dos materiais (o programa é um só): as
+            // malhas voltam ao pool em vez de ficar reservadas.
+            for (const slot of warmupSlots) freeSlots.push(slot);
+        }
+        return warmupSlots.map(slot => slot.material);
     }
 
     return {
-        spawn, spawnHitChips, update, clear,
-        warmupMaterials: () => [materialFor(ID.STONE, null), materialFor(null, 0xffffff)],
+        spawn, spawnHitChips, update, clear, warmupMaterials,
         get count() { return particles.length; },
-        get chipMaterialCount() { return chipMaterials.size; },
+        /** Materiais criados desde o início: o teto é `maxParticles` (+ o
+         * pré-aquecimento) e em regime o número para de subir — nada de material
+         * novo por lasca ou por quadro. */
+        get materialCount() { return materialCount; },
+        /** Fragmentos livres no pool: prova de que a morte devolve ao reuso. */
+        get freeSlotCount() { return freeSlots.length; },
+        /** Cor base pura (albedo) do fragmento `i`, como os testes a leem. */
+        baseColorAt(i) {
+            const j = i * 3;
+            return { r: baseRGB[j], g: baseRGB[j + 1], b: baseRGB[j + 2] };
+        },
     };
 }
