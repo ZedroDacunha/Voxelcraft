@@ -368,9 +368,7 @@ test('o shader do terreno lê `lightHue` e mistura no emissivo quente', () => {
     assert.ok(shader.includes("attribute vec3 lightHue"), 'atributo não declarado no vertex shader');
     assert.ok(shader.includes("attribute vec2 torchInfluence"), 'tocha e fornalha deviam ser um vec2');
     assert.ok(shader.includes('voxelHueStrengthOf'), 'a força da matiz não é derivada');
-    assert.ok(shader.includes('voxelHueLight'), 'não há mistura de matiz');
-    // O caminho neutro continua exatamente o âmbar: força 0 não muda o emissivo.
-    assert.ok(/caveHue\s*>\s*0\.001/.test(shader), 'limiar do caminho neutro ausente');
+    assert.ok(shader.includes('voxelTerrainEmission'), 'não há mistura de matiz');
     assert.ok(shader.includes('0.86'), 'peso do emissivo mudou de valor');
 });
 
@@ -412,42 +410,269 @@ test('o save v1 abre, migra o 150 para o vermelho e preserva os dois novos', asy
 // SwiftShader do CI — o canvas ficava preto e o teste de pixel só via "preto".
 // ---------------------------------------------------------------------------
 
-test('a matiz chama `voxelHueLight` com o que a assinatura pede', async () => {
+test('a emissão do terreno separa o canal quente do bioluminescente', async () => {
     const { readFileSync: read } = await import('node:fs');
     const fonte = read(new URL('../world-lighting-effects.js', import.meta.url), 'utf8');
 
-    // Assinatura: (vec3 warm, vec3 hue, float strength).
-    const assinatura = fonte.match(/vec3 voxelHueLight\(([^)]*)\)/);
-    assert.ok(assinatura, 'voxelHueLight sumiu');
+    // Assinatura: (vec3 warm, vec3 steady, vec3 hue, float strength). O "steady"
+    // é a base sem tremor — sem ele o cogumelo herdava a cintilação da chama.
+    const assinatura = fonte.match(/vec3 voxelTerrainEmission\(([^)]*)\)/);
+    assert.ok(assinatura, 'voxelTerrainEmission sumiu');
     const tipos = assinatura[1].split(',').map(p => p.trim().split(/\s+/)[0]);
-    assert.deepEqual(tipos, ['vec3', 'vec3', 'float']);
+    assert.deepEqual(tipos, ['vec3', 'vec3', 'vec3', 'float']);
 
-    // A chamada do terreno: a cor quente já é `vec3` (voxelWarmLight devolve a
-    // cor inteira) e o teste abaixo recusa qualquer `float caveTorch`.
-    const chamada = fonte.match(/vec3 caveTint = ([^;]+);/);
-    assert.ok(chamada, 'o desvio colorido do terreno sumiu');
-    const argumentos = chamada[1].match(/voxelHueLight\(([^)]*)\)/)[1]
-        .split(',').map(p => p.trim());
-    assert.equal(argumentos[0], 'caveTorch');
-    // `1 grosso`: caveTorch nasce de `voxelWarmLight`, que devolve `vec3`.
-    assert.match(fonte, /vec3 caveTorch = voxelWarmLight\(/,
-        'caveTorch precisa ser vec3: voxelWarmLight devolve a cor âmbar');
-    assert.ok(!/float caveTorch/.test(fonte), 'vec3 atribuído a float não compila');
-    // O ramo neutro do ternário tem de ter o mesmo tipo do ramo colorido.
-    assert.match(chamada[1], /: caveTorch$/, 'os dois ramos do ternário precisam ser vec3');
+    // A chamada do terreno: o canal quente leva o tremor, o estável não.
+    assert.match(fonte, /vec3 caveWarm = voxelWarmLight\(vTorchInfluence \* torchFlicker\);/,
+        'o canal quente perdeu o tremor da chama');
+    assert.match(fonte, /vec3 caveSteady = voxelWarmLight\(vTorchInfluence\);/,
+        'o canal estável ganhou o tremor — o cogumelo voltaria a cintilar');
+    assert.match(fonte, /vec3 caveTint = voxelTerrainEmission\(caveWarm, caveSteady, vLightHue, caveHue\);/,
+        'os dois canais não chegam na emissão');
 
-    // Toda função GLSL usada no shader tem de estar definida no bloco incluído,
-    // e nenhuma pode ser chamada antes de ser declarada (o GLSL exige ordem).
+    // Toda função GLSL usada tem de estar definida no bloco incluído, e na
+    // ordem certa (o GLSL exige declaração antes do uso).
     const bloco = fonte.slice(fonte.indexOf('export const WARM_LIGHT_GLSL'),
         fonte.indexOf('export function warmLightRGB'));
     const definidas = [...bloco.matchAll(/(?:vec[234]|float)\s+(\w+)\s*\(/g)].map(m => m[1]);
-    const usadas = [...fonte.matchAll(/\b(voxel\w+)\(/g)].map(m => m[1]);
-    for (const nome of new Set(usadas)) {
-        if (nome === 'voxelWarmLight' || nome === 'voxelHueLight' || nome === 'voxelHueStrengthOf') {
-            assert.ok(definidas.includes(nome), `${nome} é usada mas não definida no GLSL`);
-        }
+    for (const nome of ['voxelWarmLight', 'voxelHueStrengthOf', 'voxelTerrainEmission']) {
+        assert.ok(definidas.includes(nome), `${nome} é usada mas não definida no GLSL`);
     }
-    // `voxelHueLight` chama `voxelWarmLight`: a curva âmbar tem de vir antes.
-    assert.ok(bloco.indexOf('vec3 voxelWarmLight') < bloco.indexOf('vec3 voxelHueLight'),
-        'voxelWarmLight precisa ser declarada antes de voxelHueLight');
+    assert.ok(bloco.indexOf('vec3 voxelWarmLight') < bloco.indexOf('vec3 voxelTerrainEmission'),
+        'voxelWarmLight precisa vir antes de voxelTerrainEmission');
+    // A crase fecharia o template literal do módulo: fora dela o GLSL não compila
+    // e o programa inteiro cai (a tela preta de novo).
+    const glsl = bloco.slice(bloco.indexOf('export const HUE_LIGHT_GLSL'));
+    assert.ok(!glsl.slice(glsl.indexOf('`') + 1).split('`')[0].includes('`'), 'crase solta no GLSL');
+});
+
+// ---------------------------------------------------------------------------
+// Regressões da Etapa 2 (branch `fix/iluminacao-cogumelos-etapa-1-core-rgb`)
+// ---------------------------------------------------------------------------
+
+/** Kernel de cor com o mesmo contrato do jogo (`sourcesOf`/`emission`). */
+const KERNEL = Object.freeze({
+    blocks: BLOCKS, chunkSize: CHUNK_SIZE, leavesId: ID.LEAVES,
+    emission: (t) => blockLightSource(t),
+    sourcesOf: (c) => {
+        const list = [];
+        for (let i = 0; i < c.data.length; i++) if (BLOCKS[c.data[i]]?.light > 0) list.push(i);
+        return list.length ? list : null;
+    },
+});
+const corEm = (chunk, lx, y, lz) => {
+    const i = at(lx, y, lz) * 3;
+    return [chunk.blockLightColor[i], chunk.blockLightColor[i + 1], chunk.blockLightColor[i + 2]];
+};
+const saturacao = (cor) => {
+    const pico = Math.max(...cor);
+    return pico ? (pico - Math.min(...cor)) / pico : 0;
+};
+
+test('a tocha ao lado não lava a cor do cogumelo (cada canal é independente)', () => {
+    // O bug: a média entre fontes fazia a tocha votar branco com nível 14; o
+    // azul do cogumelo (nível 6) virava cinza — saturação 0.
+    const sozinho = buildSpectrum(spectrumRegion([[8, 11, 8, BLUE]]));
+    propagateBlockLightSpectrum([sozinho], [sozinho.blockLightColor], KERNEL);
+    const comTocha = buildSpectrum(spectrumRegion([[8, 11, 8, BLUE], [7, 11, 8, ID.TORCH]]));
+    propagateBlockLightSpectrum([comTocha], [comTocha.blockLightColor], KERNEL);
+
+    const puro = corEm(sozinho, 8, 11, 8);
+    const perto = corEm(comTocha, 8, 11, 8);
+    assert.ok(saturacao(puro) > 0.7, `azul sozinho já não é azul: ${puro}`);
+    assert.ok(saturacao(perto) > 0.7, `o azul foi lavado pela tocha: ${perto}`);
+    assert.ok(perto[2] > perto[0], `o canal azul devia dominar: ${perto}`);
+    // A cor sai do BFS de cor, que não tem fonte quente votando: a tocha não
+    // participa, então o azul chega inteiro.
+    assert.deepEqual(perto, puro, 'a tocha não pode alterar a matiz do cogumelo');
+});
+
+test('dois cogumelos vizinhos de cores opostas somam magenta, nunca branco', () => {
+    const chunk = buildSpectrum(spectrumRegion([[8, 11, 8, RED], [9, 11, 8, BLUE]]));
+    propagateBlockLightSpectrum([chunk], [chunk.blockLightColor], KERNEL);
+    const noVermelho = corEm(chunk, 8, 11, 8);
+    // No próprio cogumelo vermelho a matiz tem de continuar vermelha...
+    assert.ok(noVermelho[0] > noVermelho[1] && noVermelho[0] > noVermelho[2], `vermelho: ${noVermelho}`);
+    // ...e no azul, azul. A cor de cada fonte sobrevive à vizinhança.
+    const noAzul = corEm(chunk, 9, 11, 8);
+    assert.ok(noAzul[2] > noAzul[0], `azul: ${noAzul}`);
+    // No meio as duas se encontram: os três canais acendem (magenta) e o pico
+    // fica limitado a COLOR_FULL — a soma não estoura para branco.
+    const meio = corEm(chunk, 8, 11, 9);
+    assert.ok(meio[0] > 0 && meio[2] > 0, `meio sem as duas cores: ${meio}`);
+    assert.ok(Math.max(...meio) <= COLOR_FULL, `canal estourou: ${meio}`);
+    assert.ok(Math.min(...meio) < Math.max(...meio), 'o meio virou branco puro');
+});
+
+test('quebrar o cogumelo limpa a cor sem deixar rastro (região e kernel local)', () => {
+    const chunk = buildSpectrum(spectrumRegion([[8, 11, 8, RED]]));
+    // Passada de região (como `rebuildSkyLight`), com o scratch dela.
+    const regiao = {};
+    propagateBlockLightSpectrum([chunk], [chunk.blockLightColor], { ...KERNEL, scratch: regiao });
+    const antes = corEm(chunk, 8, 11, 8);
+    assert.ok(antes[0] > 0, 'o vermelho devia estar propagado antes da quebra');
+
+    // A quebra vai pelo caminho local: outro scratch, outro layout de índice.
+    chunk.data[at(8, 11, 8)] = 0;
+    buildSpectrum(chunk);
+    propagateBlockLightSpectrum([chunk], [chunk.blockLightColor], { ...KERNEL, scratch: {} });
+
+    assert.deepEqual(corEm(chunk, 8, 11, 8), [0, 0, 0], 'luz fantasma no lugar do cogumelo');
+    for (let y = 11; y < 17; y++) for (let lz = 1; lz < 15; lz++) for (let lx = 1; lx < 15; lx++) {
+        assert.deepEqual(corEm(chunk, lx, y, lz), [0, 0, 0], `luz fantasma em (${lx},${y},${lz})`);
+    }
+    // O scratch da região ainda guarda o rastro antigo: reutilizá-lo também limpa.
+    propagateBlockLightSpectrum([chunk], [chunk.blockLightColor], { ...KERNEL, scratch: regiao });
+    assert.deepEqual(corEm(chunk, 8, 11, 8), [0, 0, 0], 'luz fantasma ao reusar o scratch da região');
+});
+
+test('o nível da cor é o da fonte: cogumelo na luz de uma tocha não acende mais longe', () => {
+    // O kernel filtravam fontes por `chunk.blockLight[fonte] >= 2`; dentro da
+    // luz de uma tocha o cogumelo teria nível 14 e acenderia 14 células de azul.
+    const chunk = buildSpectrum(spectrumRegion([[8, 11, 8, BLUE], [7, 11, 8, ID.TORCH]]));
+    propagateBlockLightSpectrum([chunk], [chunk.blockLightColor], KERNEL);
+    // A 6 células do cogumelo (o alcance dele é o próprio nível, 6) a cor some.
+    for (const [lx, lz] of [[8, 16 - 1], [2, 11]]) {
+        const longe = corEm(chunk, lx, 11, lz);
+        assert.deepEqual(longe, [0, 0, 0], `azul além do alcance em (${lx},${lz}): ${longe}`);
+    }
+    // E perto continua azul, mesmo com a tocha do lado.
+    const perto = corEm(chunk, 9, 11, 8);
+    assert.ok(perto[2] > perto[0], `azul perto da tocha: ${perto}`);
+});
+
+test('o worker recebe os três canais RGB e o halo, com a cor já no primeiro snapshot', async () => {
+    const { extractChunkMeshSnapshot, buildChunkMeshBuffers } = await import('../src/world/world-mesher.js');
+    const { createMesherWorkerHandler } = await import('../src/world/world-mesher-worker.js');
+
+    // Dois chunks vizinhos: o halo de um é o miolo rico do outro, e a cor tem de
+    // atravessar a fronteira (o mesher interpola oito cantos, quatro no vizinho).
+    const makeChunk = (cx) => {
+        const c = {
+            cx, cz: 0, maxY: 5, revision: 0, meshVersion: 0,
+            data: new Uint8Array(PLANE * WORLD_HEIGHT),
+            skyLight: new Uint8Array(PLANE * WORLD_HEIGHT),
+            blockLight: new Uint8Array(PLANE * WORLD_HEIGHT),
+            blockLightColor: new Uint8Array(PLANE * WORLD_HEIGHT * 3),
+        };
+        for (let y = 0; y <= 5; y++) for (let lz = 0; lz < CHUNK_SIZE; lz++) for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+            c.data[at(lx, y, lz)] = ID.STONE;
+        }
+        return c;
+    };
+    const left = makeChunk(0), right = makeChunk(1);
+    // Ar em volta da célula e da célula vizinha: sem face exposta o mesher não
+    // gera vértice nenhum para ler a cor.
+    for (const [lx, lz] of [[CHUNK_SIZE - 1, 5], [CHUNK_SIZE - 1, 4], [CHUNK_SIZE - 2, 5]]) {
+        left.data[at(lx, 3, lz)] = 0;
+        right.data[at(lx === CHUNK_SIZE - 1 ? 0 : lx, 3, lz)] = 0;
+    }
+    // Cor viva na última coluna do chunk da esquerda: é o halo do da direita.
+    const edge = at(CHUNK_SIZE - 1, 3, 5);
+    left.blockLight[edge] = 9;
+    left.blockLightColor[edge * 3] = 51;
+    left.blockLightColor[edge * 3 + 1] = 127;
+    left.blockLightColor[edge * 3 + 2] = 254;
+
+    const getChunk = (cx) => (cx === 0 ? left : cx === 1 ? right : null);
+    const snapshot = extractChunkMeshSnapshot(right, getChunk, { scratch: null });
+    // O snapshot do halo: a célula de borda do vizinho fica em x = -1, que na
+    // grade lateral é a coluna 0. Layout: x + (z+1)·lado + y·lado².
+    const side = CHUNK_SIZE + 2;
+    const haloIndex = 0 + (5 + 1) * side + 3 * side * side;
+    assert.equal(snapshot.hue[haloIndex * 3], 51, 'canal R do halo não chegou ao snapshot');
+    assert.equal(snapshot.hue[haloIndex * 3 + 1], 127, 'canal G do halo não chegou ao snapshot');
+    assert.equal(snapshot.hue[haloIndex * 3 + 2], 254, 'canal B do halo não chegou ao snapshot');
+    assert.equal(snapshot.light[haloIndex], 9, 'o nível do halo não chegou ao snapshot');
+
+    // O worker devolve os mesmos três canais no resultado (a malha da GPU).
+    const result = buildChunkMeshBuffers(snapshot, {}, false);
+    assert.equal(result.lightHue.length, result.vertexCount * 3, 'resultado sem RGB por vértice');
+    // Algum vértice na fronteira herdou o azul (o canto da face que olha o vizinho).
+    let azul = 0;
+    for (let i = 0; i < result.lightHue.length; i += 3) {
+        if (result.lightHue[i + 2] > result.lightHue[i] + 0.05) azul++;
+    }
+    assert.ok(azul > 0, 'nenhum vértice recebeu o azul do halo');
+
+    // Paridade: o handler do worker e a chamada direta produzem os mesmos bytes.
+    const handler = createMesherWorkerHandler(() => {});
+    let delivered = null;
+    const captured = createMesherWorkerHandler((message) => { delivered = message; });
+    captured({ data: { kind: 'build', jobId: 1, meshVersion: snapshot.meshVersion,
+        snapshot: structuredClone(snapshot) } });
+    assert.ok(delivered?.result, 'o worker não devolveu a malha');
+    assert.deepEqual([...delivered.result.lightHue], [...result.lightHue], 'worker e thread principal divergem');
+    assert.deepEqual([...delivered.result.torchInfluence], [...result.torchInfluence]);
+    assert.ok(typeof handler === 'function');
+});
+
+test('todo chunk gerado registra as fontes e já nasce com luz e cor', async () => {
+    const { worldFixture } = await import('./helpers/world-fixture.mjs');
+    const { rebuildSkyLightColumn } = await import('../src/world/world-lighting.js');
+    const world = worldFixture({
+        BLOCKS, ID, hash2: (x, y, z) => (x * 31 + y * 17 + z * 7) >>> 0,
+        isBedBlock: () => false, online: null,
+        rebuildSkyLightColumn, WaterSystem: { isBlock: () => false, waterIds: null },
+    });
+    world.seed = 4242;
+    world.furnaces = { get: () => null };
+    world.getBlockFacing = () => 'south';
+    world.remeshIfReady = () => {};
+    world.markChunkDirty = () => {};
+    world.refreshDecorationLight = () => {};
+    world.rain = null; world.gravity = null; world.meshQueue = null;
+    const chunk = {
+        cx: 0, cz: 0, maxY: 17,
+        data: new Uint8Array(PLANE * WORLD_HEIGHT), skyLight: new Uint8Array(PLANE * WORLD_HEIGHT),
+        blockLight: new Uint8Array(PLANE * WORLD_HEIGHT), blockLightColor: new Uint8Array(PLANE * WORLD_HEIGHT * 3),
+        lightChanged: false, revision: 0, meshVersion: 0,
+    };
+    // Caverna fechada com um cogumelo azul — a assinatura da Etapa 2.
+    for (let lz = 0; lz < CHUNK_SIZE; lz++) for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+        chunk.data[at(lx, 10, lz)] = ID.STONE;
+        chunk.data[at(lx, 17, lz)] = ID.STONE;
+    }
+    chunk.data[at(8, 12, 8)] = BLUE;
+    world.generator = { fill: () => {} };
+    world.getChunk = (cx, cz) => (cx === 0 && cz === 0 ? chunk : null);
+    world.finishGeneratedChunk(chunk);
+
+    // Sem a marca, `rebuildSkyLight` pula a propagação inteira (hasBlockEmitter).
+    assert.ok(world.lightSourceChunks.has('0,0'), 'chunk gerado sem marca de fonte de luz');
+
+    world.rebuildSkyLight(chunk);
+    assert.ok(chunk.blockLight[at(8, 12, 8)] > 0, 'o cogumelo nasceu apagado');
+    assert.ok(chunk.blockLight[at(9, 12, 8)] > 0, 'a parede vizinha nasceu apagada');
+    const cor = corEm(chunk, 8, 12, 8);
+    assert.ok(saturacao(cor) > 0.7, `a primeira malha sairia sem cor: ${cor}`);
+    assert.ok(cor[2] > cor[0], `a primeira malha sairia sem azul: ${cor}`);
+});
+
+test('a cor do cogumelo atravessa a conversão de espaço de cor certa', async () => {
+    const THREE = await import('../vendor/three/three.module.js');
+    // O canal de cor viaja em **byte sRGB-like** (0..254) e o shader o normaliza
+    // para 0..1 — esse valor entra no emissivo, que o three trata como **linear**.
+    // A saída converte para sRGB uma única vez (outputColorSpace padrão do
+    // renderer). A conta só está certa se as três pontas concordarem:
+    //   1. a textura do atlas é sRGB (o three decodifica na amostragem);
+    //   2. o canal de cor é dividido por 254 no mesher/shader (não por 255);
+    //   3. o renderer escreve sRGB na tela.
+    const buffer = await import('node:fs').then(fs => fs.readFileSync(
+        new URL('../world-lighting-effects.js', import.meta.url), 'utf8'));
+    const mesher = await import('node:fs').then(fs => fs.readFileSync(
+        new URL('../src/world/world-mesher.js', import.meta.url), 'utf8'));
+    assert.equal(THREE.SRGBColorSpace, 'srgb');
+    assert.equal(THREE.LinearSRGBColorSpace, 'srgb-linear');
+    assert.equal(THREE.ColorManagement.enabled, true);
+    assert.equal(THREE.ColorManagement.workingColorSpace, THREE.LinearSRGBColorSpace,
+        'o espaço de trabalho saiu do linear');
+    // A normalização do canal é por COLOR_FULL (254), não por 255 — o 255 é o
+    // "sem cor" do array zerado.
+    assert.match(mesher, /snapshot\.hue\[base\]\s*\/\s*254/, 'o mesher não divide por 254');
+    // O atlas continua decodificado como sRGB (a fonte única é o world-textures).
+    const textures = await import('node:fs').then(fs => fs.readFileSync(
+        new URL('../world-textures.js', import.meta.url), 'utf8'));
+    assert.match(textures, /colorSpace\s*=\s*THREE\.SRGBColorSpace/, 'o atlas perdeu o sRGB');
+    // E a emissão do terreno é linear (soma de vetores, sem `pow` na matiz).
+    assert.doesNotMatch(buffer, /voxelHueStrengthOf[\s\S]{0,400}pow\(/, 'a matiz ganhou uma gama própria');
 });

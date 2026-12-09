@@ -111,16 +111,30 @@ export function rebuildLocalBlockLight({ x, y, z, read, emission, attenuation, w
 // tocha (e a fornalha, e a lanterna) continuem idênticas — mesma propagação,
 // mesmo alcance, mesmo custo.
 //
-// A **cor** viaja em paralelo, num Float32Array de três canais por célula
-// (0..254, a escala do catálogo `LIGHT_SPECTRA` multiplicada por 254). A regra é
-// uma só: cada célula recebe a média ponderada pela **intensidade** das fontes
-// que a alcançam. Um cogumelo vermelho a 4 células vota o nível 4; um azul a 2
-// células vota o nível 6 — o matiz no meio é o magenta suave, nunca o branco,
-// porque a média normalizada pelo pico preserva a cor (não soma canais).
+// A **cor** viaja em paralelo, num Uint8Array de três canais por célula
+// (0..254, a escala do catálogo `LIGHT_SPECTRA` multiplicada por 254).
 //
-// Fonte quente (tocha, fornalha, lanterna) vota branco: o shader aplica a curva
-// âmbar onde o nível é quente, exatamente como antes. Uma célula iluminada só
-// por tocha fica com o branco e o caminho antigo é reproduzido byte a byte.
+// ## Cada canal é independente (e é isso que mantém o azul azul)
+//
+// A primeira versão somava as cores das fontes vizinhas numa média só. Parecia
+// certo — vermelho + azul = magenta — mas bastava uma **tocha** por perto para o
+// azul do cogumelo sumir: a tocha vota branco (254,254,254) com nível 14 e o
+// cogumelo vota (51,127,254) com nível 6, então a média dava (197,197,197) e a
+// saturação caía para **zero**. O azul virava cinza do lado de uma tocha.
+//
+// A regra agora é por canal, como a luz de verdade: cada fonte espalha cada
+// componente do seu espectro com a **própria** intensidade, e a célula guarda o
+// maior valor que **aquele** canal recebeu — não a média entre fontes. Um canal
+// que a fonte não emite (o vermelho de um cogumelo azul é 51, não 0) nunca é
+// reforçado; um canal que ela emite muito (o azul, 254) é. A tocha reforça os
+// três por igual, então os três sobem juntos e a matiz que estava embaixo
+// continua embaixo: a cor nunca é lavada, e tocha + tocha continua dando o mesmo
+// âmbar de uma tocha só (o shader aplica a curva quente onde a cor é neutra).
+//
+// Como cada canal vira um máximo independente, uma cor só pode ser **reforçada**
+// por uma fonte mais forte — nunca apagada por ela. É o que garante que o azul do
+// cogumelo sobreviva ao lado de uma tocha de nível 14 e que o vermelho e o azul
+// de dois cogumelos vizinhos cheguem juntos como magenta.
 //
 // Custo: uma passada linear por célula da região (as fontes) mais um BFS pelos
 // mesmos buckets do nível. Não há segunda reconstrução do nível nem alocação por
@@ -156,18 +170,27 @@ export function propagateBlockLightSpectrum(region, colorOut, options = {}) {
     const rows = Math.ceil(chunks / columns);
     const cells = chunks * volume;
     const scratch = options.scratch ?? {};
-    if (!scratch.acc || scratch.acc.length < cells * 3) scratch.acc = new Float32Array(cells * 3);
-    if (!scratch.weight || scratch.weight.length < cells) scratch.weight = new Float32Array(cells);
+    // Um acumulador por canal: três máximos independentes, nunca uma média
+    // entre fontes (ver o cabeçalho da seção).
+    if (!scratch.acc || scratch.acc.length < cells * 3) scratch.acc = new Uint8Array(cells * 3);
     if (!scratch.mark || scratch.mark.length < cells) scratch.mark = new Uint32Array(cells);
-    const acc = scratch.acc, weight = scratch.weight, mark = scratch.mark;
+    if (!scratch.spread || scratch.spread.length < cells) scratch.spread = new Uint8Array(cells);
+    const acc = scratch.acc, mark = scratch.mark, spreadLevel = scratch.spread;
     const stamp = (scratch.stamp = ((scratch.stamp ?? 0) + 1) >>> 0) || 1;
-    const buckets = scratch.buckets?.length === 16 ? scratch.buckets : (scratch.buckets = Array.from({ length: 16 }, () => []));
-    for (let i = 0; i < 16; i++) buckets[i].length = 0;
     const touched = scratch.touched ??= [];
     touched.length = 0;
-    // Limpa só as células que a passada anterior pintou (o resto já está zerado).
-    const previous = scratch.painted;
-    if (previous) {
+
+    // Limpeza do rastro da passada anterior. O rastro (`painted`) só vale para
+    // **estes mesmos** buffers: a passada de região e a da edição local usam
+    // scratch diferentes, e o `painted` de um índice de região não quer dizer
+    // nada em outro layout. Quando os buffers não são os mesmos, cai no
+    // `fill` — que é linear, barato (alguns MB) e garante zero luz fantasma.
+    const previous = scratch.painted, previousOut = scratch.paintedOut;
+    let sameBuffers = Boolean(previous && previousOut && previousOut.length === chunks);
+    if (sameBuffers) {
+        for (let i = 0; i < chunks; i++) if (previousOut[i] !== colorOut[i]) { sameBuffers = false; break; }
+    }
+    if (sameBuffers) {
         for (let cursor = 0; cursor < previous.length; cursor++) {
             const cell = previous[cursor];
             const chunkIndex = Math.floor(cell / volume), local = cell - chunkIndex * volume;
@@ -175,113 +198,116 @@ export function propagateBlockLightSpectrum(region, colorOut, options = {}) {
             if (!out) continue;
             out[local * 3] = 0; out[local * 3 + 1] = 0; out[local * 3 + 2] = 0;
         }
+    } else {
+        for (let i = 0; i < chunks; i++) colorOut[i]?.fill(0);
     }
     const touch = (cell) => {
         if (mark[cell] === stamp) return false;
         mark[cell] = stamp;
         acc[cell * 3] = 0; acc[cell * 3 + 1] = 0; acc[cell * 3 + 2] = 0;
-        weight[cell] = 0;
+        spreadLevel[cell] = 0;
         touched.push(cell);
         return true;
     };
 
+    // Só fonte **colorida** semeia. A tocha, a fornalha e a lanterna ficam fora:
+    // a luz delas é o canal escalar (o `blockLight` e a curva quente do shader).
+    // Era exatamente aqui que o azul morria — a tocha votava branco com nível 14
+    // e a média com o cogumelo (nível 6) dava cinza.
+    const buckets = scratch.buckets?.length === 16 ? scratch.buckets : (scratch.buckets = Array.from({ length: 16 }, () => []));
+    for (let i = 0; i < 16; i++) buckets[i].length = 0;
     let colored = 0;
     for (let chunkIndex = 0; chunkIndex < chunks; chunkIndex++) {
         const chunk = region[chunkIndex], offset = chunkIndex * volume;
         const list = options.sourcesOf ? options.sourcesOf(chunk) : null;
         if (!list || !list.length) continue;
         for (let cursor = 0; cursor < list.length; cursor++) {
-            const i = list[cursor], level = chunk.blockLight[i];
-            if (level < 2) continue;
+            const i = list[cursor];
             const source = options.emission(chunk.data[i], chunk, i);
-            if (!source || !(source.light > 0)) continue;
-            const cell = offset + i, sw = source.light;
+            if (!source || !(source.light > 0) || !source.spectrum) continue;
+            // O alcance da **cor** é o da própria fonte (o nível de emissão do
+            // cogumelo), não o nível que a célula tem: um cogumelo dentro da luz
+            // de uma tocha continua acendendo só 6 células de azul.
+            const level = Math.min(15, Math.max(2, source.light | 0));
+            const cell = offset + i;
             touch(cell);
-            acc[cell * 3] += source.rgb[0] * sw;
-            acc[cell * 3 + 1] += source.rgb[1] * sw;
-            acc[cell * 3 + 2] += source.rgb[2] * sw;
-            weight[cell] += sw;
-            if (source.spectrum) colored++;
+            for (let c = 0; c < 3; c++) if (source.rgb[c] > acc[cell * 3 + c]) acc[cell * 3 + c] = source.rgb[c];
             buckets[level].push(cell);
+            colored++;
         }
     }
     if (!colored) {
-        scratch.painted = touched.slice();
+        scratch.painted = null; scratch.paintedOut = null;
         return 0;
     }
 
     const chunkOf = (cell) => Math.floor(cell / volume);
     const localOf = (cell) => cell - chunkOf(cell) * volume;
     const neighbors = scratch.neighbors ??= [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
-    const spread = (cell, level) => {
-        const chunkIndex = chunkOf(cell), local = localOf(cell);
-        const lx = local % chunkSize;
-        const y = Math.floor(local / (chunkSize * chunkSize));
-        const lz = Math.floor(local / chunkSize) % chunkSize;
-        const cx = chunkIndex % columns, cz = Math.floor(chunkIndex / columns);
-        const aw = weight[cell];
-        if (!(aw > 0)) return;
-        const r = acc[cell * 3] / aw, g = acc[cell * 3 + 1] / aw, b = acc[cell * 3 + 2] / aw;
-        for (let d = 0; d < 6; d++) {
-            const step = neighbors[d];
-            const ny = y + step[1];
-            if (ny < 0 || ny >= height) continue;
-            let nx = lx + step[0], nz = lz + step[2], ncx = cx, ncz = cz;
-            if (nx < 0) { ncx--; nx += chunkSize; } else if (nx >= chunkSize) { ncx++; nx -= chunkSize; }
-            if (nz < 0) { ncz--; nz += chunkSize; } else if (nz >= chunkSize) { ncz++; nz -= chunkSize; }
-            if (ncx < 0 || ncx >= columns || ncz < 0 || ncz >= rows) continue;
-            const targetChunk = ncz * columns + ncx;
-            if (targetChunk >= chunks) continue;
-            const target = region[targetChunk];
-            const targetLocal = nx + nz * chunkSize + ny * chunkSize * chunkSize;
-            const type = target.data[targetLocal];
-            const block = options.blocks?.[type];
-            const isLeaf = type === options.leavesId;
-            const isWater = options.waterIds ? !!options.waterIds[type] : false;
-            if (type !== 0 && block?.solid !== false && !isLeaf && !isWater) continue;
-            const incoming = level - (isLeaf || isWater ? 2 : 1);
-            if (incoming < 2) continue;
-            if (target.blockLight[targetLocal] < 2) continue;
-            const targetCell = targetChunk * volume + targetLocal;
-            const fresh = touch(targetCell);
-            acc[targetCell * 3] += r * incoming;
-            acc[targetCell * 3 + 1] += g * incoming;
-            acc[targetCell * 3 + 2] += b * incoming;
-            weight[targetCell] += incoming;
-            // Entra na fila do próprio nível na primeira vez que é alcançada.
-            if (fresh) buckets[incoming].push(targetCell);
-        }
-    };
     for (let level = 15; level > 1; level--) {
         const queue = buckets[level];
         for (let cursor = 0; cursor < queue.length; cursor++) {
             const cell = queue[cursor];
+            // Uma célula só espalha uma vez por nível (ou por um nível maior).
+            if (spreadLevel[cell] >= level) continue;
             const chunkIndex = chunkOf(cell), local = localOf(cell);
-            if (region[chunkIndex].blockLight[local] !== level) continue;
-            spread(cell, level);
+            // A cor só existe onde há luz: se o nível da célula não alcança o
+            // dela, ela não repassa (mesma regra do canal escalar).
+            if (chunkIndex >= chunks || region[chunkIndex].blockLight[local] < 2) continue;
+            spreadLevel[cell] = level;
+            const lx = local % chunkSize;
+            const y = Math.floor(local / (chunkSize * chunkSize));
+            const lz = Math.floor(local / chunkSize) % chunkSize;
+            const cx = chunkIndex % columns, cz = Math.floor(chunkIndex / columns);
+            for (let d = 0; d < 6; d++) {
+                const step = neighbors[d];
+                const ny = y + step[1];
+                if (ny < 0 || ny >= height) continue;
+                let nx = lx + step[0], nz = lz + step[2], ncx = cx, ncz = cz;
+                if (nx < 0) { ncx--; nx += chunkSize; } else if (nx >= chunkSize) { ncx++; nx -= chunkSize; }
+                if (nz < 0) { ncz--; nz += chunkSize; } else if (nz >= chunkSize) { ncz++; nz -= chunkSize; }
+                if (ncx < 0 || ncx >= columns || ncz < 0 || ncz >= rows) continue;
+                const targetChunk = ncz * columns + ncx;
+                if (targetChunk >= chunks) continue;
+                const target = region[targetChunk];
+                const targetLocal = nx + nz * chunkSize + ny * chunkSize * chunkSize;
+                const type = target.data[targetLocal];
+                const block = options.blocks?.[type];
+                const isLeaf = type === options.leavesId;
+                const isWater = options.waterIds ? !!options.waterIds[type] : false;
+                if (type !== 0 && block?.solid !== false && !isLeaf && !isWater) continue;
+                const incoming = level - (isLeaf || isWater ? 2 : 1);
+                if (incoming < 2) continue;
+                // A cor chega proporcional ao nível com que chega — a mesma
+                // atenuação do canal escalar, canal a canal.
+                const targetCell = targetChunk * volume + targetLocal;
+                if (target.blockLight[targetLocal] < incoming) continue;
+                touch(targetCell);
+                const ratio = incoming / level;
+                for (let c = 0; c < 3; c++) {
+                    const value = acc[cell * 3 + c] * ratio;
+                    if (value > acc[targetCell * 3 + c]) acc[targetCell * 3 + c] = value;
+                }
+                buckets[incoming].push(targetCell);
+            }
         }
     }
 
-    // Normaliza as células alcançadas: média ponderada, pico limitado a 254
-    // (nunca branco). O 255 do array zerado fica reservado como "sem cor".
-    let peakAll = 0;
+    // Grava o maior de cada canal, limitado a 254 (o 255 do array zerado fica
+    // reservado como "sem cor"). Sem divisão por peso: cada canal é o pico que
+    // aquela célula recebeu, então uma fonte nunca apaga o canal de outra.
     for (let cursor = 0; cursor < touched.length; cursor++) {
-        const cell = touched[cursor], w = weight[cell];
-        if (!(w > 0)) continue;
-        const peak = Math.max(acc[cell * 3], acc[cell * 3 + 1], acc[cell * 3 + 2]) / w;
-        if (peak > peakAll) peakAll = peak;
-    }
-    const scale = peakAll > 254 ? 254 / peakAll : 1;
-    for (let cursor = 0; cursor < touched.length; cursor++) {
-        const cell = touched[cursor], w = weight[cell];
-        if (!(w > 0)) continue;
+        const cell = touched[cursor];
+        const r = acc[cell * 3], g = acc[cell * 3 + 1], b = acc[cell * 3 + 2];
+        if (!(r > 0) && !(g > 0) && !(b > 0)) continue;
         const chunkIndex = chunkOf(cell), local = localOf(cell);
         const out = colorOut[chunkIndex];
         if (!out) continue;
-        out[local * 3] = acc[cell * 3] / w * scale;
-        out[local * 3 + 1] = acc[cell * 3 + 1] / w * scale;
-        out[local * 3 + 2] = acc[cell * 3 + 2] / w * scale;
+        out[local * 3] = r > 254 ? 254 : r;
+        out[local * 3 + 1] = g > 254 ? 254 : g;
+        out[local * 3 + 2] = b > 254 ? 254 : b;
     }
     scratch.painted = touched.slice();
+    scratch.paintedOut = colorOut.slice(0, chunks);
     return colored;
 }

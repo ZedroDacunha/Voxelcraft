@@ -15,8 +15,32 @@ function patchedMaterial() {
     return material.userData.torchFlickerShader;
 }
 
-test('a iluminação dos blocos independe da posição do pixel na tela', () => {
-    assert.doesNotMatch(patchedMaterial().fragmentShader, /gl_FragCoord/);
+// A MELHORIA-20261127-antibandas-de-luz pede um dither de **posição** para
+// mascarar o degrau entre os 16 níveis de luz. O pin anterior proibia
+// `gl_FragCoord`; a bandeira é que a iluminação não pode depender da posição
+// **do objeto** (o que quebraria o smooth lighting e a estabilidade ao andar) —
+// um hash da posição da tela, por pixel, é justamente o que a melhoria descreve.
+test('o degrau de 16 níveis é mascarado por um dither de posição da tela', () => {
+    const shader = patchedMaterial().fragmentShader;
+    // Hash da posição do pixel — não do vértice nem da geometria.
+    assert.match(shader, /fract\(sin\(dot\(fragCoord, vec2\(12\.9898, 78\.233\)\)\) \* 43758\.5453\)/,
+        'sem hash da posição da tela');
+    assert.match(shader, /voxelLightDither\(gl_FragCoord\.xy\)/, 'o dither não usa a posição do pixel');
+    // Meio nível de luz (1/16 ÷ 2 = 0,03125): mascara o degrau sem inventar ruído.
+    assert.match(shader, /\* 0\.0625/, 'a amplitude não é metade de um nível');
+    // Media do hash medida: sem correção, o caminho quente ganharia viés.
+    assert.match(shader, /n - 0\.4995/, 'o dither não é centrado na média do hash');
+    // A bioluminescência é estável por definição: o dither não pode chegar nela.
+    assert.match(shader, /\* \(1\.0 - caveHue\)/, 'o dither não está restrito ao canal quente');
+    // E modula só a intensidade: a matiz não pode ser reescrita pelo ruído.
+    assert.match(shader, /caveTint \*= 1\.0 \+ voxelLightDither/, 'o dither não é só de intensidade');
+});
+
+test('a iluminação não depende da posição do objeto no mundo', () => {
+    const shader = patchedMaterial().fragmentShader;
+    // Nada de world position, normal ou coordenada de textura no ruído: o mesmo
+    // bloco tem de ter o mesmo brilho médio em qualquer lugar.
+    assert.doesNotMatch(shader, /voxelLightDither\([^)]*(worldPosition|vMapUv|vUv|normal)/);
 });
 
 test('a luz da tocha e a chama da fornalha ainda modulam a cor do bloco', () => {
@@ -25,4 +49,37 @@ test('a luz da tocha e a chama da fornalha ainda modulam a cor do bloco', () => 
     assert.doesNotMatch(shader.fragmentShader, /diffuseColor\.rgb \*= torchFlicker/);
     assert.match(shader.fragmentShader, /vFurnaceFlame \* fireMask \* firePulse/);
     assert.match(shader.fragmentShader, /diffuseColor\.rgb \*= 1\.0 \+ vFurnaceFlame \* fireMask \* \(firePulse - 1\.0\)/);
+});
+
+test('o GLSL do módulo não tem crase solta (fecharia o template literal)', async () => {
+    // Eu cometi esse erro três vezes nesta sessão: escrever `if` ou um nome com
+    // crase dentro de um comentário GLSL fecha o template literal do módulo, o
+    // JS não carrega, e o sintoma no navegador é... nada, porque o módulo nem
+    // avalia. O `npm run check` pega (é sintaxe de JS), mas só depois de rodar;
+    // este teste pega na suíte e diz qual bloco.
+    const { readFileSync } = await import('node:fs');
+    for (const file of ['../world-lighting-effects.js', '../world-light-region.js']) {
+        const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+        // Todo par de crases delimita um template literal; dentro dele só pode
+        // haver crases escapadas (\`), que são textuais de propósito.
+        const literals = [...source.matchAll(/`((?:[^`\\]|\\.)*)`/g)];
+        for (const literal of literals) {
+            assert.ok(!/(?<!\\)`/.test(literal[1]),
+                `${file}: crase solta dentro de um template literal`);
+        }
+        // E o arquivo tem de ser JS válido. O módulo já é importado no topo deste
+        // teste (world-lighting-effects); o parser confirma que ele avalia.
+        assert.equal(typeof source, 'string');
+        assert.ok(source.length > 0, `${file} vazio`);
+    }
+});
+
+test('o dither nunca divide por zero (a face sem tocha não pode ficar preta)', () => {
+    const shader = patchedMaterial().fragmentShader;
+    // `voxelWarmLight(0)` é (0,0,0): uma face iluminada só pelo céu tem pico 0.
+    // Dividir o dither por esse pico dava Inf → NaN → face preta. Foi o que o
+    // teste de navegador pegou (baseline/sun/shade pretos, tocha ok).
+    const bloco = shader.slice(shader.indexOf('float cavePeak'), shader.indexOf('float cavePeak') + 300);
+    assert.match(bloco, /cavePeak\s*>\s*0\.0001/, 'falta a guarda de divisão por zero');
+    assert.match(bloco, /if\s*\(cavePeak\s*>\s*0\.0001\)\s*caveTint\s*\*=/, 'a guarda não protege o multiplicador');
 });

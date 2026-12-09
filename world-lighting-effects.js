@@ -29,6 +29,14 @@ export const WARM_LIGHT_WEIGHT = 0.86;
  * A normalização pelo pico é também o que impede o branco: vermelho + azul no
  * mesmo vértice dá uma matiz magenta, não a soma dos três canais.
  *
+ * ## Dois canais, não um: a chama cintila, o cogumelo não
+ *
+ * `voxelTerrainEmission` recebe a curva **com** o tremor (o canal quente) e a
+ * curva **sem** ele (a base do canal frio). A matiz da bioluminescência é
+ * aplicada na versão estável: a tocha pulsa, o cogumelo brilha constante. Antes
+ * as duas coisas vinham no mesmo vetor e a parede do cogumelo cintilava junto
+ * com a chama ao lado.
+ *
  * A **força** não viaja como atributo: ela é a saturação da própria matiz
  * (`(pico - mínimo) / pico`). Uma célula quente chega com `[1,1,1]` e força 0,
  * uma de cogumelo com `[1,0.22,0.18]` e força 0.82 — o mesmo número que o
@@ -43,13 +51,44 @@ float voxelHueStrengthOf(vec3 hue) {
     float floorValue = min(min(hue.r, hue.g), hue.b);
     return peak > 0.0001 ? (peak - floorValue) / peak : 0.0;
 }
-vec3 voxelHueLight(vec3 warm, vec3 hue, float strength) {
-    float peak = max(max(hue.r, hue.g), hue.b);
-    vec3 tint = peak > 0.0001 ? hue / peak : vec3(1.0);
+
+// Emissao do terreno em DOIS canais independentes - cor e intensidade:
+//
+//   cor       - a matiz da amostra: ambar (chama) misturada com a do cogumelo
+//               na forca strength (a saturacao do vLightHue);
+//   intensidade - a do canal ESTAVEL (sem tremor), acrescida do excesso do canal
+//               quente proporcional a quanto da amostra ainda e' chama (1-s).
+//
+// A parte colorida nao tem tremor nenhum; a parte de chama tem o tremor INTEIRO.
+// Uma amostra so de cogumelo (s = 1) brilha constante, mesmo com uma tocha
+// encostada; uma so de tocha (s = 0) reproduz o caminho quente exatamente; e uma
+// parede meio a meio cintila metade do que a chama cintila - que e' o que se ve'
+// de uma parede meio iluminada por chama, meio por cogumelo.
+// Anti-banda (MELHORIA-20261127-antibandas-de-luz): a luz de bloco tem 16
+// niveis inteiros, entao a transicao entre dois deles e' um degrau visivel na
+// face. O ruido e' um hash da POSICAO DA TELA (por pixel, nao por vertice),
+// amplitude de meio nivel (1/16 / 2), aplicado SO no canal quente: a
+// bioluminescencia e' estavel por definicao e nao pode tremelicar.
+//
+// O hash nao e' simetrico em (0,1): a media medida em 512x512 e' 0,4995, nao
+// 0,5. O termo constante tira essa media, senao o caminho quente ganhava um vies
+// de brilho de graca e o "byte a byte" da tocha deixava de valer.
+float voxelLightDither(vec2 fragCoord) {
+    float n = fract(sin(dot(fragCoord, vec2(12.9898, 78.233))) * 43758.5453);
+    return (n - 0.4995) * 0.0625;
+}
+
+vec3 voxelTerrainEmission(vec3 warm, vec3 steady, vec3 hue, float strength) {
     float s = clamp(strength, 0.0, 1.0);
-    float scale = max(max(warm.r, warm.g), warm.b);
-    vec3 lit = tint * scale;
-    return mix(warm, lit, s);
+    float peak = max(max(hue.r, hue.g), hue.b);
+    vec3 hueTint = peak > 0.0001 ? hue / peak : vec3(1.0);
+    float warmPeak = max(max(warm.r, warm.g), warm.b);
+    float steadyPeak = max(max(steady.r, steady.g), steady.b);
+    vec3 flameTint = warmPeak > 0.0001 ? warm / warmPeak : vec3(1.0);
+    vec3 tint = mix(flameTint, hueTint, s);
+    // Intensidade: a base estavel mais o excedente do tremor, na fatia de chama.
+    float magnitude = steadyPeak + (warmPeak - steadyPeak) * (1.0 - s);
+    return tint * magnitude;
 }
 `;
 
@@ -186,14 +225,25 @@ export function configureTorchFlicker(material, skyUniforms) {
              // vec3 e nao float: voxelWarmLight devolve a cor ambar inteira, e o
              // GLSL recusa atribuir um vec3 a float — o programa nao compilava e
              // o canvas ficava preto. O ramo neutro do ternario tambem e vec3.
-             vec3 caveTorch = voxelWarmLight(vTorchInfluence * torchFlicker);
+             vec3 caveWarm = voxelWarmLight(vTorchInfluence * torchFlicker);
+             vec3 caveSteady = voxelWarmLight(vTorchInfluence);
              float caveHue = voxelHueStrengthOf(vLightHue);
-             vec3 caveTint = caveHue > 0.001 ? voxelHueLight(caveTorch, vLightHue, caveHue) : caveTorch;
+             vec3 caveTint = voxelTerrainEmission(caveWarm, caveSteady, vLightHue, caveHue);
+             // Anti-banda: modula a INTENSIDADE (nunca a matiz) e so no canal
+             // quente - o cogumelo continua estavel. O dither e' uma FRACAO do
+             // nivel (meio nivel de luz); dividir pelo pico converte o que era
+             // absoluto em fracao, mas o pico pode ser ZERO (uma face sem tocha
+             // nenhuma, onde so o ceu ilumina) — e divisao por zero em GLSL da
+             // Inf, que vira NaN e pinta a face de preto. A guarda preserva as
+             // faces sem luz artificial, exatamente como antes do dither.
+
+             float cavePeak = max(max(caveSteady.r, caveSteady.g), caveSteady.b);
+             if (cavePeak > 0.0001) caveTint *= 1.0 + voxelLightDither(gl_FragCoord.xy) / cavePeak * (1.0 - caveHue);
              totalEmissiveRadiance += voxelTorchAlbedo * (0.86 * caveTint);
              totalEmissiveRadiance += voxelTorchAlbedo * (0.48 * vFurnaceFlame * fireMask * firePulse);`);
         material.userData.torchFlickerShader = shader;
     };
-    material.customProgramCacheKey = () => skyUniforms ? 'voxel-terrain-daylight-v5-warm' : 'voxel-torch-flicker-v9-warm';
+    material.customProgramCacheKey = () => skyUniforms ? 'voxel-terrain-daylight-v6-warm' : 'voxel-torch-flicker-v10-warm';
 }
 
 export function configureTorchFlameAnimation(material) {

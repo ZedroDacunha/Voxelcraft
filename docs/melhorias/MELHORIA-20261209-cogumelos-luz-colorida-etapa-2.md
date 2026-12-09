@@ -93,26 +93,35 @@ volume do cogumelo (algumas centenas de células), não os 147 mil voxels da reg
 O benchmark do caminho de cor ficou em ~41 ms para a região inteira com o kernel
 original O(células); a versão esparsa é a que roda.
 
-No mesher a cor entra por um atributo novo de **4 floats por vértice**
-(`lightHue`: rgb + força), porque `colors` é o canal cinza do AO/luz celeste e não
-pode carregar matiz (o `chunk-mesh-bytes` exige R==G==B). O `GEOMETRY_ATTRIBUTES`
-de [[world-mesh-buffers.js]] declara o atributo, o pool/worker o transportam e o
-dummy do precompile o reproduz com o neutro `[1,1,1,0]`.
+No mesher a cor entra por um atributo de **3 floats por vértice** (`lightHue`,
+RGB), porque `colors` é o canal cinza do AO/luz celeste e não pode carregar matiz
+(o `chunk-mesh-bytes` exige R==G==B). A **força** não viaja: é a saturação do
+próprio RGB, calculada no shader — o programa do terreno já usava oito atributos
+de vértice, o limite mínimo do WebGL1. O `GEOMETRY_ATTRIBUTES` de
+[[world-mesh-buffers.js]] declara o atributo, o pool/worker o transportam e o
+dummy do precompile o reproduz com o neutro `[1,1,1]`.
 
 No shader ([[world-lighting-effects.js]]):
 
 ```glsl
-float caveTorch = voxelWarmLight(vTorchInfluence * torchFlicker);
-vec3 caveTint = vLightHueStrength > 0.001
-    ? voxelHueLight(caveTorch, vLightHue, vLightHueStrength)
-    : caveTorch;
+vec3 caveWarm   = voxelWarmLight(vTorchInfluence * torchFlicker); // chama, com tremor
+vec3 caveSteady = voxelWarmLight(vTorchInfluence);               // base, sem tremor
+float caveHue   = voxelHueStrengthOf(vLightHue);                 // saturação da matiz
+vec3 caveTint   = voxelTerrainEmission(caveWarm, caveSteady, vLightHue, caveHue);
 totalEmissiveRadiance += voxelTorchAlbedo * (0.86 * caveTint);
 ```
 
-`voxelHueLight` troca a matiz **sem trocar a luminância** — o pico do âmbar é
-preservado, então trocar a cor não faz a parede clarear nem escurecer. Sem fonte
-colorida na amostra, `vLightHueStrength` é 0 e o caminho é o de antes, **byte a
+`voxelTerrainEmission` troca a matiz **sem trocar a luminância** — o pico do
+âmbar é preservado, então trocar a cor não faz a parede clarear nem escurecer.
+Sem fonte colorida na amostra, `caveHue` é 0 e o caminho é o de antes, **byte a
 byte**.
+
+Duas versões desta conta foram corrigidas no
+[[BUG-20261209-luz-cogumelos-rgb-etapa-1]]: a força da matiz deixou de viajar
+como quarto componente (virou a **saturação** do RGB, que é o que libera o
+atributo de vértice) e a emissão passou a separar os dois canais — a chama
+cintila, o cogumelo não. O canal **quente** leva o tremor; o **frio** usa a base
+estável e por isso não cintila nem quando uma tocha está encostada.
 
 Verificação numérica do pipeline completo (caverna de teste, malha real):
 

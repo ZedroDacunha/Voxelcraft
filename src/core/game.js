@@ -1132,7 +1132,6 @@ class World {
     finishGeneratedChunk(chunk) {
         const key = chunkKey(chunk.cx, chunk.cz);
         const ed = this.edits.get(key);
-        let hasEditedLightSource = false;
         if (ed) {
             for (const [i, t] of ed) {
                 chunk.data[i] = t;
@@ -1140,9 +1139,6 @@ class World {
                 const lx = i % CHUNK_SIZE;
                 const lz = Math.floor(i / CHUNK_SIZE) % CHUNK_SIZE;
                 const x = chunk.cx * CHUNK_SIZE + lx, z = chunk.cz * CHUNK_SIZE + lz;
-                if (BLOCKS[t]?.light > 0 || (t === ID.FURNACE && furnaces.get(`${x},${y},${z}`)?.burn > 0)) {
-                    hasEditedLightSource = true;
-                }
                 if (t !== 0) {
                     if (y > chunk.maxY) chunk.maxY = y;
                 }
@@ -1172,10 +1168,26 @@ class World {
         this.rain?.ceilings.invalidateChunk(chunk.cx, chunk.cz);
         this.sightRevision++;
         this.lastChunk = chunk;
-        if (hasEditedLightSource) this.refreshLightSourceChunk(chunk.cx, chunk.cz, chunk);
+        // Toda fonte de luz do chunk, não só as que vieram de uma edição salva.
+        // `lightSourceChunks` é o que habilita o relight de **bloco**: sem a
+        // marca, `rebuildSkyLight` pulava a propagação inteira (`hasBlockEmitter`
+        // falso) e um chunk de caverna recém-gerado com tocha e cogumelo ficava
+        // com `blockLight` e `blockLightColor` zerados até o jogador quebrar
+        // algo por perto. O terreno já nasce com as fontes da Etapa 2; a marca
+        // tem de nascer junto.
+        this.refreshLightSourceChunk(chunk.cx, chunk.cz, chunk);
         this.lightDirty.add(chunk);
         for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
             this.remeshIfReady(chunk.cx + dx, chunk.cz + dz);
+        }
+        // O vizinho pode ter um emissor cuja luz alcança a borda deste chunk
+        // (o halo do `BUG-20261031-luz-fronteira`). Se ele já estava carregado,
+        // a borda nova precisa do relight; o orçamento por quadro absorve.
+        for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+            if (dx || dz) {
+                const neighbor = this.getChunk(chunk.cx + dx, chunk.cz + dz);
+                if (neighbor) this.lightDirty.add(neighbor);
+            }
         }
     }
 
