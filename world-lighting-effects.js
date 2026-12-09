@@ -1,3 +1,5 @@
+import { clamp01, smoothstep } from './world-math.js';
+
 // Temperatura em RGB linear (núcleo #ffcf87, meio #f2994a, borda #a85520).
 // A curva usa o nível interpolado, sem alterar propagação, malhas ou draw calls.
 export const WARM_LIGHT_GLSL = `
@@ -8,6 +10,45 @@ vec3 voxelWarmLight(float level) {
     return tint * (t * (0.72 + 0.28 * t));
 }
 `;
+
+/** Peso do emissivo quente nos materiais de objeto — o mesmo `0.86` que o GLSL
+ * acima aplica em `totalEmissiveRadiance += albedo * (0.86 * voxelWarmLight(...))`. */
+export const WARM_LIGHT_WEIGHT = 0.86;
+
+/**
+ * `voxelWarmLight` em JavaScript, termo a termo: a tradução exata da curva
+ * GLSL acima (mesmos três marcos de cor, mesmos `smoothstep`, mesmo ganho
+ * `t * (0.72 + 0.28t)`), para quem precisa da temperatura quente **sem shader**
+ * — as partículas de quebra e as lascas de batida
+ * ([[world-particle-lighting.js]]) compõem a própria cor em JS.
+ *
+ * Escreve em `out` (`{ r, g, b }` em RGB linear) e o devolve: nenhuma alocação
+ * por chamada, como o resto do módulo — nem quando o chamador omite o `out`.
+ */
+const warmOutScratch = { r: 0, g: 0, b: 0 };
+
+export function warmLightRGB(level, out = warmOutScratch) {
+    const t = clamp01(Number.isFinite(level) ? level : 0);
+    const low = smoothstep(0, 0.5, t);
+    const high = smoothstep(0.5, 1, t);
+    const gain = t * (0.72 + 0.28 * t);
+    out.r = ((0.392 + (0.888 - 0.392) * low) + (1.0 - (0.392 + (0.888 - 0.392) * low)) * high) * gain;
+    out.g = ((0.091 + (0.319 - 0.091) * low) + (0.624 - (0.091 + (0.319 - 0.091) * low)) * high) * gain;
+    out.b = ((0.014 + (0.068 - 0.014) * low) + (0.242 - (0.014 + (0.068 - 0.014) * low)) * high) * gain;
+    return out;
+}
+
+/** Coeficientes do tremor de chama do terreno (`configureTorchFlicker`): o GLSL
+ * multiplica a influência por `1 + 0.035·sin(t·8.7) + 0.02·sin(t·13.1 + 1.2)`.
+ * Exportados para a mesma oscilação existir em JS sem virar uma segunda verdade
+ * — [[tests/break-particles-lighting.test.mjs]] amarra os dois lados. */
+export const TORCH_FLICKER = Object.freeze({ a: 0.035, wa: 8.7, b: 0.02, wb: 13.1, phase: 1.2 });
+
+/** Envelope do tremor das tochas colocadas, no instante `time` (segundos). */
+export function torchFlickerAt(time) {
+    const t = Number.isFinite(time) ? time : 0;
+    return 1 + TORCH_FLICKER.a * Math.sin(t * TORCH_FLICKER.wa) + TORCH_FLICKER.b * Math.sin(t * TORCH_FLICKER.wb + TORCH_FLICKER.phase);
+}
 
 /** Composição comum a jogador, criaturas e drops. Não altera cor/textura
  * original nem emissive da chama. Uniforme estável: nenhuma recompilação

@@ -132,28 +132,36 @@ test('cor acompanha skyLight+blockLight e o pool não aloca material por lasca',
     const tocha = scene.children[0].material.color;
     assert.ok(tocha.r > tocha.g && tocha.g > tocha.b, 'tocha esquenta a lasca');
 
-    // Regime estacionário, em sistema fresco: o cache fecha na paleta da face
-    // (uma chave por cor de paleta × luz quantizada) e nenhuma lasca nova aloca
-    // material — o laço de render só reusa.
+    // Pool de fragmentos: cada lasca tem material próprio (a luz agora é por
+    // fragmento, não por lote), mas o teto é o de uma batida e a morte devolve
+    // malha, material e vetor ao reuso — em regime, nada é alocado.
     const fresco = setup();
-    for (let rodada = 0; rodada < 40; rodada++) {
+    const vistos = new Set();
+    // Satura o pool: uma batida sorteia 3 ou 4 lascas, então trinta batidas já
+    // criaram todos os materiais que existirão (a prova não depende do sorteio).
+    for (let rodada = 0; rodada < 30; rodada++) {
         fresco.particles.clear();
         fresco.particles.spawnHitChips({ point: PONTO, ny: 1, type: ID.STONE, light: sol });
+        for (const mesh of fresco.scene.children) vistos.add(mesh.material);
     }
-    const estavel = fresco.particles.chipMaterialCount;
-    assert.ok(estavel <= chipPaletteFor(ID.STONE, 'top').length,
-        `cache maior que a paleta: ${estavel}`);
+    const estavel = fresco.particles.materialCount;
+    assert.ok(estavel <= HIT_CHIP_TUNING.countMax,
+        `materiais além do teto de uma batida: ${estavel}`);
+    assert.equal(vistos.size, estavel, 'o pool reusa os materiais que criou, um por fragmento');
+    // A lasca morta devolve malha, material e vetor: o pool fica inteiro livre.
     fresco.particles.clear();
-    fresco.particles.spawnHitChips({ point: PONTO, ny: 1, type: ID.STONE, light: sol });
-    assert.equal(fresco.particles.chipMaterialCount, estavel, 'mesma luz: nenhum material novo');
+    assert.equal(fresco.particles.freeSlotCount, estavel, 'a morte devolve o fragmento ao pool');
+    assert.equal(fresco.scene.children.length, 0);
+    // Luz diferente não cria material: a cor é reescrita no que já existe.
+    fresco.particles.spawnHitChips({ point: PONTO, ny: 1, type: ID.STONE, light: { sky: 0.05, block: 0.8 } });
+    assert.equal(fresco.particles.materialCount, estavel, 'luz nova, nenhum material novo');
+    for (const mesh of fresco.scene.children) {
+        assert.ok(vistos.has(mesh.material), 'fragmento reciclado do pool, não recém-criado');
+    }
     const geometria = fresco.scene.children[0].geometry;
     for (let frame = 0; frame < 12; frame++) fresco.particles.update(1 / 60);
-    assert.equal(fresco.particles.chipMaterialCount, estavel, 'o update não aloca material');
+    assert.equal(fresco.particles.materialCount, estavel, 'o update não aloca material');
     for (const mesh of fresco.scene.children) assert.equal(mesh.geometry, geometria, 'geometria única do pool');
-    // Luz diferente entra no cache uma vez só, como chave própria.
-    fresco.particles.clear();
-    fresco.particles.spawnHitChips({ point: PONTO, ny: 1, type: ID.STONE, light: { sky: 0, block: 0 } });
-    assert.ok(fresco.particles.chipMaterialCount > estavel, 'luz nova, chave nova');
 });
 
 // ------------------------------------------------------------------- paleta

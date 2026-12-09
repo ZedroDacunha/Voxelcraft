@@ -25,7 +25,7 @@
 // versões antigas do cache.
 
 const CACHE_PREFIX = 'voxel-sandbox';
-const CACHE_VERSION = 'v64';
+const CACHE_VERSION = 'v65';
 const CACHE_NAME = `${CACHE_PREFIX}-${CACHE_VERSION}`;
 const OFFLINE_DOCUMENT = './index.html';
 const TOOLS_PATH = new URL('./tools/', self.location).pathname;
@@ -63,6 +63,11 @@ const MINIMUM_SHELL = [
     // a folha assada, no dele e no das ferramentas de inspeção.
     './src/world/world-block-crack.js',
     './src/textures/crack-textures.js',
+    // Luz dinâmica das partículas de quebra e das lascas de batida: composição
+    // pura dos três canais (céu, luz artificial quente, tocha da mão) no grafo
+    // do game.js via world-break-particles.js.
+    './world-particle-lighting.js',
+    './world-break-particles.js',
     './world-save-worker.js',
     './world-terrain-worker.js',
     // Workers não herdam o importmap. Guarde os URLs sem query de todo
