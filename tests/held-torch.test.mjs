@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
 import { createHeldTorch, updateHeldTorch } from '../world-held-torch.js';
+import { heldLightFor, heldLightIntensity } from '../world-point-lights.js';
+import { ID } from '../world-catalog.js';
 
 import { createPlayerModel } from '../src/player/player-model.js';
 import { createFirstPersonArms } from '../src/player/player-first-person-arms.js';
@@ -103,4 +105,30 @@ test('as pontas das labaredas oscilam e as bases continuam nos emissores', t => 
         heights.add(flame.sprite.scale.y);
     }
     assert.ok(angles.size > 1 && heights.size > 1);
+});
+
+test('a candela da PointLight respira junto com a brasa do carvão', t => {
+    stubCanvas(t);
+    const torch = createHeldTorch(THREE);
+    const spec = heldLightFor(ID.TORCH);
+    // A forma antiga usava as frequências do terreno (8,7 e 13,1 rad/s) e batia
+    // contra o fogo: correlação 0,00 com a brasa de `updateHeldTorch`. Agora são
+    // as mesmas senoides de `fireFlick` (8, 14 e 22 rad/s), só que em segundos.
+    let n = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < 1200; i++) {
+        const time = i * 0.01;                             // segundos
+        updateHeldTorch(torch, time * 1000, 0.01, true);    // o modelo trabalha em ms
+        const brasa = torch.coal.material.emissiveIntensity;
+        const candela = heldLightIntensity(spec, time);
+        sx += candela; sy += brasa;
+        sxx += candela * candela; syy += brasa * brasa; sxy += candela * brasa;
+        lo = Math.min(lo, candela); hi = Math.max(hi, candela);
+        n++;
+    }
+    const r = (n * sxy - sx * sy) / Math.sqrt((n * sxx - sx * sx) * (n * syy - sy * sy));
+    assert.ok(r > 0.6, `luz e brasa oscilam juntas (r = ${r.toFixed(2)})`);
+    assert.ok(r < 0.999, 'sem virar uma cópia constante da brasa');
+    assert.ok(lo > spec.base * 0.8 && hi < spec.base * 1.2,
+        `o tremor é leve em volta da base (${lo.toFixed(2)}–${hi.toFixed(2)} de ${spec.base})`);
 });

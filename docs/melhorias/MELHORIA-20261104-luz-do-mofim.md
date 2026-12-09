@@ -49,10 +49,15 @@ mexe, então para eles a varredura basta; criatura se mexe.
 
 | | nível | cor |
 | --- | --- | --- |
-| tocha | 14 | `#ffb45b` |
+| tocha | 14 | `#ffcf87` |
 | lanterna | 13 | `#ffdc9a` |
 | **Mofim** | **10** | **`#ffdc9a`** |
 | fornalha | 11 | `#ffa050` |
+
+A cor da tocha é o núcleo quente de `voxelWarmLight` — o mesmo hex que a
+`PointLight` da mão passou a usar em
+[[MELHORIA-20261208-calibracao-luz-tocha-equipada]]. A tabela registrava
+`#ffb45b`, que era apenas a spec antiga da luz equipada.
 
 Ele não é lampião, é bicho: a poça de luz é um convite, não um poste. A cor é a
 mesma da luzinha da antena, para o desenho e a luz contarem a mesma história.
