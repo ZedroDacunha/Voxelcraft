@@ -168,6 +168,8 @@ export function createBreakParticleSystem({
     const baseRGB = new Float32Array(maxParticles * 3);
     const lightSky = new Float32Array(maxParticles);
     const lightBlock = new Float32Array(maxParticles);
+    const lightHue = new Float32Array(maxParticles * 3);
+    const lightHueStrength = new Float32Array(maxParticles);
     const sampleAge = new Float32Array(maxParticles);
     const voxelX = new Int32Array(maxParticles);
     const voxelY = new Int32Array(maxParticles);
@@ -266,6 +268,9 @@ export function createBreakParticleSystem({
     function storeLight(i, position) {
         lightSky[i] = sampleOut.sky;
         lightBlock[i] = sampleOut.block;
+        const hueAt=i*3, hue=sampleOut.hue;
+        lightHue[hueAt]=hue?.[0]??1; lightHue[hueAt+1]=hue?.[1]??1; lightHue[hueAt+2]=hue?.[2]??1;
+        lightHueStrength[i]=sampleOut.hueStrength>0?sampleOut.hueStrength:0;
         voxelX[i] = Math.floor(position.x);
         voxelY[i] = Math.floor(position.y);
         voxelZ[i] = Math.floor(position.z);
@@ -585,6 +590,8 @@ export function createBreakParticleSystem({
         }
         lightInput.sky = lightSky[i];
         lightInput.block = lightBlock[i];
+        const hueAt=i*3; lightInput.hue[0]=lightHue[hueAt]; lightInput.hue[1]=lightHue[hueAt+1]; lightInput.hue[2]=lightHue[hueAt+2];
+        lightInput.hueStrength=lightHueStrength[i];
         lightInput.x = position.x;
         lightInput.y = position.y;
         lightInput.z = position.z;

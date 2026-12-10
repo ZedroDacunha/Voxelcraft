@@ -132,26 +132,26 @@ export function torchFlickerAt(time) {
  * ao alternar tocha, armadura ou intensidade da luz. */
 export function configureVoxelObjectLighting(material, uniform, source = material) {
     const key=source.customProgramCacheKey();
-    // Materiais derivados do terreno não têm os atributos de chunk em
-    // criaturas/itens. Evita declarar duas vezes voxelWarmLight.
     const fromTerrain=key.startsWith('voxel-terrain-daylight')||key.startsWith('voxel-torch-flicker');
     const original=fromTerrain ? null : source.onBeforeCompile;
     material.onBeforeCompile=function(shader,renderer){
         original?.call(this,shader,renderer);
         shader.uniforms.uVoxelObjectLight=uniform;
+        shader.uniforms.uVoxelObjectHue={value:uniform.hue};
         shader.fragmentShader=shader.fragmentShader.replace('#include <common>',
-            '#include <common>\nuniform vec2 uVoxelObjectLight;\n'+WARM_LIGHT_GLSL)
+            '#include <common>\nuniform vec2 uVoxelObjectLight;\nuniform vec4 uVoxelObjectHue;\n'+WARM_LIGHT_GLSL)
             .replace('#include <color_fragment>',
             '#include <color_fragment>\nvec3 voxelObjectAlbedo=diffuseColor.rgb;\ndiffuseColor.rgb *= uVoxelObjectLight.x;');
+        const emission=`vec3 objectWarm=voxelWarmLight(uVoxelObjectLight.y);\n            float objectPeak=max(max(uVoxelObjectHue.r,uVoxelObjectHue.g),uVoxelObjectHue.b);\n            vec3 objectColored=mix(objectWarm,objectPeak*uVoxelObjectHue.rgb,uVoxelObjectHue.a);`;
         if(material.isMeshBasicMaterial){
             shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',
-                'outgoingLight += voxelObjectAlbedo * (0.86 * voxelWarmLight(uVoxelObjectLight.y));\n#include <opaque_fragment>');
+                emission+'\n            outgoingLight += voxelObjectAlbedo * (0.86 * objectColored);\n#include <opaque_fragment>');
         }else{
             shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
-                '#include <emissivemap_fragment>\ntotalEmissiveRadiance += voxelObjectAlbedo * (0.86 * voxelWarmLight(uVoxelObjectLight.y));');
+                '#include <emissivemap_fragment>\n'+emission+'\n            totalEmissiveRadiance += voxelObjectAlbedo * (0.86 * objectColored);');
         }
     };
-    material.customProgramCacheKey=()=>key+'-voxel-object-light-v2';
+    material.customProgramCacheKey=()=>key+'-voxel-object-light-v3-rgb';
 }
 export function voxelObjectMaterial(material) {
     return material && (material.isMeshLambertMaterial || material.isMeshStandardMaterial ||
@@ -170,6 +170,9 @@ export function syncVoxelMaterialMap(copy,source){
 }
 export function setVoxelObjectLight(uniform, light) {
     uniform.value.set(0.20+0.80*light.sky,Math.min(1,Math.max(0,light.block)));
+    const hue=light.hue;
+    const strength=Number.isFinite(light.hueStrength)?Math.max(0,Math.min(1,light.hueStrength)):0;
+    uniform.hue.set(hue?.[0]??1,hue?.[1]??1,hue?.[2]??1,strength);
 }
 export function configureTorchFlicker(material, skyUniforms) {
     // A malha do terreno ganha o atributo `lightHue` (matiz da luz artificial,

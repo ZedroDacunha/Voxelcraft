@@ -309,7 +309,7 @@ export function createSpeleothemGeometry(THREE, template) {
 export function configureSpeleothemLighting(material) {
     const compile = material.onBeforeCompile;
     const key = material.customProgramCacheKey();
-    material.customProgramCacheKey = () => `${key}-speleothem-light-v2`;
+    material.customProgramCacheKey = () => `${key}-speleothem-light-v3-rgb`;
     material.onBeforeCompile = function (shader, renderer) {
         compile?.call(this, shader, renderer);
         shader.uniforms.uSpeleoTorchTime = { value: 0 };
@@ -319,25 +319,33 @@ export function configureSpeleothemLighting(material) {
         // cai no piso 0,18 do terreno — nunca no AO puro, que brilharia no escuro.
         const vertexBody = `#include <color_vertex>
                 vSpeleoTorch = 0.0;
+                vSpeleoHue = 1.0;
                 vColor.rgb = color * 0.18;
                 #ifdef USE_INSTANCING_COLOR
                     vSpeleoTorch = instanceColor.g * color.r;
+                    vSpeleoHue = instanceColor.b;
                     vColor.rgb = color * (0.18 + 0.82 * instanceColor.r);
                 #endif
                 // __SPELEO_DAYLIGHT_SLOT__`;
         shader.vertexShader = shader.vertexShader
-            .replace('#include <common>', '#include <common>\nvarying float vSpeleoTorch;')
+            .replace('#include <common>', '#include <common>\nvarying float vSpeleoTorch;\nvarying float vSpeleoHue;')
             .replace('#include <color_vertex>', vertexBody);
         shader.fragmentShader = shader.fragmentShader
             .replace('#include <common>',
-                `#include <common>\nvarying float vSpeleoTorch;\nuniform float uSpeleoTorchTime;\n${WARM_LIGHT_GLSL}`)
+                `#include <common>\nvarying float vSpeleoTorch;\nvarying float vSpeleoHue;\nuniform float uSpeleoTorchTime;\n${WARM_LIGHT_GLSL}`)
             // O albedo do atlas **antes** da cor de vértice: como no terreno, o
             // escurecimento de céu não pode apagar a resposta à tocha.
             .replace('#include <color_fragment>',
                 'vec3 speleoAlbedo = diffuseColor.rgb;\n#include <color_fragment>')
             .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
                 float speleoFlicker = 1.0 + vSpeleoTorch * (0.035 * sin(uSpeleoTorchTime * 8.7) + 0.02 * sin(uSpeleoTorchTime * 13.1 + 1.2));
-                totalEmissiveRadiance += speleoAlbedo * (0.86 * voxelWarmLight(vSpeleoTorch * speleoFlicker));`);
+                vec3 speleoWarm = voxelWarmLight(vSpeleoTorch * speleoFlicker);
+                float speleoHueStrength = clamp((1.0 - vSpeleoHue) * 2.0, 0.0, 1.0);
+                float speleoBlueMix = clamp((vSpeleoHue - 0.2) * 2.5, 0.0, 1.0);
+                vec3 speleoRGBHue = mix(vec3(1.0, 0.16, 0.12), vec3(0.16, 0.42, 1.0), speleoBlueMix);
+                float speleoPeak = max(max(speleoWarm.r, speleoWarm.g), speleoWarm.b);
+                vec3 speleoColored = mix(speleoWarm, speleoRGBHue * speleoPeak, speleoHueStrength);
+                totalEmissiveRadiance += speleoAlbedo * (0.86 * speleoColored);`);
         material.userData.speleothemShader = shader;
     };
     return material;

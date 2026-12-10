@@ -900,3 +900,17 @@ test('o ganho calibrado chega ao material de verdade (não fica no caminho)', ()
     assert.ok(/configureCaveFeatureLighting\(material, \{ glow, tint, tintGain \}\)/.test(corpo),
         'createCaveFeatureMaterial calcula mas não repassa o ganho ao shader');
 });
+
+test('luz RGB amostrada alimenta o uniforme de objetos dinâmicos sem luz extra', async () => {
+    const { setVoxelObjectLight } = await import('../world-lighting-effects.js');
+    const uniform = { value: new THREE.Vector2(), hue: new THREE.Vector4() };
+    setVoxelObjectLight(uniform, { sky: 0, block: 0.5, hue: [1, 0.2, 0.18], hueStrength: 1 });
+    assert.equal(uniform.value.x, 0.2);
+    assert.equal(uniform.value.y, 0.5);
+    assert.equal(uniform.hue.x, 1);
+    assert.ok(uniform.hue.y < 1);
+    assert.ok(uniform.hue.w > 0);
+    const dark = { value: new THREE.Vector2(), hue: new THREE.Vector4() };
+    setVoxelObjectLight(dark, { sky: 0, block: 0, hue: null, hueStrength: 0 });
+    assert.equal(dark.value.y, 0);
+});

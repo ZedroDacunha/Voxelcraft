@@ -1523,7 +1523,7 @@ class World {
      *    até oito amostras por instância e o relight roda para o chunk inteiro.
      */
     speleothemLightFor(chunk, wx, wz, levels, weights, out = this.decorationLightScratch ??= [0, 0, 1]) {
-        const sample = this.decorationSampleScratch ??= { sky: 0, block: 0, occlusion: 0 };
+        const sample = this.decorationSampleScratch ??= { sky: 0, block: 0, occlusion: 0, tint: { r: 1, g: 1, b: 1, strength: 0 } };
         const memo = this.decorationChunkMemo ??= { key: null, chunk: null };
         const read = (x, y, z) => {
             if (y < 0 || y >= WORLD_HEIGHT) return null;
@@ -1544,10 +1544,13 @@ class World {
             sample.sky = owner.skyLight?.[index] ?? 0;
             sample.block = owner.blockLight?.[index] ?? 0;
             sample.occlusion = voxelOcclusionWeight(BLOCKS[owner.data[index]]);
+            const colors=owner.blockLightColor, base=index*3;
+            const r=colors?.[base]??0,g=colors?.[base+1]??0,b=colors?.[base+2]??0,peak=Math.max(r,g,b);
+            if(peak>0&&sample.block>0){sample.tint.r=r/peak;sample.tint.g=g/peak;sample.tint.b=b/peak;sample.tint.strength=(peak-Math.min(r,g,b))/peak;}else sample.tint.strength=0;
             return sample;
         };
         const average = averageSpeleothemLight({ read, x: wx, z: wz, levels, weights });
-        return packInstanceLight(average.sky, average.block, out);
+        return packInstanceLight(average.sky, average.block, out, average.hue ? {r:average.hue[0],g:average.hue[1],b:average.hue[2],strength:average.hueStrength} : null);
     }
 
     /** Luz do céu numa célula do mundo (0 se o chunk não está carregado). */
@@ -2147,7 +2150,7 @@ function updateContactShadows() {
     contactShadows.update(shadowTargets,shadowTargetCount);
 }
 
-const sampledObjectLight={sky:0,block:0};
+const sampledObjectLight={sky:0,block:0,hue:null,hueStrength:0};
 const voxelLightCell={sky:0,block:0,hue:null,hueStrength:0};
 const voxelLightHue=[1,1,1];
 function readObjectLight(x,y,z) {
@@ -2654,7 +2657,7 @@ function initGameplayAssets() {
 // =====================================================================
 let handScene, handCamera, handPivot, heldAnchor, handAmbient;
 let playerLighting;
-const playerLight={sky:0,block:0}, playerLightTarget={sky:0,block:0}, playerLightScratch={sky:0,block:0};
+const playerLight={sky:0,block:0,hue:null,hueStrength:0}, playerLightTarget={sky:0,block:0,hue:null,hueStrength:0}, playerLightScratch={sky:0,block:0,hue:[1,1,1],hueStrength:0};
 let heldMesh = null, heldFlameMesh = null, heldTorchLight = null, heldTorch = null, heldTorchTP = null, heldId = -1;
 let firstPersonArms;
 const handAnim = createHandAnimation();
@@ -2882,6 +2885,7 @@ function updatePlayerVoxelLight(dt, firstPerson) {
     samplePlayerLightingAt(player.pos.x,player.pos.y,player.pos.z,player.height,player.eye,
         worldSky.day,firstPerson,readObjectLight,playerLightTarget,playerLightScratch);
     smoothPlayerLighting(playerLight,playerLightTarget,dt);
+    playerLight.hue=playerLightTarget.hue; playerLight.hueStrength=playerLightTarget.hueStrength;
     playerLighting.update(playerLight,heldTorchLight?.intensity??0);
 }
 

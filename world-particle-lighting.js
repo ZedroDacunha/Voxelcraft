@@ -217,7 +217,15 @@ export function particleLightInto(input, out = defaultOut) {
     // A normalização pelo pico (`tintWarmLight`) impede a soma de canais de
     // chegar ao branco.
     const strength = input?.hueStrength > 0 ? clamp01(input.hueStrength) : 0;
-    const hue = strength > 0 ? tintWarmLight(warmScratch, input.hue ?? WARM_NEUTRAL, strength, hueScratch) : warmScratch;
+    let hue = warmScratch;
+    if (strength > 0) {
+        const tint = input.hue ?? WARM_NEUTRAL;
+        const peak = Math.max(warmScratch.r, warmScratch.g, warmScratch.b);
+        hueScratch.r = warmScratch.r * (1 - strength) + peak * tint[0] * strength;
+        hueScratch.g = warmScratch.g * (1 - strength) + peak * tint[1] * strength;
+        hueScratch.b = warmScratch.b * (1 - strength) + peak * tint[2] * strength;
+        hue = hueScratch;
+    }
     out.r = shade * ar + tuning.warmWeight * hue.r;
     out.g = shade * ag + tuning.warmWeight * hue.g;
     out.b = shade * ab + tuning.warmWeight * hue.b;
