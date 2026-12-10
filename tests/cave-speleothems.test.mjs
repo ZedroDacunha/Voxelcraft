@@ -1036,7 +1036,8 @@ test('o material responde a luz pontual e o shader replica a luz do terreno', as
     // fora: por fora o escurecimento é linear e a tocha estoura na raiz.
     assert.match(shader.fragmentShader, /voxelWarmLight\(vSpeleoTorch \* speleoFlicker\)/);
     assert.doesNotMatch(shader.fragmentShader, /vSpeleoAO/);
-    assert.match(shader.fragmentShader, /totalEmissiveRadiance \+= speleoAlbedo \* \(0\.86 \* voxelWarmLight/);
+    assert.match(shader.fragmentShader, /totalEmissiveRadiance \+= speleoAlbedo \* \(0\.86 \* speleoColored/);
+    assert.match(shader.fragmentShader, /vSpeleoHue/);
     assert.match(shader.fragmentShader, /sin\(uSpeleoTorchTime \* 8\.7\)/);
     assert.match(shader.fragmentShader, /sin\(uSpeleoTorchTime \* 13\.1 \+ 1\.2\)/);
     // O albedo é capturado antes do `color_fragment`, como o terreno faz: sem
@@ -1056,7 +1057,7 @@ test('o material responde a luz pontual e o shader replica a luz do terreno', as
     // comum (o do terreno, o do cogumelo), senão o shader novo nunca compila.
     const liso = new THREE.MeshLambertMaterial({ vertexColors: true });
     assert.notEqual(material.customProgramCacheKey(), liso.customProgramCacheKey());
-    assert.match(material.customProgramCacheKey(), /speleothem-light-v2/);
+    assert.match(material.customProgramCacheKey(), /speleothem-light-v3-rgb/);
     // Sem céu não há tom de sol: o slot fica marcado e nada de uniform novo.
     assert.match(shader.vertexShader, /__SPELEO_DAYLIGHT_SLOT__/);
     assert.equal(shader.uniforms.uTerrainDay, undefined);
@@ -1527,4 +1528,26 @@ test('o relatório do bug de iluminação existe e segue o padrão do repositór
     }
     assert.match(doc, /averageCornerLight/, 'o relatório não nomeia a função de média do mesher');
     assert.match(doc, /0,58/, 'o relatório não cita a escada de AO do motor');
+});
+
+test('shader de espeleotema reserva a luz de bloco para matiz RGB local', () => {
+    const source = readFileSync(new URL('../src/world/world-cave-speleothems-render.js', import.meta.url), 'utf8');
+    assert.match(source, /instanceColor\.g/);
+    const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    assert.match(game, /blockLightColor/);
+    assert.match(game, /hueStrength/);
+});
+
+test('o RGB local de blockLightColor chega ao canal de matiz do espeleotema', async () => {
+    const { packInstanceLight } = await import('../src/world/world-cave-speleothems.js');
+    const red = packInstanceLight(0, 9, [0, 0, 0], { r: 1, g: 0.2, b: 0.18, strength: 0.82 });
+    const blue = packInstanceLight(0, 9, [0, 0, 0], { r: 0.2, g: 0.4, b: 1, strength: 0.8 });
+    const dark = packInstanceLight(0, 0, [0, 0, 0]);
+    assert.ok(red[2] < blue[2] && blue[2] < 1);
+    assert.equal(dark[0], 0);
+    assert.equal(dark[1], 0);
+    assert.equal(dark[2], 1);
+    const shader = readFileSync(new URL('../src/world/world-cave-speleothems-render.js', import.meta.url), 'utf8');
+    assert.match(shader, /vSpeleoHue = instanceColor\.b/);
+    assert.match(shader, /speleoRGBHue/);
 });
