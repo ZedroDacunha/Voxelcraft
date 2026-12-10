@@ -521,23 +521,35 @@ class World {
      * luz colorida alcança), então o custo é o volume do cogumelo — algumas
      * centenas de células — e não os 147 mil voxels da região. A saída é escrita
      * direto no `blockLightColor` de cada chunk, sem cópia intermediária.
+     *
+     * `writable` (um `Set`/`Map` de chunks) diz **quem pode ser reescrito**: os
+     * demais da região só emprestam fontes e oclusão. A cor de um chunk só é
+     * certa quando todas as fontes que o alcançam estão na região; o halo do
+     * relight de bloco não tem essa garantia (as fontes de fora dele não estão na
+     * lista), então apagá-lo e refazê-lo cortava a cor na borda externa.
+     *
+     * `emitters` falso (nenhum chunk da região tem fonte de luz) só limpa o que
+     * restou de uma passada anterior. Devolve os chunks gravados cuja cor mudou.
      */
-    propagateSpectrum(region) {
+    propagateSpectrum(region, writable = null, emitters = true) {
         const colors = this.spectrumScratch ??= {};
         const colorOut = colors.out ??= [];
         colorOut.length = region.length;
-        for (let i = 0; i < region.length; i++) colorOut[i] = region[i].blockLightColor;
+        for (let i = 0; i < region.length; i++) {
+            colorOut[i] = !writable || writable.has(region[i]) ? region[i].blockLightColor : null;
+        }
+        colors.emitters = emitters && region.some(part => this.refreshSpectrumSources(part));
         const options = colors.options ??= {
             emission: (type, chunk, index) => this.spectrumSourceAt(chunk, index),
-            sourcesOf: (chunk) => this.spectrumSourcesOf(chunk),
+            sourcesOf: (chunk) => (colors.emitters ? this.spectrumSourcesOf(chunk) : null),
             blocks: BLOCKS,
             chunkSize: CHUNK_SIZE,
             leavesId: ID.LEAVES,
         };
         options.waterIds ??= WaterSystem.waterIds ?? null;
-        return propagateBlockLightSpectrum(region, colorOut, {
-            ...options, scratch: colors.kernel ??= {},
-        });
+        const kernel = colors.kernel ??= {};
+        propagateBlockLightSpectrum(region, colorOut, { ...options, scratch: kernel });
+        return kernel.changedChunks.map(index => region[index]);
     }
 
     rebuildSkyLight(chunk) {
@@ -596,12 +608,16 @@ class World {
             if(differs)part.blockLight.set(next);
             part.lightChanged=differs||skyChanged.has(part);
         }
-        // Cor da luz artificial: mesma região do canal de bloco, sem tocar no
-        // nível (o BFS acima já o propagou). Só vale a pena quando há **fonte
-        // colorida** em algum chunk da região — num mundo de tochas e fornalhas
-        // o caminho de cor fica desligado e a luz delas é idêntica, byte a byte.
-        if (hasBlockEmitter && blockLightRegion.some(part => this.refreshSpectrumSources(part))) {
-            this.propagateSpectrum(blockLightRegion);
+        // Cor da luz artificial: lê as fontes da mesma região do canal de bloco,
+        // sem tocar no nível (o BFS acima já o propagou), e **grava só no alvo**
+        // (`regionIndex`): os chunks do halo emprestam fontes, mas as fontes de
+        // fora do halo não estão aqui, então a cor deles não se refaz daqui.
+        // Sem **fonte colorida** na região o kernel só apaga o rastro de uma
+        // passada anterior (cogumelo coberto por um bloco, por exemplo) — num mundo
+        // de tochas e fornalhas a luz delas é idêntica, byte a byte. Um chunk cuja
+        // cor mudou é remalhado mesmo que o nível escalar não tenha mudado.
+        for (const part of this.propagateSpectrum(blockLightRegion, regionIndex, hasBlockEmitter)) {
+            part.lightChanged = true;
         }
         for (const part of region) if (part.lightChanged) {
             this.markChunkDirty(part);
@@ -615,11 +631,15 @@ class World {
         }
     }
 
-    queueLocalLight(x,y,z) {
-        this.localLightDirty.set(`${x},${y},${z}`,{x,y,z});
+    /** `color` marca a edição de uma fonte **colorida** (cogumelo): a cor muda
+     * mesmo quando o nível escalar não muda, e a fila não pode esquecer isso se a
+     * mesma célula for editada duas vezes antes do quadro de luz. */
+    queueLocalLight(x,y,z,color=false) {
+        const key=`${x},${y},${z}`;
+        this.localLightDirty.set(key,{x,y,z,color:color||this.localLightDirty.get(key)?.color===true});
     }
 
-    rebuildLocalLight({x,y,z}) {
+    rebuildLocalLight({x,y,z,color=false}) {
         const changed = new Set();
         const locate = (bx,by,bz) => {
             if(by<0||by>=WORLD_HEIGHT)return null;
@@ -651,19 +671,10 @@ class World {
                 if(dx&&dz)changed.add(this.getChunk(c.cx+dx,c.cz+dz));
             },
         });
-        // Cor da luz local: mesma região (os chunks tocados + os vizinhos de
-        // borda que o `changed` já juntou), com a âncora central no meio. É a
-        // passada barata — só percorre a região quando há fonte colorida nela.
-        if (changed.size) {
-            const region = [];
-            const seen = new Set();
-            for (const c of changed) {
-                if (!c || seen.has(c)) continue;
-                seen.add(c);
-                region.push(c);
-            }
-            if (region.length) this.propagateSpectrumRegion(region);
-        }
+        // Cor da luz local. Roda quando o nível mudou **ou** quando a edição foi de
+        // uma fonte colorida: o cogumelo posto dentro da luz de uma tocha não muda
+        // nível nenhum (`changed` vazio) e mesmo assim ganha, ou perde, a cor.
+        if (changed.size || color) for (const c of this.propagateSpectrumAround(x, z)) changed.add(c);
         for(const c of changed)if(c){
             this.markChunkDirty(c,1);
             // Tocha/cogumelo colocado ou quebrado: a luz local mudou, então as
@@ -674,56 +685,37 @@ class World {
     }
 
     /**
-     * A passada de cor para uma lista **esparsa** de chunks (a edição local toca
-     * o chunk da célula e os vizinhos de borda, não uma grade quadrada).
+     * A passada de cor de uma edição emissiva em `(x, z)`.
      *
-     * `propagateBlockLightSpectrum` espera uma região retangular — aqui ela é
-     * montada como a caixa dos chunks tocados, com os ausentes entrando como
-     * chunks vazios (piso opaco, sem luz): o BFS não vaza para onde não há chunk
-     * carregado, do mesmo jeito que o nível não faz.
+     * O que muda com a edição é a cor num raio igual ao **alcance da maior fonte
+     * colorida** (o nível do cogumelo): esses são os chunks reescritos. As fontes
+     * que podem alcançá-los estão no máximo um chunk além (o alcance é bem menor
+     * que um chunk), então a leitura é essa caixa mais um anel — e só chunks
+     * **carregados** entram. O kernel resolve as divisas por coordenada, então a
+     * forma e a ordem dessa lista não importam e um chunk ausente simplesmente
+     * bloqueia a luz, como no canal de nível.
+     *
+     * Duas falhas antigas moravam aqui: só os chunks cujo **nível** mudou eram
+     * relidos (cogumelo dentro da luz de uma tocha nascia sem cor, e quebrar não
+     * limpava), e os chunks vizinhos que não mudaram eram tratados como vazios,
+     * então a cor de um cogumelo do chunk ao lado sumia ao editar uma tocha.
+     *
+     * Devolve os chunks gravados — a malha de um lê a borda do outro — quando a
+     * cor de algum deles mudou, e uma lista vazia quando nada mudou.
      */
-    propagateSpectrumRegion(chunks) {
-        let minCx = Infinity, maxCx = -Infinity, minCz = Infinity, maxCz = -Infinity;
-        for (const c of chunks) {
-            minCx = Math.min(minCx, c.cx); maxCx = Math.max(maxCx, c.cx);
-            minCz = Math.min(minCz, c.cz); maxCz = Math.max(maxCz, c.cz);
+    propagateSpectrumAround(x, z) {
+        const reach = this.spectrumReach ??= Math.max(1, ...Object.values(BLOCKS).map(block => (block?.lightSpectrum ? block.light ?? 0 : 0)));
+        const x0 = floorDiv(x - reach, CHUNK_SIZE), x1 = floorDiv(x + reach, CHUNK_SIZE);
+        const z0 = floorDiv(z - reach, CHUNK_SIZE), z1 = floorDiv(z + reach, CHUNK_SIZE);
+        const region = [], writable = new Set();
+        for (let cx = x0 - 1; cx <= x1 + 1; cx++) for (let cz = z0 - 1; cz <= z1 + 1; cz++) {
+            const chunk = this.getChunk(cx, cz);
+            if (!chunk) continue;
+            region.push(chunk);
+            if (cx >= x0 && cx <= x1 && cz >= z0 && cz <= z1) writable.add(chunk);
         }
-        const width = maxCx - minCx + 1, depth = maxCz - minCz + 1;
-        const scratch = this.spectrumScratch ??= {};
-        const out = scratch.localOut ??= [];
-        const region = scratch.localRegion ??= [];
-        region.length = 0;
-        out.length = 0;
-        // Região retangular (o kernel espera uma grade); chunk ausente entra como
-        // vazio opaco, e a cor dele é escrita num array descartável.
-        const voidOut = scratch.voidOut ??= new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT * 3);
-        for (let dz = 0; dz < depth; dz++) for (let dx = 0; dx < width; dx++) {
-            const chunk = chunks.find(c => c.cx === minCx + dx && c.cz === minCz + dz) ?? null;
-            region.push(chunk ?? this.emptySpectrumChunk());
-            out.push(chunk ? chunk.blockLightColor : voidOut);
-        }
-        const options = scratch.localOptions ??= {
-            blocks: BLOCKS, chunkSize: CHUNK_SIZE, leavesId: ID.LEAVES,
-            emission: (type, chunk, index) => this.spectrumSourceAt(chunk, index),
-            sourcesOf: (chunk) => (chunk.isSpectrumVoid ? null : this.spectrumSourcesOf(chunk)),
-        };
-        return propagateBlockLightSpectrum(region, out, { ...options, scratch: scratch.localKernel ??= {} });
-    }
-
-    /** Chunk vazio do truque da região esparsa: piso opaco, sem luz, sem cor. */
-    emptySpectrumChunk() {
-        const scratch = this.spectrumScratch ??= {};
-        const chunk = scratch.voidChunk ??= (() => {
-            const volume = CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT;
-            return {
-                cx: 0, cz: 0, isSpectrumVoid: true,
-                data: new Uint8Array(volume).fill(ID.STONE),
-                blockLight: new Uint8Array(volume),
-                blockLightColor: new Uint8Array(volume * 3),
-            };
-        })();
-        chunk.blockLight.fill(0);
-        return chunk;
+        if (!writable.size) return [];
+        return this.propagateSpectrum(region, writable).length ? [...writable] : [];
     }
 
     propagateLightChannel(region, regionIndex, channel, seedEmitters) {
@@ -1019,7 +1011,9 @@ class World {
         const localEmitter = typeProto => typeProto === 0 ||
             BLOCKS[typeProto]?.render === 'torch' || isGlowMushroom(typeProto, ID);
         if (oldType !== type && localEmitter(oldType) && localEmitter(type)) {
-            this.queueLocalLight(x,y,z);
+            // Colocar ou quebrar um cogumelo muda a **cor** mesmo quando o nível
+            // não muda (a tocha ao lado já iluminava a célula): a fila precisa saber.
+            this.queueLocalLight(x,y,z,Boolean(BLOCKS[oldType]?.lightSpectrum || BLOCKS[type]?.lightSpectrum));
         } else this.lightDirty.add(chunk);
         if (type !== 0 && y > chunk.maxY) chunk.maxY = y;
 

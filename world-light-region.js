@@ -140,12 +140,61 @@ export function rebuildLocalBlockLight({ x, y, z, read, emission, attenuation, w
 // mesmos buckets do nível. Não há segunda reconstrução do nível nem alocação por
 // chamada — os acumuladores moram em `scratch`.
 
+// ## Onde a cor foi parar: a região **não tem forma**, tem coordenadas
+//
+// A versão anterior deduzia a grade pelo número de chunks (`round(sqrt(n))`
+// colunas, índice `cz * colunas + cx`). Isso só vale para uma região quadrada,
+// completa e em ordem linha a linha — e nenhum produtor entregava isso:
+// `collectChunkRegion` monta a lista com `dx` externo (X e Z trocados) e ainda
+// **pula** chunk não carregado (a grade quebra), e a edição local entregava
+// caixas 2×1 (lidas como 1 coluna × 2 linhas). O nível
+// escalar atravessava a divisa; a cor ia para o chunk errado — ou nenhum — e a
+// parede do outro lado caía para a curva âmbar da tocha.
+//
+// Agora cada chunk diz onde está (`cx`, `cz`) e a divisa é resolvida por
+// coordenada. A ordem e a forma da região deixam de importar; chunk que não
+// está na lista bloqueia a luz, como um chunk não carregado bloqueia o nível.
+// Só chunk **sem** coordenada (tabelas sintéticas de teste) cai na grade antiga.
+
+/**
+ * As células que cada array de cor tem **pintadas**, por identidade do array.
+ *
+ * É o que torna a limpeza exata e independente de quem pintou: a passada de
+ * região e a edição local usam layouts de índice diferentes, e um rastro
+ * guardado no `scratch` de uma não servia à outra (a luz fantasma do
+ * BUG-20261209). Aqui o rastro mora no **dado**, não no chamador. Um array que o
+ * kernel nunca viu é varrido uma vez para descobrir o que ele já contém.
+ */
+const PAINTED_COLOR = new WeakMap();
+
+function paintedCellsOf(out) {
+    let list = PAINTED_COLOR.get(out);
+    if (!list) {
+        list = [];
+        for (let i = 0, n = out.length / 3; i < n; i++) {
+            if (out[i * 3] | out[i * 3 + 1] | out[i * 3 + 2]) list.push(i);
+        }
+        PAINTED_COLOR.set(out, list);
+    }
+    return list;
+}
+
 /**
  * Propaga a cor da luz artificial por uma região de chunks.
  *
- * `region` é a mesma lista do nível (cada chunk com `data` e `blockLight`), e
- * `colorOut` um `Uint8Array(células × 3)` por chunk — a **cor da célula**
- * (0..254; 0 é "sem cor", o caminho quente âmbar).
+ * `region` é a lista de chunks que **leem** (cada um com `data`, `blockLight`,
+ * `cx` e `cz`), em qualquer ordem. `colorOut[i]` é o `Uint8Array(células × 3)`
+ * de `region[i]` — a **cor da célula** (0..254; 0 é "sem cor", o caminho quente
+ * âmbar) — ou `null` para um chunk **somente leitura**: ele empresta fontes e
+ * oclusão, mas não é apagado nem reescrito. É o caso do halo da região de luz,
+ * cujas fontes de fora do halo não estão na lista e, portanto, não dá para
+ * refazer a cor dele com o que se vê.
+ *
+ * Os arrays gravados são **reconciliados**, não zerados: só as células cuja cor
+ * mudou são escritas, e `scratch.changedChunks` recebe os índices da região que
+ * mudaram (o chamador remalha só esses). Sem nenhuma fonte colorida na região o
+ * kernel apenas apaga o que sobrou de uma passada anterior — é o que limpa a luz
+ * de um cogumelo quebrado.
  *
  * `options`:
  *  - `sourcesOf(chunk)` → lista de índices locais das células emissivas (o jogo
@@ -166,41 +215,45 @@ export function propagateBlockLightSpectrum(region, colorOut, options = {}) {
     const chunkSize = options.chunkSize ?? 16;
     const volume = region[0].blockLight?.length || chunkSize * chunkSize * 64;
     const height = Math.max(1, Math.round(volume / (chunkSize * chunkSize)));
+    const cells = chunks * volume;
+
+    // Onde cada chunk está. Com coordenadas a região pode ter qualquer forma e
+    // ordem; sem elas vale a grade antiga (linha a linha, `round(sqrt(n))` colunas).
+    let located = true;
+    for (let i = 0; i < chunks; i++) {
+        if (!Number.isInteger(region[i].cx) || !Number.isInteger(region[i].cz)) { located = false; break; }
+    }
     const columns = Math.max(1, Math.round(Math.sqrt(chunks)));
     const rows = Math.ceil(chunks / columns);
-    const cells = chunks * volume;
+    const chunkAt = (cx, cz) => {
+        if (located) {
+            for (let i = 0; i < chunks; i++) if (region[i].cx === cx && region[i].cz === cz) return i;
+            return -1;
+        }
+        if (cx < 0 || cx >= columns || cz < 0 || cz >= rows) return -1;
+        const index = cz * columns + cx;
+        return index < chunks ? index : -1;
+    };
+    const chunkOf = (cell) => Math.floor(cell / volume);
+    const localOf = (cell) => cell - chunkOf(cell) * volume;
+
     const scratch = options.scratch ?? {};
     // Um acumulador por canal: três máximos independentes, nunca uma média
-    // entre fontes (ver o cabeçalho da seção).
-    if (!scratch.acc || scratch.acc.length < cells * 3) scratch.acc = new Uint8Array(cells * 3);
-    if (!scratch.mark || scratch.mark.length < cells) scratch.mark = new Uint32Array(cells);
-    if (!scratch.spread || scratch.spread.length < cells) scratch.spread = new Uint8Array(cells);
-    const acc = scratch.acc, mark = scratch.mark, spreadLevel = scratch.spread;
-    const stamp = (scratch.stamp = ((scratch.stamp ?? 0) + 1) >>> 0) || 1;
+    // entre fontes (ver o cabeçalho da seção). Eles ocupam alguns MB numa região
+    // de 25 chunks, então só existem quando há fonte colorida: o kernel também
+    // roda sem nenhuma, só para apagar o rastro de uma passada anterior.
+    let acc = null, mark = null, spreadLevel = null, stamp = 0;
+    const prepare = () => {
+        if (!scratch.acc || scratch.acc.length < cells * 3) scratch.acc = new Uint8Array(cells * 3);
+        if (!scratch.mark || scratch.mark.length < cells) scratch.mark = new Uint32Array(cells);
+        if (!scratch.spread || scratch.spread.length < cells) scratch.spread = new Uint8Array(cells);
+        acc = scratch.acc; mark = scratch.mark; spreadLevel = scratch.spread;
+        stamp = (scratch.stamp = ((scratch.stamp ?? 0) + 1) >>> 0) || 1;
+    };
     const touched = scratch.touched ??= [];
     touched.length = 0;
-
-    // Limpeza do rastro da passada anterior. O rastro (`painted`) só vale para
-    // **estes mesmos** buffers: a passada de região e a da edição local usam
-    // scratch diferentes, e o `painted` de um índice de região não quer dizer
-    // nada em outro layout. Quando os buffers não são os mesmos, cai no
-    // `fill` — que é linear, barato (alguns MB) e garante zero luz fantasma.
-    const previous = scratch.painted, previousOut = scratch.paintedOut;
-    let sameBuffers = Boolean(previous && previousOut && previousOut.length === chunks);
-    if (sameBuffers) {
-        for (let i = 0; i < chunks; i++) if (previousOut[i] !== colorOut[i]) { sameBuffers = false; break; }
-    }
-    if (sameBuffers) {
-        for (let cursor = 0; cursor < previous.length; cursor++) {
-            const cell = previous[cursor];
-            const chunkIndex = Math.floor(cell / volume), local = cell - chunkIndex * volume;
-            const out = colorOut[chunkIndex];
-            if (!out) continue;
-            out[local * 3] = 0; out[local * 3 + 1] = 0; out[local * 3 + 2] = 0;
-        }
-    } else {
-        for (let i = 0; i < chunks; i++) colorOut[i]?.fill(0);
-    }
+    const changedChunks = scratch.changedChunks ??= [];
+    changedChunks.length = 0;
     const touch = (cell) => {
         if (mark[cell] === stamp) return false;
         mark[cell] = stamp;
@@ -230,21 +283,16 @@ export function propagateBlockLightSpectrum(region, colorOut, options = {}) {
             // de uma tocha continua acendendo só 6 células de azul.
             const level = Math.min(15, Math.max(2, source.light | 0));
             const cell = offset + i;
+            if (!acc) prepare();
             touch(cell);
             for (let c = 0; c < 3; c++) if (source.rgb[c] > acc[cell * 3 + c]) acc[cell * 3 + c] = source.rgb[c];
             buckets[level].push(cell);
             colored++;
         }
     }
-    if (!colored) {
-        scratch.painted = null; scratch.paintedOut = null;
-        return 0;
-    }
 
-    const chunkOf = (cell) => Math.floor(cell / volume);
-    const localOf = (cell) => cell - chunkOf(cell) * volume;
     const neighbors = scratch.neighbors ??= [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
-    for (let level = 15; level > 1; level--) {
+    for (let level = 15; colored && level > 1; level--) {
         const queue = buckets[level];
         for (let cursor = 0; cursor < queue.length; cursor++) {
             const cell = queue[cursor];
@@ -258,7 +306,8 @@ export function propagateBlockLightSpectrum(region, colorOut, options = {}) {
             const lx = local % chunkSize;
             const y = Math.floor(local / (chunkSize * chunkSize));
             const lz = Math.floor(local / chunkSize) % chunkSize;
-            const cx = chunkIndex % columns, cz = Math.floor(chunkIndex / columns);
+            const cx = located ? region[chunkIndex].cx : chunkIndex % columns;
+            const cz = located ? region[chunkIndex].cz : Math.floor(chunkIndex / columns);
             for (let d = 0; d < 6; d++) {
                 const step = neighbors[d];
                 const ny = y + step[1];
@@ -266,9 +315,9 @@ export function propagateBlockLightSpectrum(region, colorOut, options = {}) {
                 let nx = lx + step[0], nz = lz + step[2], ncx = cx, ncz = cz;
                 if (nx < 0) { ncx--; nx += chunkSize; } else if (nx >= chunkSize) { ncx++; nx -= chunkSize; }
                 if (nz < 0) { ncz--; nz += chunkSize; } else if (nz >= chunkSize) { ncz++; nz -= chunkSize; }
-                if (ncx < 0 || ncx >= columns || ncz < 0 || ncz >= rows) continue;
-                const targetChunk = ncz * columns + ncx;
-                if (targetChunk >= chunks) continue;
+                // Chunk fora da região: bloqueia, como o nível faz com chunk não carregado.
+                const targetChunk = chunkAt(ncx, ncz);
+                if (targetChunk < 0) continue;
                 const target = region[targetChunk];
                 const targetLocal = nx + nz * chunkSize + ny * chunkSize * chunkSize;
                 const type = target.data[targetLocal];
@@ -296,18 +345,46 @@ export function propagateBlockLightSpectrum(region, colorOut, options = {}) {
     // Grava o maior de cada canal, limitado a 254 (o 255 do array zerado fica
     // reservado como "sem cor"). Sem divisão por peso: cada canal é o pico que
     // aquela célula recebeu, então uma fonte nunca apaga o canal de outra.
+    //
+    // Reconciliação em vez de `fill(0)` + reescrita: o que já estava pintado e
+    // continua igual não é tocado, o que mudou é escrito, e o que sumiu é zerado.
+    // O rastro anterior é lido **antes** de qualquer escrita.
+    const previous = scratch.previous ??= [], fresh = scratch.fresh ??= [], flagged = scratch.flagged ??= [];
+    previous.length = fresh.length = flagged.length = chunks;
+    for (let k = 0; k < chunks; k++) {
+        previous[k] = colorOut[k] ? paintedCellsOf(colorOut[k]) : null;
+        fresh[k] = colorOut[k] ? [] : null;
+        flagged[k] = false;
+    }
     for (let cursor = 0; cursor < touched.length; cursor++) {
         const cell = touched[cursor];
         const r = acc[cell * 3], g = acc[cell * 3 + 1], b = acc[cell * 3 + 2];
-        if (!(r > 0) && !(g > 0) && !(b > 0)) continue;
-        const chunkIndex = chunkOf(cell), local = localOf(cell);
-        const out = colorOut[chunkIndex];
+        if (!(r > 0) && !(g > 0) && !(b > 0)) { mark[cell] = 0; continue; }
+        const k = chunkOf(cell), out = colorOut[k];
         if (!out) continue;
-        out[local * 3] = r > 254 ? 254 : r;
-        out[local * 3 + 1] = g > 254 ? 254 : g;
-        out[local * 3 + 2] = b > 254 ? 254 : b;
+        const local = localOf(cell), base = local * 3;
+        const nr = r > 254 ? 254 : r, ng = g > 254 ? 254 : g, nb = b > 254 ? 254 : b;
+        if (out[base] !== nr || out[base + 1] !== ng || out[base + 2] !== nb) {
+            out[base] = nr; out[base + 1] = ng; out[base + 2] = nb;
+            flagged[k] = true;
+        }
+        fresh[k].push(local);
     }
-    scratch.painted = touched.slice();
-    scratch.paintedOut = colorOut.slice(0, chunks);
+    for (let k = 0; k < chunks; k++) {
+        const out = colorOut[k];
+        if (!out) continue;
+        const old = previous[k], offset = k * volume;
+        for (let cursor = 0; cursor < old.length; cursor++) {
+            const local = old[cursor];
+            if (colored && mark[offset + local] === stamp) continue;   // repintada acima
+            const base = local * 3;
+            if (out[base] | out[base + 1] | out[base + 2]) {
+                out[base] = 0; out[base + 1] = 0; out[base + 2] = 0;
+                flagged[k] = true;
+            }
+        }
+        PAINTED_COLOR.set(out, fresh[k]);
+        if (flagged[k]) changedChunks.push(k);
+    }
     return colored;
 }
