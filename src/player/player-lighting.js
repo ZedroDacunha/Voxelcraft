@@ -5,9 +5,9 @@ import { heldLightWarmth } from '../../world-point-lights.js';
  * cópias da manga/armadura em primeira pessoa. Itens usam cópias isoladas,
  * pois o original pode pertencer ao terreno, inventário ou outro mob. */
 export function createPlayerLighting(THREE) {
-    const uniform={value:new THREE.Vector2(1,0)};
+    const uniform=Object.assign({value:new THREE.Vector2(1,0),hue:new THREE.Vector4(1,1,1,0)});
     const modelMaterials=new WeakSet(), heldCopies=new Map(), sharedCopies=new Map(), heldParts=[];
-    const composed={sky:1,block:0};
+    const composed={sky:1,block:0,hue:null,hueStrength:0};
     let heldId=-1;
     function prepareModel(root) {
         root.traverse(part=>{
@@ -59,6 +59,7 @@ export function createPlayerLighting(THREE) {
         const held=heldLightWarmth(heldIntensity);
         composed.sky=light.sky;
         composed.block=1-(1-light.block)*(1-held);
+        composed.hue=light.hue; composed.hueStrength=light.hueStrength??0;
         setVoxelObjectLight(uniform,composed);
         for(const [source,copy] of heldCopies){
             copy.color.copy(source.color);

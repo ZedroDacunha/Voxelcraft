@@ -800,3 +800,13 @@ test('módulo no importmap, na casca offline e os quatro canais no jogo', () => 
     assert.match(jogo, /if \(!light \|\| !\(light\.intensity > 0\)\) \{\s*particleHeldLight\.active = false;/);
     assert.ok(!jogo.includes('getSkyState'), 'o estado do céu saiu: quem manda é a luz da cena');
 });
+
+test('a matiz RGB local tinge estilhaços para vermelho/azul e não acende o breu', () => {
+    const common = { sky: 0, block: 0.5, ambient: { r: 0, g: 0, b: 0 }, time: 0, held: null };
+    const red = particleLightInto({ ...common, hue: [1, 0.2, 0.18], hueStrength: 0.82 }, {});
+    const blue = particleLightInto({ ...common, hue: [0.2, 0.4, 1], hueStrength: 0.8 }, {});
+    assert.ok(red.r > red.b && red.r > red.g);
+    assert.ok(blue.b > blue.r && blue.b > blue.g);
+    const dark = particleLightInto({ ...common, block: 0, hue: null, hueStrength: 0 }, {});
+    assert.deepEqual(dark, { r: 0, g: 0, b: 0 });
+});
