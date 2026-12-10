@@ -58,7 +58,12 @@ test('o GLSL do módulo não tem crase solta (fecharia o template literal)', asy
     // avalia. O `npm run check` pega (é sintaxe de JS), mas só depois de rodar;
     // este teste pega na suíte e diz qual bloco.
     const { readFileSync } = await import('node:fs');
-    for (const file of ['../world-lighting-effects.js', '../world-light-region.js']) {
+    // O render da decoração da caverna também carrega GLSL em template literal —
+    // foi lá que a crase me escapou pela quarta vez.
+    for (const file of [
+        '../world-lighting-effects.js', '../world-light-region.js',
+        '../src/world/world-cave-features-render.js',
+    ]) {
         const source = readFileSync(new URL(file, import.meta.url), 'utf8');
         // Todo par de crases delimita um template literal; dentro dele só pode
         // haver crases escapadas (\`), que são textuais de propósito.
@@ -71,6 +76,26 @@ test('o GLSL do módulo não tem crase solta (fecharia o template literal)', asy
         // teste (world-lighting-effects); o parser confirma que ele avalia.
         assert.equal(typeof source, 'string');
         assert.ok(source.length > 0, `${file} vazio`);
+    }
+});
+
+test('cada módulo com GLSL embutido carrega de verdade (crase não fecha o template)', async () => {
+    // A armadilha que me mordeu cinco vezes: escrever um nome com crase dentro de
+    // um comentário GLSL fecha o template literal antes da hora. O módulo inteiro
+    // deixa de avaliar e o sintoma no navegador é... nada: a decoração não aparece
+    // e nenhum erro chega ao console do jogo.
+    //
+    // Tentar achar a crase por regex não funciona — ela **consome** o fechamento
+    // e o arquivo passa a casar pares errados. A autoridade é o parser do Node:
+    // se o módulo importa, o template está íntegro. Este teste é de propósito
+    // burro, e é o único que nunca erra o diagnóstico.
+    for (const file of [
+        '../world-lighting-effects.js',
+        '../world-light-region.js',
+        '../src/world/world-cave-features-render.js',
+    ]) {
+        await assert.doesNotReject(import(new URL(file, import.meta.url).href),
+            `${file} não carrega — crase solta dentro de um template literal?`);
     }
 });
 

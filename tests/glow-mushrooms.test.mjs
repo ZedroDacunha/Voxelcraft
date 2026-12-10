@@ -20,10 +20,17 @@ import { CHUNK_SIZE, WORLD_HEIGHT } from '../world-save-settings.js';
 import { BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS, WATER_LEVEL } from '../src/world/world-constants.js';
 import { TerrainGenerator } from '../world-terrain.js';
 import {
-    GLOW_MUSHROOM_VARIANTS, glowMushroomVariantOfBlock, isGlowMushroom, isMushroomAnchorAt, mushroomPocketAt,
+    GLOW_MUSHROOM_VARIANTS, glowMushroomBoxes, glowMushroomVariantOfBlock, isGlowMushroom, isMushroomAnchorAt,
+    mushroomPocketAt,
 } from '../src/world/world-cave-features.js';
 import { COLOR_FULL, blockLightSource, mixSpectra, spectrumColor, tintWarmLight, WARM_COLOR } from '../world-light-spectrum.js';
 import { propagateBlockLightSpectrum, rebuildLocalBlockLight } from '../world-light-region.js';
+import { GLOW_MUSHROOM_CAP_TOP } from '../world-textures.js';
+import * as THREE from '../vendor/three/three.module.js';
+import { InstancedBlockManager } from '../world-instanced-manager.js';
+import {
+    configureCaveFeatureLighting, MUSHROOM_GLOW_TARGET, mushroomGlowGain,
+} from '../src/world/world-cave-features-render.js';
 
 const CONFIG = Object.freeze({
     CHUNK_SIZE, WORLD_HEIGHT, WATER_LEVEL, ID, BIOME,
@@ -376,7 +383,7 @@ test('o render da decoração tem material por variante com a cor do espectro', 
     const render = readFileSync(new URL('../src/world/world-cave-features-render.js', import.meta.url), 'utf8');
     assert.ok(render.includes('LIGHT_SPECTRA[variant.spectrum]'), 'material não usa o espectro da variante');
     assert.ok(render.includes('uCaveTint') && render.includes('uCaveTintMix'), 'tint não chega ao material');
-    assert.ok(render.includes('cave-feature-light-v2'), 'cache key não versiona o tint');
+    assert.ok(render.includes('cave-feature-light-v3'), 'cache key não versiona o tint e o ganho');
     // Silhueta compartilhada: as duas cores usam a mesma geometria.
     assert.ok(render.includes('glowMushroomBoxes(variant)'), 'geometria não comparece a variante');
 });
@@ -675,4 +682,221 @@ test('a cor do cogumelo atravessa a conversão de espaço de cor certa', async (
     assert.match(textures, /colorSpace\s*=\s*THREE\.SRGBColorSpace/, 'o atlas perdeu o sRGB');
     // E a emissão do terreno é linear (soma de vetores, sem `pow` na matiz).
     assert.doesNotMatch(buffer, /voxelHueStrengthOf[\s\S]{0,400}pow\(/, 'a matiz ganhou uma gama própria');
+});
+
+
+// ---------------------------------------------------------------------------
+// Render — Etapa 2: a cor por instância existe ANTES do primeiro quadro
+// ---------------------------------------------------------------------------
+
+/**
+ * O bug medido: `instanceColor` era criado preguiçosamente, na primeira
+ * instância que trazia cor. Se a primeira vinha sem, o lote ficava sem o
+ * atributo; quando a segunda trazia, a primeira ficava em `[1,1,1]` — **luz
+ * máxima**. O shader usa `instanceColor.r` como céu e `.g` como luz do bloco,
+ * então o cogumelo nascia estourado e só o programa compilado sem
+ * `USE_INSTANCING_COLOR` corrigia, até o próximo relight.
+ */
+function loteDeProva() {
+    const scene = new THREE.Scene();
+    const manager = new InstancedBlockManager(THREE, scene);
+    manager.registerType('prova', new THREE.BoxGeometry(), new THREE.MeshLambertMaterial(), { maxCapacity: 4 });
+    const mesh = () => [...scene.children].find(c => c.isInstancedMesh);
+    return { manager, mesh };
+}
+
+test('o lote nasce com instanceColor: nenhum quadro sem o atributo', () => {
+    const { manager, mesh } = loteDeProva();
+    // Primeira instância SEM cor — era exatamente este o caso que deixava o lote
+    // sem `USE_INSTANCING_COLOR` e a decoração no caminho cinza fixo.
+    manager.addInstance('prova', [0, 0, 0], null, 1, null);
+    const m = mesh();
+    assert.ok(m.instanceColor, 'o lote ficou sem instanceColor depois da primeira instância');
+    assert.deepEqual(
+        [m.instanceColor.getX(0), m.instanceColor.getY(0), m.instanceColor.getZ(0)],
+        [0, 0, 0],
+        'instância sem leitura de luz tem de ficar apagada, não em luz máxima',
+    );
+});
+
+test('instância anterior sem cor não vira [1,1,1] quando chega uma colorida', () => {
+    const { manager, mesh } = loteDeProva();
+    manager.addInstance('prova', [0, 0, 0], null, 1, null);
+    manager.addInstance('prova', [1, 0, 0], null, 1, [0.25, 0.9, 1]);
+    const m = mesh();
+    assert.deepEqual([m.instanceColor.getX(0), m.instanceColor.getY(0), m.instanceColor.getZ(0)], [0, 0, 0]);
+    // O atributo é Float32: comparar com tolerância, não por igualdade exata.
+    const cor = [m.instanceColor.getX(1), m.instanceColor.getY(1), m.instanceColor.getZ(1)];
+    [0.25, 0.9, 1].forEach((esperado, i) => assert.ok(Math.abs(cor[i] - esperado) < 1e-6, `canal ${i}`));
+});
+
+test('crescer o lote preserva a cor de quem já estava lá', () => {
+    const { manager, mesh } = loteDeProva();
+    manager.addInstance('prova', [0, 0, 0], null, 1, [0.1, 0.2, 0.3]);
+    manager.addInstance('prova', [1, 0, 0], null, 1, [0.4, 0.5, 0.6]);
+    // Passa da capacidade 4: o `#grow` troca a malha e a nova tem de carregar a cor.
+    for (let i = 1; i < 40; i++) manager.addInstance('prova', [i, 0, 0], null, 1, [0.7, 0.8, 0.9]);
+    const m = mesh();
+    assert.ok(m.instanceColor, 'o lote crescido perdeu instanceColor');
+    assert.ok(Math.abs(m.instanceColor.getX(1) - 0.4) < 1e-6, 'a cor da instância antiga se perdeu no crescimento');
+    assert.ok(Math.abs(m.instanceColor.getZ(1) - 0.6) < 1e-6);
+    assert.ok(Math.abs(m.instanceColor.getY(39) - 0.8) < 1e-6, 'a cor da instância nova não foi escrita');
+});
+
+test('a marca de fonte própria separa chapéu de haste na geometria', () => {
+    // O alpha do atributo de cor diz se a peça é a fonte (chapéu) ou só o corpo
+    // que reflete (haste). Sem isso, o brilho próprio entrava na haste e o termo
+    // quente entrava no chapéu — a soma estourava o vermelho.
+    for (const variant of [0, 1]) {
+        const boxes = glowMushroomBoxes(variant);
+        assert.equal(boxes.length, 4);
+        assert.equal(boxes.filter(b => b.ownLight).length, 3, 'os três discos do chapéu são fonte');
+        assert.equal(boxes.filter(b => !b.ownLight).length, 1, 'só a haste não é fonte');
+        // A peça sem brilho próprio é a de baixo (a haste), a que toca o chão.
+        assert.equal(boxes[0].ownLight ?? false, false, 'a haste tem de ser a primeira peça');
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Calibração do brilho próprio: mesma luz nas duas cores, sem estourar
+// ---------------------------------------------------------------------------
+
+/**
+ * Réplica fiel do fragmento para o **topo do chapéu** (a face mais clara, a que
+ * define o brilho percebido): `albedo · espectro_normalizado · glow · ganho`.
+ * O chapéu não recebe o termo quente do voxel nem modulação ambiente — ele é a
+ * fonte. O albedo vem da paleta real do atlas (`GLOW_MUSHROOM_CAP_TOP`), porque
+ * o cap do azul é muito mais claro que o do vermelho e isso entra na conta.
+ */
+function topoDoChapeu(variant) {
+    const albedo = GLOW_MUSHROOM_CAP_TOP[variant].map(c => {
+        const v = c;
+        return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    });
+    const espectro = LIGHT_SPECTRA[variant];
+    const pico = Math.max(...espectro);
+    const hue = espectro.map(c => c / pico);
+    const ganho = mushroomGlowGain(espectro, GLOW_MUSHROOM_CAP_TOP[variant]);
+    const linear = albedo.map((a, i) => a * hue[i] * (CAVE_MUSHROOM_LIGHT / 15) * ganho);
+    return {
+        linear,
+        // Nenhum canal do emissivo pode passar de 1 **antes** de chegar à tela:
+        // se passa, o clamp do shader corta e a cor vira lavada.
+        estoura: linear.some(c => c > 1),
+        srgb: linear.map(c => Math.round(Math.min(1, Math.max(0, l2sGlow(c))) * 255)),
+    };
+}
+
+const l2sGlow = v => (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+const luminanciaGlow = rgb => {
+    const lin = rgb.map(c => {
+        const v = c / 255;
+        return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+};
+const saturacaoGlow = rgb => {
+    const hi = Math.max(...rgb), lo = Math.min(...rgb);
+    return hi ? (hi - lo) / hi : 0;
+};
+
+test('o ganho iguala a luminância das duas variantes', () => {
+    // Sem o ganho, o pico do espectro normalizado deixava o azul ~4× mais escuro
+    // que o vermelho no breu (`[33,79,129]` contra `[129,15,16]`), e o cap claro
+    // do azul ainda distorcia a conta.
+    const red = mushroomGlowGain(LIGHT_SPECTRA.red, GLOW_MUSHROOM_CAP_TOP.red);
+    const blue = mushroomGlowGain(LIGHT_SPECTRA.blue, GLOW_MUSHROOM_CAP_TOP.blue);
+    assert.ok(red > 0 && blue > 0);
+    // O ganho prometido é o que o módulo entrega — não um número solto.
+    const alvo = variante => {
+        const e = LIGHT_SPECTRA[variante];
+        const pico = Math.max(...e);
+        const albedo = GLOW_MUSHROOM_CAP_TOP[variante].map(c => {
+            const v = c;
+            return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        });
+        const lum = 0.2126 * (e[0] / pico) * albedo[0]
+            + 0.7152 * (e[1] / pico) * albedo[1]
+            + 0.0722 * (e[2] / pico) * albedo[2];
+        return lum * mushroomGlowGain(e, GLOW_MUSHROOM_CAP_TOP[variante]);
+    };
+    for (const variante of ['red', 'blue']) {
+        assert.ok(Math.abs(alvo(variante) - MUSHROOM_GLOW_TARGET) < 0.01,
+            `${variante}: o ganho entrega ${alvo(variante).toFixed(3)}, alvo ${MUSHROOM_GLOW_TARGET}`);
+    }
+});
+
+test('as duas cores brilham igual, saturadas e sem estourar', () => {
+    const red = topoDoChapeu('red'), blue = topoDoChapeu('blue');
+    for (const [nome, m] of [['vermelho', red], ['azul', blue]]) {
+        // Nada de branco/rosa neon (`GUIA-DE-ARTE.md` §13.2): nenhum canal estoura
+        // e a cor continua com matiz de verdade.
+        assert.ok(!m.estoura, `${nome} estourou o emissivo: ${JSON.stringify(m.linear)}`);
+        assert.ok(Math.max(...m.srgb) < 250, `${nome} no teto: ${JSON.stringify(m.srgb)}`);
+        assert.ok(saturacaoGlow(m.srgb) > 0.7,
+            `${nome} lavou: saturação ${saturacaoGlow(m.srgb).toFixed(2)} em ${JSON.stringify(m.srgb)}`);
+        assert.ok(Math.min(...m.srgb) > 0, `${nome} apagou no breu`);
+    }
+    // O ponto do ganho: as duas cores entregam a MESMA luz na tela.
+    const lr = luminanciaGlow(red.srgb), lb = luminanciaGlow(blue.srgb);
+    assert.ok(Math.abs(lr - lb) / Math.max(lr, lb) < 0.05,
+        `luminâncias diferentes: ${lr.toFixed(3)} vs ${lb.toFixed(3)}`);
+    // E são cores distintas, não dois tons de cinza.
+    assert.ok(saturacaoGlow(red.srgb) > 0.8 && saturacaoGlow(blue.srgb) > 0.7);
+    assert.notDeepEqual(red.srgb, blue.srgb);
+});
+
+test('o shader separa fonte de corpo pela marca de peça, não pelo material', () => {
+    const render = readFileSync(new URL('../src/world/world-cave-features-render.js', import.meta.url), 'utf8');
+    // A marca é um atributo de **1 float**, não o alfa do `color`: alfa ligaria
+    // USE_COLOR_ALPHA e a haste (alfa 0) ficaria transparente. O orçamento de 8
+    // atributos é do mesher do terreno, não desta geometria.
+    assert.ok(render.includes("setAttribute('caveOwnLight', new THREE.Float32BufferAttribute(ownLight, 1))"),
+        'a marca de fonte não é o atributo caveOwnLight');
+    assert.ok(!render.includes('Float32BufferAttribute(colors, 4)'),
+        'a marca não pode ir no alfa do color (transparência na haste)');
+    assert.ok(render.includes('attribute float caveOwnLight'), 'o vértice não declara a marca');
+    assert.ok(render.includes('vCaveOwn = caveOwnLight'), 'o vértice não lê a marca de fonte');
+    assert.ok(render.includes('varying float vCaveOwn'), 'o varying da marca não chega ao fragmento');
+    assert.ok(render.includes('mix(caveWarm, caveOwn, vCaveOwn)'),
+        'o fragmento não escolhe entre o quente do voxel e o brilho próprio');
+    // O ganho calibrado tem de entrar no emissivo e na chave do programa.
+    assert.ok(render.includes('uCaveTintGain'), 'o ganho calibrado não chega ao shader');
+    assert.ok(render.includes('v3-${glow.toFixed(3)}-${tintKey}-${tintGain.toFixed(3)}'),
+        'a chave do programa não separa os ganhos');
+    assert.ok(render.includes('mushroomGlowGain(tint, GLOW_MUSHROOM_CAP_TOP[variant.spectrum])'),
+        'o ganho não usa o albedo real da variante');
+});
+
+test('o ganho calibrado chega ao material de verdade (não fica no caminho)', () => {
+    // O bug: `createCaveFeatureMaterial` recebia `{glow, tint}` e **descartava** o
+    // `tintGain`. `createCaveFeatureAssets` calculava o ganho por variante e o
+    // material jogava fora — as duas cores voltavam ao brilho cru do espectro
+    // (azul 4× mais escuro que o vermelho), e nada quebrava visivelmente.
+    const ganhoVermelho = mushroomGlowGain(LIGHT_SPECTRA.red, GLOW_MUSHROOM_CAP_TOP.red);
+    const ganhoAzul = mushroomGlowGain(LIGHT_SPECTRA.blue, GLOW_MUSHROOM_CAP_TOP.blue);
+    assert.notEqual(ganhoVermelho.toFixed(3), ganhoAzul.toFixed(3),
+        'os ganhos têm de ser diferentes: eles corrigem albedos diferentes');
+
+    const chave = (tint, tintGain) => {
+        const mat = new THREE.MeshLambertMaterial();
+        configureCaveFeatureLighting(mat, { glow: 0.4, tint, tintGain });
+        return mat.customProgramCacheKey();
+    };
+    const kRed = chave(LIGHT_SPECTRA.red, ganhoVermelho);
+    const kBlue = chave(LIGHT_SPECTRA.blue, ganhoAzul);
+    assert.ok(kRed.includes(ganhoVermelho.toFixed(3)), 'o ganho do vermelho não entrou na chave do programa');
+    assert.ok(kBlue.includes(ganhoAzul.toFixed(3)), 'o ganho do azul não entrou na chave do programa');
+    assert.notEqual(kRed, kBlue, 'vermelho e azul não podem compartilhar programa');
+
+    // E o material público repassa o ganho em vez de descartá-lo.
+    const render = readFileSync(new URL('../src/world/world-cave-features-render.js', import.meta.url), 'utf8');
+    const inicio = render.indexOf('export function createCaveFeatureMaterial');
+    // Até o início da função seguinte: cortar no primeiro `}` pega a chave do
+    // objeto de opções, não o corpo.
+    const fim = render.indexOf('\n}', inicio);
+    const corpo = render.slice(inicio, fim);
+    assert.ok(corpo.includes('tintGain = 1'), 'createCaveFeatureMaterial não aceita o ganho');
+    assert.ok(/configureCaveFeatureLighting\(material, \{ glow, tint, tintGain \}\)/.test(corpo),
+        'createCaveFeatureMaterial calcula mas não repassa o ganho ao shader');
 });

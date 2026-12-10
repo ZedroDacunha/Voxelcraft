@@ -85,11 +85,15 @@ export function glowMushroomBoxes(variant = 0) {
         top: TILE.GLOW_MUSHROOM_STEM, side: TILE.GLOW_MUSHROOM_STEM, bottom: TILE.GLOW_MUSHROOM_STEM,
     });
     const capTiles = Object.freeze({ top: cap, side: cap, bottom: TILE.GLOW_MUSHROOM_STEM });
+    // `ownLight`: a peça é a **fonte** da célula (chapéu) ou só o corpo que
+    // reflete o que chega (haste)? O render usa a marca para não somar o termo
+    // quente do voxel em cima do brilho próprio do chapéu — a soma estourava o
+    // vermelho e lavava o azul (ver `configureCaveFeatureLighting`).
     return Object.freeze([
         box(6.0, 0.0, 6.0, 10.0, 5.0 + 0.5, 10.0, stemTiles),
-        box(3.5, 4.5, 3.5, 12.5, 7.0 + 0.5, 12.5, capTiles),
-        box(4.5, 6.5, 4.5, 11.5, 8.5 + 0.5, 11.5, capTiles),
-        box(6.0, 8.0, 6.0, 10.0, 9.25, 10.0, capTiles),
+        Object.freeze({ ...box(3.5, 4.5, 3.5, 12.5, 7.0 + 0.5, 12.5, capTiles), ownLight: true }),
+        Object.freeze({ ...box(4.5, 6.5, 4.5, 11.5, 8.5 + 0.5, 11.5, capTiles), ownLight: true }),
+        Object.freeze({ ...box(6.0, 8.0, 6.0, 10.0, 9.25, 10.0, capTiles), ownLight: true }),
     ]);
 }
 

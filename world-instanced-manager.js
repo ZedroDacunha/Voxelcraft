@@ -46,6 +46,29 @@ export class InstancedBlockManager {
         return mesh;
     }
 
+    /**
+     * O atributo `instanceColor` decide o `#define USE_INSTANCING_COLOR` do
+     * shader, e o three só o reconhece no **primeiro** use do programa. Criá-lo
+     * preguiçosamente (na primeira instância que traz cor) deixava o lote inteiro
+     * no caminho sem luz: a decoração usava `color * 0.12` fixo — cinza no breu,
+     * sem cor — até o primeiro `needsUpdate` depois de um relight. Pior: as
+     * instâncias que já estavam no lote ficavam com `[1,1,1]`, ou seja **luz
+     * máxima**, e o cogumelo estourava.
+     *
+     * Agora o atributo nasce com o lote, zerado, e quem não passa cor fica em
+     * `[0,0,0]` (nenhuma luz), que é o valor honesto para uma instância sem
+     * leitura de voxel. Um lote que mistura chamadas com e sem cor não corrompe
+     * mais as anteriores.
+     */
+    #ensureInstanceColor(state) {
+        const mesh = state.mesh;
+        if (mesh.instanceColor) return mesh.instanceColor;
+        mesh.instanceColor = new this.THREE.InstancedBufferAttribute(
+            new Float32Array(state.capacity * 3), 3,
+        ).setUsage(this.THREE.DynamicDrawUsage);
+        return mesh.instanceColor;
+    }
+
     addInstance(type, position, rotation = null, scale = 1, color = null) {
         const state = this.#getType(type);
         if (state.count === state.capacity) this.#grow(state);
@@ -54,14 +77,9 @@ export class InstancedBlockManager {
         const slot = state.count;
         const matrix = this.#composeMatrix(position, rotation, scale);
         state.mesh.setMatrixAt(slot, matrix);
-        if(color&&!state.mesh.instanceColor){
-            state.mesh.instanceColor=new this.THREE.InstancedBufferAttribute(new Float32Array(state.capacity*3).fill(1),3)
-                .setUsage(this.THREE.DynamicDrawUsage);
-        }
-        if(state.mesh.instanceColor){
-            state.mesh.instanceColor.setXYZ(slot,color?.[0]??1,color?.[1]??1,color?.[2]??1);
-            state.mesh.instanceColor.needsUpdate=true;
-        }
+        const colors = this.#ensureInstanceColor(state);
+        colors.setXYZ(slot,color?.[0]??0,color?.[1]??0,color?.[2]??0);
+        colors.needsUpdate=true;
         state.slotInstanceIds[slot] = id;
         state.instanceSlots.set(id, slot);
         state.count++;
@@ -197,12 +215,12 @@ export class InstancedBlockManager {
             nextMesh.setMatrixAt(slot, matrix);
         }
         nextMesh.instanceMatrix.needsUpdate = true;
-        if(oldMesh.instanceColor){
-            nextMesh.instanceColor=new this.THREE.InstancedBufferAttribute(new Float32Array(nextCapacity*3).fill(1),3)
-                .setUsage(this.THREE.DynamicDrawUsage);
-            nextMesh.instanceColor.array.set(oldMesh.instanceColor.array);
-            nextMesh.instanceColor.needsUpdate=true;
-        }
+        // Sempre: o atributo nasce com o lote (`#ensureInstanceColor`), então a
+        // nova malha tem de carregar os valores já escritos.
+        nextMesh.instanceColor=new this.THREE.InstancedBufferAttribute(new Float32Array(nextCapacity*3),3)
+            .setUsage(this.THREE.DynamicDrawUsage);
+        if(oldMesh.instanceColor)nextMesh.instanceColor.array.set(oldMesh.instanceColor.array);
+        nextMesh.instanceColor.needsUpdate=true;
 
         this.scene.remove(oldMesh);
         this.scene.add(nextMesh);

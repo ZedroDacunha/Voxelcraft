@@ -110,13 +110,39 @@ export function createHeldPointLight(THREE, scene) {
     return light;
 }
 
-/** Nunca troca a quantidade de luzes, mesmo quando guardada ou submersa: sem
+/** A cor de repouso da única PointLight: o âmbar da tocha. */
+export const HELD_LIGHT_DEFAULT_COLOR = HELD_LIGHTS.get(ID.TORCH).color;
+
+/**
+ * Devolve a luz ao estado da tocha sem acendê-la. É o **reset explícito**: guardar
+ * o cogumelo na mão (ou mergulhar, ou abrir o inventário) zerava só a
+ * intensidade, e a cor ficava a do último item — a tocha voltava **tingida** de
+ * vermelho ou azul até o jogador trocar de slot outra vez. O `intensity` 0
+ * esconde o problema no mundo, mas a luz reaparece colorida no primeiro item que
+ * ilumina por outro caminho, e os consumidores que leem `light.color` direto
+ * (partículas, chamas do céu) herdam o tom errado.
+ */
+export function resetHeldPointLight(light) {
+    const torch = heldLightFor(ID.TORCH);
+    light.color.setHex(torch.color);
+    light.distance = torch.distance;
+    light.decay = torch.decay;
+    light.intensity = 0;
+}
+
+/**
+ * Nunca troca a quantidade de luzes, mesmo quando guardada ou submersa: sem
  * `.visible`, sem add/remove (nada de recompilar shader), e só escritas em
- * campos — nenhuma alocação por quadro. */
+ * campos — nenhuma alocação por quadro.
+ *
+ * O caminho de **desligar** passa por `resetHeldPointLight`: cor, alcance,
+ * decaimento e intensidade voltam ao âmbar da tocha, nunca à cor do último
+ * cogumelo segurado.
+ */
 export function updateHeldPointLight(light, camera, itemId, underwater, time) {
     const spec = heldLightFor(itemId);
     if (!spec || underwater) {
-        light.intensity = 0;
+        resetHeldPointLight(light);
         return;
     }
     light.color.setHex(spec.color);

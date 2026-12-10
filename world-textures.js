@@ -44,6 +44,17 @@ const MUSHROOM_CAP_RED = Object.freeze([
 const MUSHROOM_CAP_BLUE = Object.freeze([
     [18, 64, 122], [43, 140, 255], [76, 201, 240], [159, 220, 255],
 ]);
+/**
+ * O tom **mais claro** do cap de cada variante, em sRGB 0..1 — a face do domo
+ * que recebe a luz de cima (§5). É a luminância que o brilho próprio do cogumelo
+ * precisa equalizar entre as cores, então o render importa daqui em vez de
+ * repetir os números (a paleta acima é a fonte).
+ */
+export const GLOW_MUSHROOM_CAP_TOP = Object.freeze({
+    red: Object.freeze(MUSHROOM_CAP_RED[MUSHROOM_CAP_RED.length - 1].map(c => c / 255)),
+    blue: Object.freeze(MUSHROOM_CAP_BLUE[MUSHROOM_CAP_BLUE.length - 1].map(c => c / 255)),
+});
+
 // Haste clara e fria: creme mineral, não branco (branco puro é proibido).
 const MUSHROOM_STEM = Object.freeze([
     [168, 168, 150], [192, 192, 174], [214, 214, 198],
