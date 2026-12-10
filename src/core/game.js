@@ -183,7 +183,7 @@ import {
 } from '../../world-tall-grass.js';
 import { gammaForBrightness, installBrightnessToneMapping } from '../../world-brightness.js';
 import {
-    canPlantGlowMushroom, glowMushroomVariantOfBlock, isCaveFeatureBlock,
+    canPlantGlowMushroom, glowMushroomPlacement, glowMushroomVariantOfBlock, isCaveFeatureBlock,
     isGlowMushroom, supportsGlowMushroom,
 } from '../world/world-cave-features.js';
 import {
@@ -1386,16 +1386,18 @@ class World {
             // âncora), não um sorteio novo por célula: um aglomerado de 3 sai
             // todo vermelho ou todo azul, como nasceu.
             const variant = mushroomVariant;
-            const batch = `cave-mushroom-${variant}@${batchX},${batchZ}`;
+            // Aparência por coordenada (deslocamento, giro, escala e broto):
+            // hash puro de `(x, y, z)` e da seed, para o aglomerado não parecer
+            // carimbo. O broto é um lote próprio (a mesma cor, outra geometria).
+            const look = glowMushroomPlacement(wx, y, wz, seed, variant);
+            const budGeometry = look.bud ? assets.geometries.mushroomBud?.[variant] : null;
+            const batch = `cave-mushroom-${variant}${budGeometry ? 'b' : ''}@${batchX},${batchZ}`;
             if (!this.decorations.hasType(batch)) {
-                this.decorations.registerType(batch, assets.geometries.mushroom[variant],
+                this.decorations.registerType(batch, budGeometry ?? assets.geometries.mushroom[variant],
                     assets.materials.mushroom[variant], { maxCapacity: 256 });
             }
-            // Giro e escala sortidos da seed: o aglomerado não parece carimbo.
-            const rotation = hash2(wz, wx, seed + 941) * Math.PI * 2;
-            const scale = 0.86 + hash2(wx, wz, seed + 947) * 0.28;
-            const id = this.decorations.addInstance(batch, [wx + 0.5, y, wz + 0.5],
-                [0, rotation, 0], scale, lightOf([cell]));
+            const id = this.decorations.addInstance(batch, [wx + 0.5 + look.dx, y, wz + 0.5 + look.dz],
+                [0, look.rotation, 0], look.scale, lightOf([cell]));
             return { type: batch, id, lightCells: [cell] };
         }
 

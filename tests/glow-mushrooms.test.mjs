@@ -385,7 +385,7 @@ test('o render da decoração tem material por variante com a cor do espectro', 
     assert.ok(render.includes('uCaveTint') && render.includes('uCaveTintMix'), 'tint não chega ao material');
     assert.ok(render.includes('cave-feature-light-v3'), 'cache key não versiona o tint e o ganho');
     // Silhueta compartilhada: as duas cores usam a mesma geometria.
-    assert.ok(render.includes('glowMushroomBoxes(variant)'), 'geometria não comparece a variante');
+    assert.ok(/glowMushroomBoxes\(variant[,)]/.test(render), 'geometria não comparece a variante');
 });
 
 test('os espeleotemas leem a matiz da célula para tingir a própria luz', () => {
@@ -777,13 +777,19 @@ test('a marca de fonte própria separa chapéu de haste na geometria', () => {
     // O alpha do atributo de cor diz se a peça é a fonte (chapéu) ou só o corpo
     // que reflete (haste). Sem isso, o brilho próprio entrava na haste e o termo
     // quente entrava no chapéu — a soma estourava o vermelho.
-    for (const variant of [0, 1]) {
-        const boxes = glowMushroomBoxes(variant);
-        assert.equal(boxes.length, 4);
-        assert.equal(boxes.filter(b => b.ownLight).length, 3, 'os três discos do chapéu são fonte');
-        assert.equal(boxes.filter(b => !b.ownLight).length, 1, 'só a haste não é fonte');
-        // A peça sem brilho próprio é a de baixo (a haste), a que toca o chão.
-        assert.equal(boxes[0].ownLight ?? false, false, 'a haste tem de ser a primeira peça');
+    for (const [variant, bud] of [[0, false], [1, false], [1, true]]) {
+        const boxes = glowMushroomBoxes(variant, { bud });
+        const fontes = boxes.filter(b => b.ownLight === true);
+        const lamelas = boxes.filter(b => typeof b.ownLight === 'number');
+        const corpo = boxes.filter(b => !b.ownLight);
+        assert.ok(fontes.length >= 3, 'os níveis do chapéu são fonte');
+        // As lamelas brilham **menos** que o chapéu (a sombra dele), mas não zero.
+        assert.ok(lamelas.length >= 1 && lamelas.every(b => b.ownLight > 0 && b.ownLight < 1), 'lamelas: fonte atenuada');
+        // A haste (raiz + coluna) só reflete: nenhuma peça de corpo é fonte.
+        assert.ok(corpo.length >= 2 && corpo.every(b => b.tiles.side === TILE.GLOW_MUSHROOM_STEM), 'o corpo é só a haste');
+        // A peça sem brilho próprio é a de baixo (a raiz), a que toca o chão.
+        assert.equal(boxes[0].ownLight ?? false, false, 'a raiz tem de ser a primeira peça');
+        assert.equal(boxes[0].min[1], 0);
     }
 });
 

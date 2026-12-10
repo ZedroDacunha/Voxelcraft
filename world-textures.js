@@ -22,78 +22,26 @@ import {
 } from './world-tool-textures.js';
 import { createTorchSpritePixels } from './src/textures/item-textures.js';
 import { glowMushroomBoxes } from './src/world/world-cave-features.js';
+import {
+    MUSHROOM_CAP_TOPS, mushroomCapSidePixel, mushroomCapTopPixel, mushroomGillsPixel,
+    mushroomGillsSidePixel, mushroomStemPixel,
+} from './src/textures/mushroom-textures.js';
 import { SPELEOTHEM_ROLE } from './src/world/world-cave-speleothems.js';
 
 /**
- * Cogumelo luminoso das cavernas.
+ * Cogumelo luminoso das cavernas: as texturas moram em
+ * `src/textures/mushroom-textures.js` (chapéu visto de cima e de lado, lamelas e
+ * haste, todas por projeção planar do modelo de `glowMushroomBoxes`).
  *
- * As faixas de cor vêm do `GUIA-DE-ARTE.md` §14.3 e §13.2: o **rubi** é o
- * vermelho do `#e63946` (sombra `#8f1f2a`, brilho `#ff5964`) e o **cobalto** é o
- * azul do `#2b8cff`/`#4cc9f0` (sombra `#12407a`, brilho `#9fdcff`). Nenhuma
- * primária pura (o vermelho `255, 0, 0` e o azul `0, 0, 255` ficam de fora) e
- * nenhum branco estourado — o chapéu tem de brilhar no escuro sem virar um
- * buraco branco na tela. O tom mais alto é o que casa com `#ff5964`/`#4cc9f0`,
- * e a matiz da luz ([[world-catalog.js]] › `LIGHT_SPECTRA`) é a dessas faixas.
- *
- * A luz vem de cima e da esquerda (§5): o centro do domo fica deslocado para
- * lá, e as lamelas aparecem como estrias verticais na metade de baixo.
- */
-const MUSHROOM_CAP_RED = Object.freeze([
-    [143, 31, 42], [198, 52, 62], [230, 57, 70], [255, 89, 100],
-]);
-const MUSHROOM_CAP_BLUE = Object.freeze([
-    [18, 64, 122], [43, 140, 255], [76, 201, 240], [159, 220, 255],
-]);
-/**
- * O tom **mais claro** do cap de cada variante, em sRGB 0..1 — a face do domo
- * que recebe a luz de cima (§5). É a luminância que o brilho próprio do cogumelo
- * precisa equalizar entre as cores, então o render importa daqui em vez de
- * repetir os números (a paleta acima é a fonte).
+ * O tom **mais claro** do chapéu de cada variante, em sRGB 0..1, é a face do
+ * domo que recebe a luz de cima (§5). É a luminância que o brilho próprio do
+ * cogumelo precisa equalizar entre as cores, então o render importa daqui em vez
+ * de repetir os números (a paleta do módulo de texturas é a fonte).
  */
 export const GLOW_MUSHROOM_CAP_TOP = Object.freeze({
-    red: Object.freeze(MUSHROOM_CAP_RED[MUSHROOM_CAP_RED.length - 1].map(c => c / 255)),
-    blue: Object.freeze(MUSHROOM_CAP_BLUE[MUSHROOM_CAP_BLUE.length - 1].map(c => c / 255)),
+    red: Object.freeze(MUSHROOM_CAP_TOPS[0].map(c => c / 255)),
+    blue: Object.freeze(MUSHROOM_CAP_TOPS[1].map(c => c / 255)),
 });
-
-// Haste clara e fria: creme mineral, não branco (branco puro é proibido).
-const MUSHROOM_STEM = Object.freeze([
-    [168, 168, 150], [192, 192, 174], [214, 214, 198],
-]);
-
-function glowMushroomCapPixel(x, y, palette) {
-    const u = ((x % TILE_PX) + TILE_PX) % TILE_PX;
-    const v = ((y % TILE_PX) + TILE_PX) % TILE_PX;
-    // Domo com o brilho deslocado para cima/esquerda (a luz do mundo vem daí).
-    const dx = (u - 13.5) / 15.5;
-    const dy = (v - 13.5) / 15.5;
-    const dome = Math.max(0, 1 - Math.hypot(dx, dy) * 1.02);
-    // Lamelas: estrias que só aparecem da metade para baixo do chapéu.
-    const gillPhase = 2 * Math.PI / TILE_PX;
-    const gill = v > 15 ? 0.5 + 0.5 * Math.sin(u * gillPhase * 6) : 0.5;
-    const grain = hash2(u, v, 5107);
-    const level = dome * 2.5 + gill * 0.4 + (grain - 0.5) * 0.85;
-    const tone = palette[Math.max(0, Math.min(palette.length - 1, Math.round(level)))];
-    const jitter = (grain - 0.5) * 9;
-    // O topo do rubi é 255 no canal R: o jitter **não pode** estourar o byte,
-    // nem apagar o canal no piso (o `clamp` mantém o grão sem estourar).
-    const clamp = value => Math.max(0, Math.min(255, Math.round(value)));
-    return [clamp(tone[0] + jitter), clamp(tone[1] + jitter), clamp(tone[2] + jitter * 0.8)];
-}
-
-function glowMushroomStemPixel(x, y) {
-    const u = ((x % TILE_PX) + TILE_PX) % TILE_PX;
-    const v = ((y % TILE_PX) + TILE_PX) % TILE_PX;
-    // Fibras verticais: a haste é um feixe, não um cilindro liso.
-    const fiber = 0.5 + 0.5 * Math.sin(u * (2 * Math.PI / TILE_PX) * 5 + Math.sin(v * 0.35) * 0.8);
-    const grain = hash2(Math.floor(u / 2), Math.floor(v / 2), 5113);
-    // Mais escura embaixo (onde entra na rocha), mais clara no topo.
-    const lift = v / TILE_PX;
-    const level = fiber * 1.1 + grain * 0.9 + lift * 0.7;
-    const tone = MUSHROOM_STEM[Math.max(0, Math.min(MUSHROOM_STEM.length - 1, Math.round(level)))];
-    const jitter = (grain - 0.5) * 7;
-    const clamp = value => Math.max(0, Math.min(255, Math.round(value)));
-    return [clamp(tone[0] + jitter), clamp(tone[1] + jitter), clamp(tone[2] + jitter)];
-}
 
 // ---- Espeleotemas (estalactites e estalagmites) --------------------------
 //
@@ -596,11 +544,19 @@ export function createTilePixelSource() {
                 return [base + j(6), base - 34 + j(6), 46 + j(5)];
             }
             case TILE.GLOW_MUSHROOM_CAP_RED:
-                return glowMushroomCapPixel(x, y, MUSHROOM_CAP_RED);
+                return mushroomCapSidePixel(x, y, 0);
             case TILE.GLOW_MUSHROOM_CAP_BLUE:
-                return glowMushroomCapPixel(x, y, MUSHROOM_CAP_BLUE);
+                return mushroomCapSidePixel(x, y, 1);
+            case TILE.GLOW_MUSHROOM_CAP_RED_TOP:
+                return mushroomCapTopPixel(x, y, 0);
+            case TILE.GLOW_MUSHROOM_CAP_BLUE_TOP:
+                return mushroomCapTopPixel(x, y, 1);
+            case TILE.GLOW_MUSHROOM_GILLS:
+                return mushroomGillsPixel(x, y);
+            case TILE.GLOW_MUSHROOM_GILLS_SIDE:
+                return mushroomGillsSidePixel(x, y);
             case TILE.GLOW_MUSHROOM_STEM:
-                return glowMushroomStemPixel(x, y);
+                return mushroomStemPixel(x, y);
             case TILE.WATER: {
                 // Ícone e bloco na mão: cristas largas que fecham nas bordas do tile.
                 const phase = 2 * Math.PI / TILE_PX;
@@ -738,9 +694,9 @@ export function createTextureTools(THREE) {
                 size: TILE_PX, yaw: 36, pitch: 30, scale: 14.8, center: [0.5, 0.38, 1],
             }));
         }
-        // Cogumelo luminoso: o ícone é o **modelo** (haste + chapéu em degraus),
-        // desenhado com as mesmas caixas e os mesmos tiles do objeto no mundo —
-        // ícone e decoração não têm como divergir.
+        // Cogumelo luminoso: o ícone é o **modelo** (raiz, haste, lamelas e chapéu
+        // em níveis), desenhado com as mesmas caixas, as mesmas projeções e os
+        // mesmos tiles do objeto no mundo — ícone e decoração não têm como divergir.
         if (kind === 'cave-mushroom') {
             // `mat` é a cor: `'red'`/`'blue'` escolhem o chapéu; os nomes antigos
             // (`turquesa`/`âmbar`) continuam valendo para o save e as chamadas

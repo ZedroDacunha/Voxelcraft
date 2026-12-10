@@ -48,12 +48,13 @@ export const CAVE_FEATURE_RULES = Object.freeze({
  *
  * `block` é o id que o gerador planta e o render instancia; `spectrum` é a chave
  * de `LIGHT_SPECTRA` (a cor da luz). O índice continua sendo o que o atlas, o
- * lote instanciado (`cave-mushroom-0/1`) e o ícone usam — mudar a cor não muda
- * a geometria (a Etapa 3 troca a silhueta, não esta tabela).
+ * lote instanciado (`cave-mushroom-0/1`) e o ícone usam. `cap` é o tile do
+ * chapéu visto de lado e `capTop` o dele visto de cima; a silhueta de cada cor
+ * está em `GLOW_MUSHROOM_SHAPES`.
  */
 export const GLOW_MUSHROOM_VARIANTS = Object.freeze([
-    Object.freeze({ name: 'red', cap: TILE.GLOW_MUSHROOM_CAP_RED, block: ID.RED_GLOW_MUSHROOM, spectrum: 'red' }),
-    Object.freeze({ name: 'blue', cap: TILE.GLOW_MUSHROOM_CAP_BLUE, block: ID.BLUE_GLOW_MUSHROOM, spectrum: 'blue' }),
+    Object.freeze({ name: 'red', cap: TILE.GLOW_MUSHROOM_CAP_RED, capTop: TILE.GLOW_MUSHROOM_CAP_RED_TOP, block: ID.RED_GLOW_MUSHROOM, spectrum: 'red' }),
+    Object.freeze({ name: 'blue', cap: TILE.GLOW_MUSHROOM_CAP_BLUE, capTop: TILE.GLOW_MUSHROOM_CAP_BLUE_TOP, block: ID.BLUE_GLOW_MUSHROOM, spectrum: 'blue' }),
 ]);
 
 /** Índice de variante de um bloco de cogumelo (ou -1 para não-cogumelo). */
@@ -68,33 +69,204 @@ export function glowMushroomVariantOfBlock(type) {
 // cama (`world-bed.js`). Sem ele, duas caixas terminavam no mesmo plano e as
 // faces internas brigavam pelo mesmo pixel.
 const ENCAIXE = 0.5 / 16;
-
-/** Caixa em dezesseis-avos → caixa em 0..1, no formato que o mesher consome. */
-function box(x0, y0, z0, x1, y1, z1, tiles) {
-    return { min: [x0 / 16, y0 / 16, z0 / 16], max: [x1 / 16, y1 / 16, z1 / 16], tiles };
-}
+// Degrau entre os dois braços de uma camada do chapéu (um sobe este tanto no
+// topo, o outro desce este tanto na base): nenhuma face de topo ou de fundo fica
+// no mesmo plano de outra, e vira um relevo discreto.
+const DEGRAU = 0.3;
 
 /**
- * Cogumelo luminoso em caixas puras: haste fina e clara + chapéu em três
- * degraus que arredondam a silhueta. Altura total 0,58 bloco — nunca fecha o
- * vão por onde o jogador passa.
+ * Caixa em dezesseis-avos → caixa em 0..1, no formato que o mesher consome.
+ * `ownLight` marca a peça como **fonte** (`true`, ou 0..1 para uma fonte
+ * atenuada, como as lamelas sob a aba) e `uvVolumes` diz, por tipo de face
+ * (`top`/`side`/`bottom`), o volume que o tile cobre — ver `projecao()`.
  */
-export function glowMushroomBoxes(variant = 0) {
-    const cap = (GLOW_MUSHROOM_VARIANTS[variant] ?? GLOW_MUSHROOM_VARIANTS[0]).cap;
+function box(x0, y0, z0, x1, y1, z1, tiles, { ownLight = false, uvVolumes = null, level = null } = {}) {
+    const part = { min: [x0 / 16, y0 / 16, z0 / 16], max: [x1 / 16, y1 / 16, z1 / 16], tiles };
+    if (ownLight) part.ownLight = ownLight;
+    if (uvVolumes) part.uvVolumes = uvVolumes;
+    // Nível do chapéu a que a peça pertence (0 = aba): a cruz de uma camada tem
+    // duas caixas de alturas diferentes, então a base sozinha não as agrupa.
+    if (level !== null) part.level = level;
+    return Object.freeze(part);
+}
+
+/** Volume de projeção planar em dezesseis-avos → 0..1. O tile inteiro cobre este
+ * volume: a UV de um ponto é a posição dele dentro dele (e não dentro da caixa). */
+function volume(x0, y0, z0, x1, y1, z1) {
+    return Object.freeze({ min: [x0 / 16, y0 / 16, z0 / 16], max: [x1 / 16, y1 / 16, z1 / 16] });
+}
+
+/** Mesmo volume para as três famílias de face (`top`, `side`, `bottom`). */
+const projecao = (top, side, bottom) => Object.freeze({ top, side, bottom });
+
+/**
+ * As duas silhuetas, em dezesseis-avos, medidas a partir do centro da célula.
+ *
+ * **Vermelho (Amanita):** robusto — raiz larga, haste grossa e um chapéu em
+ * cúpula de três níveis, a aba bem aberta e a coroa baixa.
+ * **Azul:** esguio e acampanhado — raiz curta, haste fina e alta e um chapéu de
+ * quatro níveis que afina como um sino, rematado por uma ponta; e, em parte das
+ * coordenadas, um broto da mesma raiz (`bud`).
+ *
+ * Cada camada do chapéu é uma cruz de duas caixas (`half` = meia largura,
+ * `chamfer` = o canto que falta): vista de cima é um quadrado de cantos
+ * chanfrados, quase um octógono, e o círculo do chapéu fica dentro da célula
+ * mesmo girado e deslocado. A altura total fica abaixo de 3/4 de bloco — nunca
+ * fecha o vão por onde o jogador passa.
+ *
+ * **Medidas que não se repetem.** Nenhum nível reaproveita uma medida do vizinho
+ * (`half` ou `half - chamfer`), e as lamelas e a haste também não: o braço alto de
+ * uma camada atravessa a seguinte, e uma parede rente à outra no mesmo plano
+ * brigaria pelo pixel. O teste de faces coplanares de `mushroom-model.test.mjs`
+ * trava isso — mude uma medida e ele diz qual par ficou rente.
+ *
+ * `lamelas`: o disco recuado sob a aba (o chapéu fica em balanço sobre ele, o que
+ * cria a sombra natural embaixo). `own` é o quanto ele brilha de si mesmo.
+ */
+export const GLOW_MUSHROOM_SHAPES = Object.freeze([
+    Object.freeze({
+        flare: Object.freeze({ half: 3.0, h: 1.5 }),
+        stem: Object.freeze({ half: 2.5, top: 6.0 }),
+        gills: Object.freeze({ half: 3.5, h: 1.0, own: 0.45 }),
+        caps: Object.freeze([
+            Object.freeze({ half: 5.0, chamfer: 2.0, h: 1.5 }),
+            Object.freeze({ half: 4.0, chamfer: 1.5, h: 1.5 }),
+            Object.freeze({ half: 2.25, chamfer: 0.75, h: 1.25 }),
+        ]),
+        bud: null,
+    }),
+    Object.freeze({
+        flare: Object.freeze({ half: 2.5, h: 1.0 }),
+        stem: Object.freeze({ half: 1.5, top: 7.0 }),
+        gills: Object.freeze({ half: 2.75, h: 0.75, own: 0.45 }),
+        caps: Object.freeze([
+            Object.freeze({ half: 4.5, chamfer: 1.5, h: 1.0 }),
+            Object.freeze({ half: 3.5, chamfer: 1.0, h: 1.0 }),
+            Object.freeze({ half: 2.25, chamfer: 0.75, h: 1.0 }),
+            Object.freeze({ half: 1.25, chamfer: 0, h: 0.75 }),
+        ]),
+        // O broto: um cogumelinho da mesma raiz, deslocado para um lado da célula.
+        bud: Object.freeze({
+            dx: 3.25, dz: 1.5,
+            flare: Object.freeze({ half: 1.5, h: 0.75 }),
+            stem: Object.freeze({ half: 0.75, top: 3.5 }),
+            gills: Object.freeze({ half: 1.75, h: 0.5, own: 0.45 }),
+            caps: Object.freeze([
+                Object.freeze({ half: 2.0, chamfer: 0.75, h: 1.0 }),
+                Object.freeze({ half: 1.0, chamfer: 0, h: 0.75 }),
+            ]),
+        }),
+    }),
+]);
+
+/**
+ * Uma camada do chapéu: uma cruz de duas caixas (ou uma caixa, sem chanfro).
+ *
+ * Os dois braços **não** ficam na mesma altura: um sobe `DEGRAU` acima do topo,
+ * alternando a cada camada, para as faces de topo nunca ficarem no mesmo plano
+ * (duas faces no mesmo plano piscam — z-fighting).
+ *
+ * A **aba** (camada 0) é a única cuja face de baixo aparece, então só nela o
+ * outro braço também desce `DEGRAU` abaixo da base: os dois fundos deixam de ser
+ * coplanares e a aba ganha um rebordo natural, escondido onde entra nas
+ * lamelas. Nas camadas de cima os fundos ficam embutidos na de baixo e são
+ * descartados; descê-los ali só criaria paredes rentes às da camada abaixo.
+ */
+function camada(cx, cz, layer, y0, tiles, options, index) {
+    const half = layer.half, w = half - layer.chamfer, y1 = y0 + layer.h;
+    const opcoes = { ...options, level: index };
+    if (layer.chamfer <= 0) return [box(cx - half, y0, cz - half, cx + half, y1, cz + half, tiles, opcoes)];
+    const raiseX = index % 2 === 0;
+    const lip = index === 0 ? DEGRAU : 0;
+    return [
+        box(cx - half, y0 - (raiseX ? 0 : lip), cz - w, cx + half, y1 + (raiseX ? DEGRAU : 0), cz + w, tiles, opcoes),
+        box(cx - w, y0 - (raiseX ? lip : 0), cz - half, cx + w, y1 + (raiseX ? 0 : DEGRAU), cz + half, tiles, opcoes),
+    ];
+}
+
+/** Um cogumelo inteiro (raiz, haste, lamelas e chapéu) centrado em `(cx, cz)`. */
+function montarCogumelo(shape, variant, cx, cz) {
+    const variante = GLOW_MUSHROOM_VARIANTS[variant] ?? GLOW_MUSHROOM_VARIANTS[0];
+    const { flare, stem, gills, caps } = shape;
     const stemTiles = Object.freeze({
         top: TILE.GLOW_MUSHROOM_STEM, side: TILE.GLOW_MUSHROOM_STEM, bottom: TILE.GLOW_MUSHROOM_STEM,
     });
-    const capTiles = Object.freeze({ top: cap, side: cap, bottom: TILE.GLOW_MUSHROOM_STEM });
+    const gillTiles = Object.freeze({
+        top: TILE.GLOW_MUSHROOM_GILLS, side: TILE.GLOW_MUSHROOM_GILLS_SIDE, bottom: TILE.GLOW_MUSHROOM_GILLS,
+    });
+    const capTiles = Object.freeze({ top: variante.capTop, side: variante.cap, bottom: TILE.GLOW_MUSHROOM_GILLS });
+    const gillsTop = stem.top + gills.h;
+    // A haste é cortada num quadrado isotrópico (largura = altura) para a fibra
+    // não esticar; o chapéu, num cubo do tamanho da aba, pelo mesmo motivo.
+    const rStem = gillsTop / 2;
+    const stemVolume = volume(cx - rStem, 0, cz - rStem, cx + rStem, gillsTop, cz + rStem);
+    const rCap = caps[0].half;
+    const capVolume = volume(cx - rCap, gillsTop, cz - rCap, cx + rCap, gillsTop + 2 * rCap, cz + rCap);
+    const parts = [
+        // Raiz alargada e haste. A haste entra um encaixe nas lamelas: sem fresta.
+        box(cx - flare.half, 0, cz - flare.half, cx + flare.half, flare.h, cz + flare.half, stemTiles,
+            { uvVolumes: projecao(stemVolume, stemVolume, stemVolume) }),
+        box(cx - stem.half, flare.h, cz - stem.half, cx + stem.half, gillsTop + 0.5, cz + stem.half, stemTiles,
+            { uvVolumes: projecao(stemVolume, stemVolume, stemVolume) }),
+        // Lamelas: o disco recuado sob a aba, com brilho próprio atenuado (a
+        // oclusão do chapéu) — a sombra natural de quem está embaixo.
+        box(cx - gills.half, stem.top, cz - gills.half, cx + gills.half, gillsTop, cz + gills.half, gillTiles,
+            { ownLight: gills.own, uvVolumes: projecao(capVolume, null, capVolume) }),
+    ];
     // `ownLight`: a peça é a **fonte** da célula (chapéu) ou só o corpo que
     // reflete o que chega (haste)? O render usa a marca para não somar o termo
     // quente do voxel em cima do brilho próprio do chapéu — a soma estourava o
     // vermelho e lavava o azul (ver `configureCaveFeatureLighting`).
-    return Object.freeze([
-        box(6.0, 0.0, 6.0, 10.0, 5.0 + 0.5, 10.0, stemTiles),
-        Object.freeze({ ...box(3.5, 4.5, 3.5, 12.5, 7.0 + 0.5, 12.5, capTiles), ownLight: true }),
-        Object.freeze({ ...box(4.5, 6.5, 4.5, 11.5, 8.5 + 0.5, 11.5, capTiles), ownLight: true }),
-        Object.freeze({ ...box(6.0, 8.0, 6.0, 10.0, 9.25, 10.0, capTiles), ownLight: true }),
-    ]);
+    const capOptions = { ownLight: true, uvVolumes: projecao(capVolume, capVolume, capVolume) };
+    let y = gillsTop;
+    caps.forEach((layer, index) => {
+        parts.push(...camada(cx, cz, layer, y, capTiles, capOptions, index));
+        y += layer.h;
+    });
+    return parts;
+}
+
+/**
+ * Cogumelo luminoso em caixas puras: raiz, haste, lamelas e um chapéu de três
+ * (vermelho) ou quatro (azul) níveis — duas silhuetas, uma por cor. Altura total
+ * abaixo de 3/4 de bloco, nunca fecha o vão por onde o jogador passa.
+ *
+ * `bud` acrescenta o broto lateral (só o azul tem). A primeira peça é sempre a
+ * raiz da haste e o resto do corpo (haste, lamelas) vem antes do chapéu.
+ */
+export function glowMushroomBoxes(variant = 0, { bud = false } = {}) {
+    const index = GLOW_MUSHROOM_SHAPES[variant] ? variant : 0;
+    const shape = GLOW_MUSHROOM_SHAPES[index];
+    const parts = montarCogumelo(shape, index, 8, 8);
+    if (bud && shape.bud) parts.push(...montarCogumelo(shape.bud, index, 8 + shape.bud.dx, 8 + shape.bud.dz));
+    return Object.freeze(parts);
+}
+
+/** A chance de uma coordenada ter broto, nas variantes que têm um. */
+export const GLOW_MUSHROOM_BUD_CHANCE = 0.42;
+
+/**
+ * A **aparência** de um cogumelo numa coordenada: deslocamento horizontal,
+ * giro, escala e broto — tudo hash puro de `(x, y, z)` e da seed, sem estado.
+ *
+ * - deslocamento: até ±0,08 a ±0,14 de bloco por eixo (a amplitude também sai do
+ *   hash), para três cogumelos lado a lado não formarem uma grade;
+ * - giro em Y: qualquer ângulo; escala: 0,92 a 1,08;
+ * - `bud`: o broto lateral, só nas variantes que têm um, em ~42% das coordenadas.
+ *
+ * `hash2` só olha `x` e `z`, então `y` entra misturado em `z` — dois cogumelos
+ * na mesma coluna, em alturas diferentes, não saem iguais.
+ */
+export function glowMushroomPlacement(wx, y, wz, seed, variant = 0) {
+    const zy = wz + y * 7919;
+    const amplitude = 0.08 + 0.06 * hash2(wx, zy, seed + 953);
+    return {
+        dx: (hash2(wx, zy, seed + 967) * 2 - 1) * amplitude,
+        dz: (hash2(zy, wx, seed + 971) * 2 - 1) * amplitude,
+        rotation: hash2(zy, wx, seed + 941) * Math.PI * 2,
+        scale: 0.92 + hash2(wx, zy, seed + 947) * 0.16,
+        bud: Boolean(GLOW_MUSHROOM_SHAPES[variant]?.bud) && hash2(zy, wx, seed + 983) < GLOW_MUSHROOM_BUD_CHANCE,
+    };
 }
 
 /** O bloco é uma decoração de caverna (espeleotema ou cogumelo)? */

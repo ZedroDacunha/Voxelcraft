@@ -26,7 +26,15 @@ export const TILE = { GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, WOOD: 4, C
                // números 47/48/49 são os mesmos desde a Etapa 1, então o atlas,
                // a grade de ícones e os saves antigos não mudam de célula. A
                // estalactite/estalagmite reaproveita a pedra (`TILE.STONE`).
-               GLOW_MUSHROOM_CAP_RED: 47, GLOW_MUSHROOM_CAP_BLUE: 48, GLOW_MUSHROOM_STEM: 49 };
+               //
+               // Os quatro seguintes vêm do modelo volumétrico: cada tile cobre uma
+               // **projeção** do cogumelo inteiro (src/textures/mushroom-textures.js).
+               // 47/48 passam a ser o chapéu visto de lado, 50/51 o chapéu visto de
+               // cima (planta com verrugas ou poros), 52 as lamelas vistas de baixo
+               // (estrias radiais) e 53 as lamelas de perfil.
+               GLOW_MUSHROOM_CAP_RED: 47, GLOW_MUSHROOM_CAP_BLUE: 48, GLOW_MUSHROOM_STEM: 49,
+               GLOW_MUSHROOM_CAP_RED_TOP: 50, GLOW_MUSHROOM_CAP_BLUE_TOP: 51,
+               GLOW_MUSHROOM_GILLS: 52, GLOW_MUSHROOM_GILLS_SIDE: 53 };
 /** Nomes legados dos tiles do cogumelo (a Etapa 2 trocou turquesa/âmbar por rubi/cobalto). */
 export const LEGACY_TILE_ALIASES = Object.freeze({
     GLOW_MUSHROOM_CAP: 47, GLOW_MUSHROOM_CAP_AMBER: 48,

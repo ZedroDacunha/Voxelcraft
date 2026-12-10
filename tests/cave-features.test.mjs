@@ -377,25 +377,46 @@ test('replantio exige apoio de pedra ou terra e escuridão', () => {
 });
 
 test('o cogumelo é feito de caixas puras dentro do voxel e não fecha o vão', () => {
-    for (const part of glowMushroomBoxes(0)) {
-        for (const axis of [0, 1, 2]) {
-            assert.ok(part.min[axis] >= 0 && part.max[axis] <= 1, 'caixa do cogumelo fora do voxel');
+    // Com e sem broto: nenhuma caixa sai do voxel e nada passa de 3/4 de bloco.
+    for (const [variant, bud] of [[0, false], [1, false], [1, true]]) {
+        const boxes = glowMushroomBoxes(variant, { bud });
+        for (const part of boxes) {
+            for (const axis of [0, 1, 2]) {
+                assert.ok(part.min[axis] >= 0 && part.max[axis] <= 1, `caixa do cogumelo ${variant}${bud ? '+broto' : ''} fora do voxel`);
+            }
         }
+        const mushroomTop = Math.max(...boxes.map(part => part.max[1]));
+        assert.ok(mushroomTop <= 0.75, `cogumelo alto demais (${mushroomTop})`);
     }
-    const mushroomTop = Math.max(...glowMushroomBoxes(0).map(part => part.max[1]));
-    assert.ok(mushroomTop <= 0.75, `cogumelo alto demais (${mushroomTop})`);
     assert.equal(GLOW_MUSHROOM_VARIANTS.length, 2, 'vermelho e azul');
     assert.notEqual(GLOW_MUSHROOM_VARIANTS[0].cap, GLOW_MUSHROOM_VARIANTS[1].cap);
+    assert.notEqual(GLOW_MUSHROOM_VARIANTS[0].capTop, GLOW_MUSHROOM_VARIANTS[1].capTop);
     assert.deepEqual(GLOW_MUSHROOM_VARIANTS.map(v => v.name), ['red', 'blue']);
     assert.deepEqual(GLOW_MUSHROOM_VARIANTS.map(v => v.spectrum), ['red', 'blue']);
-    const stem = glowMushroomBoxes(0)[0].tiles.side;
-    assert.equal(stem, TILE.GLOW_MUSHROOM_STEM, 'haste usa o tile claro próprio');
-    assert.equal(glowMushroomBoxes(0)[1].tiles.top, TILE.GLOW_MUSHROOM_CAP_RED);
-    assert.equal(glowMushroomBoxes(1)[1].tiles.top, TILE.GLOW_MUSHROOM_CAP_BLUE);
-    // As duas cores compartilham a mesma haste e a mesma silhueta: a Etapa 2
-    // muda só o chapéu (a silhueta própria vem na Etapa 3).
-    assert.equal(glowMushroomBoxes(0).length, glowMushroomBoxes(1).length);
-    assert.deepEqual(glowMushroomBoxes(0).map(b => [b.min, b.max]), glowMushroomBoxes(1).map(b => [b.min, b.max]));
+    // A raiz é a primeira peça e usa o tile claro da haste.
+    assert.equal(glowMushroomBoxes(0)[0].tiles.side, TILE.GLOW_MUSHROOM_STEM, 'haste usa o tile claro próprio');
+    assert.equal(glowMushroomBoxes(0)[0].min[1], 0, 'a primeira peça é a raiz, no chão');
+    // O chapéu de cada cor usa os tiles da própria cor (de cima, de lado) e as
+    // lamelas por baixo; nenhuma cor usa o tile da outra.
+    const chapeus = variant => glowMushroomBoxes(variant).filter(part => part.ownLight === true);
+    assert.ok(chapeus(0).length >= 3 && chapeus(1).length >= 4, 'níveis do chapéu');
+    for (const part of chapeus(0)) {
+        assert.deepEqual([part.tiles.top, part.tiles.side, part.tiles.bottom],
+            [TILE.GLOW_MUSHROOM_CAP_RED_TOP, TILE.GLOW_MUSHROOM_CAP_RED, TILE.GLOW_MUSHROOM_GILLS]);
+    }
+    for (const part of chapeus(1)) {
+        assert.deepEqual([part.tiles.top, part.tiles.side, part.tiles.bottom],
+            [TILE.GLOW_MUSHROOM_CAP_BLUE_TOP, TILE.GLOW_MUSHROOM_CAP_BLUE, TILE.GLOW_MUSHROOM_GILLS]);
+    }
+    // As duas cores têm silhuetas **próprias** (vermelho robusto, azul esguio):
+    // a haste do azul é mais fina e o chapéu dele tem mais níveis.
+    const forma = variant => glowMushroomBoxes(variant).map(b => [b.min, b.max]);
+    assert.notDeepEqual(forma(0), forma(1), 'as duas cores desenham a mesma silhueta');
+    const larguraDaHaste = variant => {
+        const haste = glowMushroomBoxes(variant).filter(b => b.tiles.side === TILE.GLOW_MUSHROOM_STEM && b.min[1] > 0 && !b.ownLight);
+        return Math.max(...haste.map(b => b.max[0] - b.min[0]));
+    };
+    assert.ok(larguraDaHaste(1) < larguraDaHaste(0), 'a haste do azul tem de ser mais fina que a do vermelho');
 });
 
 test('a cor do cogumelo é determinística e as duas aparecem no mundo', () => {
@@ -547,28 +568,39 @@ test('cada cor de cogumelo tem a sua geometria com os tiles certos', async () =>
     const { createGlowMushroomGeometry } = await import('../src/world/world-cave-features-render.js');
     const dentro = (valor, inicio, tamanho) => valor >= inicio - 1e-6 && valor <= inicio + tamanho + 1e-6;
     const noTile = (u, v, cell) => dentro(u, cell.u0, cell.uWidth) && dentro(v, cell.v0, cell.vHeight);
-    const vistos = GLOW_MUSHROOM_VARIANTS.map((variant, index) => {
-        const geometry = createGlowMushroomGeometry(THREE, index);
-        const cap = atlasUV(variant.cap, ATLAS_UV_PAD_PX);
-        const stem = atlasUV(TILE.GLOW_MUSHROOM_STEM, ATLAS_UV_PAD_PX);
+    const rect = tile => atlasUV(tile, ATLAS_UV_PAD_PX);
+    const vistos = [[0, false], [1, false], [1, true]].map(([index, bud]) => {
+        const variant = GLOW_MUSHROOM_VARIANTS[index];
+        const geometry = createGlowMushroomGeometry(THREE, index, { bud });
+        // Os cinco tiles do modelo: o chapéu (de lado e de cima), as lamelas (de
+        // baixo e de perfil) e a haste. Nenhum vértice cai fora deles — nem no
+        // tile do chapéu da **outra** cor.
+        const permitidos = new Map([
+            ['lado', rect(variant.cap)], ['cima', rect(variant.capTop)],
+            ['lamelas', rect(TILE.GLOW_MUSHROOM_GILLS)], ['perfil', rect(TILE.GLOW_MUSHROOM_GILLS_SIDE)],
+            ['haste', rect(TILE.GLOW_MUSHROOM_STEM)],
+        ]);
+        const outra = GLOW_MUSHROOM_VARIANTS[1 - index];
+        const proibidos = [rect(outra.cap), rect(outra.capTop)];
         const uv = geometry.attributes.uv.array;
-        let noChapeu = 0, naHaste = 0;
+        const contagem = Object.fromEntries([...permitidos.keys()].map(k => [k, 0]));
         for (let v = 0; v < uv.length; v += 2) {
-            if (noTile(uv[v], uv[v + 1], cap)) noChapeu++;
-            else if (noTile(uv[v], uv[v + 1], stem)) naHaste++;
-            else assert.fail('vértice com UV fora dos tiles do cogumelo');
+            const achou = [...permitidos].find(([, cell]) => noTile(uv[v], uv[v + 1], cell));
+            if (!achou) assert.fail('vértice com UV fora dos tiles do cogumelo');
+            assert.ok(!proibidos.some(cell => noTile(uv[v], uv[v + 1], cell)), 'vértice com o tile do chapéu da outra cor');
+            contagem[achou[0]]++;
         }
-        assert.ok(noChapeu > 0 && naHaste > 0, 'chapéu e haste precisam aparecer');
+        for (const [nome, n] of Object.entries(contagem)) assert.ok(n > 0, `o modelo não usa o tile de ${nome}`);
         const position = geometry.attributes.position.array;
         let topo = 0;
         for (let v = 1; v < position.length; v += 3) topo = Math.max(topo, position[v]);
         assert.ok(topo <= 0.75, `cogumelo mais alto que 3/4 do voxel (${topo})`);
         geometry.dispose();
-        return { noChapeu, naHaste };
+        return contagem;
     });
-    assert.equal(vistos.length, 2);
-    // As duas cores compartilham a haste; só o chapéu muda de tile.
-    assert.equal(vistos[0].naHaste, vistos[1].naHaste);
+    assert.equal(vistos.length, 3);
+    // O broto soma peças à mesma cor: mais vértices de haste e de chapéu.
+    assert.ok(vistos[2].haste > vistos[1].haste && vistos[2].cima > vistos[1].cima, 'o broto não acrescentou geometria');
 });
 
 test('o material lê a luz empacotada no instanceColor e o cogumelo brilha sozinho', async () => {
@@ -806,10 +838,11 @@ test('os tiles novos são minerais: sem magenta de fallback, sem cor estourada',
             assert.ok(Math.min(...xs) > 0 && Math.max(...xs) < TILE_PX - 1, 'ícone encosta na borda em X');
             assert.ok(Math.min(...ys) > 0 && Math.max(...ys) < TILE_PX - 1, 'ícone encosta na borda em Y');
         }
-        // As duas cores desenham silhuetas iguais: só o chapéu muda.
+        // As duas cores desenham silhuetas **próprias** no ícone (vermelho robusto,
+        // azul esguio): a forma é parte da identidade, não só a cor do chapéu.
         const silhouette = cor => ferramentas.spritePixels('cave-mushroom', cor)
             .map(linha => linha.map(pixelCor => (pixelCor ? 1 : 0)).join('')).join('');
-        assert.equal(silhouette('red'), silhouette('blue'), 'as cores mudam de forma');
+        assert.notEqual(silhouette('red'), silhouette('blue'), 'os dois ícones têm a mesma silhueta');
     } finally {
         delete globalThis.document;
     }

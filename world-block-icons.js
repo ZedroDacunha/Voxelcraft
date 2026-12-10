@@ -177,9 +177,13 @@ export function createModelIconPixels(boxes, pixel, {
         if (!achado) continue;
         const { box, eixo, sinal } = achado;
         const p = [0, 1, 2].map(a => origem[a] + f[a] * perto);
-        const lx = (p[0] - box.min[0]) / (box.max[0] - box.min[0]);
-        const ly = (p[1] - box.min[1]) / (box.max[1] - box.min[1]);
-        const lz = (p[2] - box.min[2]) / (box.max[2] - box.min[2]);
+        // Projeção planar opcional (`uvVolumes`, usada pelo cogumelo): o tile cobre
+        // um volume do modelo inteiro e não a caixa. Sem ela, a caixa é o volume —
+        // cama e blocos continuam saindo exatamente como antes.
+        const projecao = box.uvVolumes?.[eixo === 1 ? (sinal > 0 ? 'top' : 'bottom') : 'side'] ?? box;
+        const lx = (p[0] - projecao.min[0]) / (projecao.max[0] - projecao.min[0]);
+        const ly = (p[1] - projecao.min[1]) / (projecao.max[1] - projecao.min[1]);
+        const lz = (p[2] - projecao.min[2]) / (projecao.max[2] - projecao.min[2]);
         let tile, tu, tv, luz;
         if (eixo === 1) {
             tile = sinal > 0 ? box.tiles.top : (box.tiles.bottom ?? box.tiles.side);
