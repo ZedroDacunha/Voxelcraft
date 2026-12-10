@@ -95,15 +95,21 @@ export function samplePlayerLightingAt(x,y,z,height,eye,day,firstPerson,read,out
     sampleVoxelLight(x,y+height*0.55,z,read,scratch);
     const torsoWeight=firstPerson?0.6:0.55;
     let sky=scratch.sky*torsoWeight, block=scratch.block*torsoWeight;
+    let hr=(scratch.hue?.[0]??1)*scratch.block*torsoWeight*(scratch.hueStrength??0);
+    let hg=(scratch.hue?.[1]??1)*scratch.block*torsoWeight*(scratch.hueStrength??0);
+    let hb=(scratch.hue?.[2]??1)*scratch.block*torsoWeight*(scratch.hueStrength??0);
+    let hw=scratch.block*torsoWeight*(scratch.hueStrength??0);
     sampleVoxelLight(x,y+eye,z,read,scratch);
     const eyeWeight=firstPerson?0.4:0.25;
     sky+=scratch.sky*eyeWeight;block+=scratch.block*eyeWeight;
+    if(scratch.hueStrength>0){hr+=(scratch.hue[0]??1)*scratch.block*eyeWeight*scratch.hueStrength;hg+=(scratch.hue[1]??1)*scratch.block*eyeWeight*scratch.hueStrength;hb+=(scratch.hue[2]??1)*scratch.block*eyeWeight*scratch.hueStrength;hw+=scratch.block*eyeWeight*scratch.hueStrength;}
     if(!firstPerson){
         sampleVoxelLight(x,y+height*0.14,z,read,scratch);
         sky+=scratch.sky*0.2;block+=scratch.block*0.2;
+        if(scratch.hueStrength>0){hr+=(scratch.hue[0]??1)*scratch.block*0.2*scratch.hueStrength;hg+=(scratch.hue[1]??1)*scratch.block*0.2*scratch.hueStrength;hb+=(scratch.hue[2]??1)*scratch.block*0.2*scratch.hueStrength;hw+=scratch.block*0.2*scratch.hueStrength;}
     }
-    out.sky=sky*daylightForObjects(day);
-    out.block=block;
+    out.sky=sky*daylightForObjects(day); out.block=block;
+    if(hw>0){const peak=Math.max(hr,hg,hb)||1;const hue=out.hue&&out.hue.length===3?out.hue:(out.hue=[1,1,1]);hue[0]=hr/peak;hue[1]=hg/peak;hue[2]=hb/peak;out.hue=hue;out.hueStrength=Math.min(1,hw);}else{out.hue=null;out.hueStrength=0;}
     return out;
 }
 

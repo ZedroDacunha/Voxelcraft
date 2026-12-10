@@ -516,10 +516,13 @@ export function averageSpeleothemLight({ read, x, z, levels, weights = null }) {
  * vão a zero e o shader fica em `ao * 0,18` — o exato piso escuro de uma face de
  * `STONE` sem oclusão. Nunca "acesa no escuro".
  */
-export function packInstanceLight(skyLevel, blockLevel, out = [0, 0, 1]) {
+export function packInstanceLight(skyLevel, blockLevel, out = [0, 0, 1], tint = null) {
     out[0] = Math.max(0, Math.min(15, skyLevel)) / 15;
     out[1] = Math.max(0, Math.min(15, blockLevel)) / 15;
-    out[2] = 1;
+    const strength = tint?.strength > 0 ? Math.min(1, tint.strength) : 0;
+    let hueCode = 0.25;
+    if (tint) hueCode = tint.b > tint.r * 1.25 ? 0.5 : tint.r > tint.b * 1.25 ? 0 : 0.25;
+    out[2] = 1 - strength * (1 - hueCode);
     return out;
 }
 
@@ -533,10 +536,7 @@ export function packInstanceLight(skyLevel, blockLevel, out = [0, 0, 1]) {
  * instância carrega nível e matiz sem outro buffer.
  */
 export function packInstanceLightTinted(skyLevel, blockLevel, tint = null, out = [0, 0, 1]) {
-    out[0] = Math.max(0, Math.min(15, skyLevel)) / 15;
-    out[1] = Math.max(0, Math.min(15, blockLevel)) / 15;
-    out[2] = tint && tint[3] > 0 ? Math.min(1, tint[3]) : 1;
-    return out;
+    return packInstanceLight(skyLevel, blockLevel, out, tint);
 }
 
 /** Chave do lote instanciado: um draw call por template e por região de 4×4 chunks. */
