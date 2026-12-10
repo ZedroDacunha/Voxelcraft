@@ -259,7 +259,7 @@ test('os dois blocos aparecem num mundo gerado de verdade', () => {
 // `chunkSize`, `leavesId` e `sourcesOf`; o nível já está no chunk.
 function spectrumRegion(placements) {
     const chunk = {
-        cx: 0, cz: 0,
+        cx: 0, cz: 0, maxY: 17, revision: 0, meshVersion: 0,
         data: new Uint8Array(PLANE * WORLD_HEIGHT),
         skyLight: new Uint8Array(PLANE * WORLD_HEIGHT),
         blockLight: new Uint8Array(PLANE * WORLD_HEIGHT),
@@ -548,7 +548,7 @@ test('o nível da cor é o da fonte: cogumelo na luz de uma tocha não acende ma
 });
 
 test('o worker recebe os três canais RGB e o halo, com a cor já no primeiro snapshot', async () => {
-    const { extractChunkMeshSnapshot, buildChunkMeshBuffers } = await import('../src/world/world-mesher.js');
+    const { extractChunkMeshSnapshot, buildChunkMeshBuffers, meshSnapshotTransfers, meshResultTransfers } = await import('../src/world/world-mesher.js');
     const { createMesherWorkerHandler } = await import('../src/world/world-mesher-worker.js');
 
     // Dois chunks vizinhos: o halo de um é o miolo rico do outro, e a cor tem de
@@ -589,11 +589,13 @@ test('o worker recebe os três canais RGB e o halo, com a cor já no primeiro sn
     assert.equal(snapshot.hue[haloIndex * 3], 51, 'canal R do halo não chegou ao snapshot');
     assert.equal(snapshot.hue[haloIndex * 3 + 1], 127, 'canal G do halo não chegou ao snapshot');
     assert.equal(snapshot.hue[haloIndex * 3 + 2], 254, 'canal B do halo não chegou ao snapshot');
+    assert.ok(meshSnapshotTransfers(snapshot).includes(snapshot.hue.buffer), 'o buffer RGB não é transferido ao worker');
     assert.equal(snapshot.light[haloIndex], 9, 'o nível do halo não chegou ao snapshot');
 
     // O worker devolve os mesmos três canais no resultado (a malha da GPU).
     const result = buildChunkMeshBuffers(snapshot, {}, false);
     assert.equal(result.lightHue.length, result.vertexCount * 3, 'resultado sem RGB por vértice');
+    assert.ok(meshResultTransfers(result).includes(result.lightHue.buffer), 'o buffer RGB do mesh não é transferido');
     // Algum vértice na fronteira herdou o azul (o canto da face que olha o vizinho).
     let azul = 0;
     for (let i = 0; i < result.lightHue.length; i += 3) {
@@ -611,6 +613,34 @@ test('o worker recebe os três canais RGB e o halo, com a cor já no primeiro sn
     assert.deepEqual([...delivered.result.lightHue], [...result.lightHue], 'worker e thread principal divergem');
     assert.deepEqual([...delivered.result.torchInfluence], [...result.torchInfluence]);
     assert.ok(typeof handler === 'function');
+});
+
+test('blue mushroom produces blue stone vertex colors through the worker snapshot without red spikes', async () => {
+    const { extractChunkMeshSnapshot, buildChunkMeshBuffers } = await import('../src/world/world-mesher.js');
+    const { createMesherWorkerHandler } = await import('../src/world/world-mesher-worker.js');
+    const chunk = buildSpectrum(spectrumRegion([[8, 11, 8, BLUE]]));
+    const sources=[];
+    for(let i=0;i<chunk.data.length;i++) if(chunk.data[i]===BLUE) sources.push(i);
+    propagateBlockLightSpectrum([chunk],[chunk.blockLightColor],{
+        blocks:BLOCKS,chunkSize:CHUNK_SIZE,leavesId:ID.LEAVES,
+        emission:type=>blockLightSource(type),sourcesOf:()=>sources,scratch:{},
+    });
+    assert.ok(chunk.blockLight[at(8,12,8)]>0,'closed cave failed to receive block light');
+    const snapshot=extractChunkMeshSnapshot(chunk,()=>null,{scratch:null});
+    assert.ok(snapshot.sky.every(level=>level===0),'test cave must have skyLight zero');
+    const direct=buildChunkMeshBuffers(snapshot,{},false);
+    let blueVertices=0;
+    for(let i=0;i<direct.lightHue.length;i+=3){
+        const r=direct.lightHue[i],b=direct.lightHue[i+2];
+        if(r+b<0.02)continue;
+        blueVertices++;
+        assert.ok(b>r,`red-dominant stone vertex at ${i/3}: R=${r} B=${b}`);
+        assert.ok(r/b<0.35,`spurious red peak at ${i/3}: R=${r} B=${b}`);
+    }
+    assert.ok(blueVertices>0,'no nearby stone vertices were colored');
+    let delivered;
+    createMesherWorkerHandler(message=>{delivered=message;})({data:{kind:'build',jobId:22,meshVersion:snapshot.meshVersion,snapshot:structuredClone(snapshot)}});
+    assert.deepEqual([...delivered.result.lightHue],[...direct.lightHue],'worker transfer lost/reordered RGB channels');
 });
 
 test('todo chunk gerado registra as fontes e já nasce com luz e cor', async () => {

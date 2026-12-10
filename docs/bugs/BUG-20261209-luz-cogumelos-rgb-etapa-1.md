@@ -86,6 +86,19 @@ tocha (`vTorchInfluence × torchFlicker`) entrava no argumento da curva âmbar
 **antes** da matiz, então o cogumelo cintilava junto; e a mistura puxava a cor
 final para o âmbar conforme a fração de chama.
 
+### 5. As quatro amostras RGB do mesher apontavam para um único vetor reutilizado
+
+`hueAt()` preenchia e devolvia sempre o mesmo `Float32Array`. Os argumentos
+`h0`, `h1`, `h2` e `h3` de `averageCornerHue()` eram, portanto, aliases: quando a
+média começava, todos continham a cor da última amostra (canto diagonal). O
+gradiente dos outros cantos era descartado, o que podia fazer o canal azul
+aparecer em triângulos rígidos ou com a cor espacialmente deslocada.
+
+A investigação também confirmou que não havia um RGB empacotado em inteiro a
+truncar: intensidade é um `Uint8Array` por célula, espectro são três bytes/célula
+no `blockLightColor`, e o snapshot/worker transfere `hue` como array separado.
+O defeito estava no alias no mesher, não em `& 0xff`, shifts ou cópia do buffer.
+
 ## Correção
 
 ### Cada canal é independente — mas a fonte quente não vota
@@ -155,6 +168,14 @@ medida** do hash (0,4995, não 0,5 — o viés de 0,5% do hash virava brilho de
 graça no caminho quente). Ele modula só a **intensidade** e é multiplicado por
 `(1 − força)`: a chama ganha o ruído que mascara o degrau dos 16 níveis, o
 cogumelo continua estável. O fator médio medido é **1,00013**.
+
+### Canais RGB independentes no vértice do mesher
+
+O mesher agora copia as quatro amostras de `hueAt()` para quatro buffers
+reutilizáveis antes de fazer `averageCornerHue()`. Assim cada peso corresponde ao
+seu próprio canto, sem alocação por face nem aliasing. O canal azul permanece no
+terceiro byte de `blockLightColor`, no snapshot `hue` e no atributo `lightHue`;
+nenhuma operação bitwise/mascara de byte foi necessária.
 
 ## Validação
 

@@ -220,13 +220,12 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
     // `averageCornerLight`), a cor precisa do **peso** de cada amostra — a média
     // simples de um canto com um vizinho de nível 6 e outro de nível 1 daria 50%
     // de azul onde a luz real é 86% vermelha. O peso é o próprio nível.
-    const huePeak = new Float32Array(3);
-    const emptyHue = new Float32Array(3);
-    const hueAt=(x,y,z)=>{
-        if(y<0||y>=snapshot.height)return emptyHue;
+    const hueSamples = scratch.hueSamples ??= Array.from({length:4},()=>new Float32Array(3));
+    const hueAt=(x,y,z,out)=>{
+        if(y<0||y>=snapshot.height){out[0]=out[1]=out[2]=0;return out;}
         const base=index(x,y,z)*3;
-        huePeak[0]=snapshot.hue[base]/254;huePeak[1]=snapshot.hue[base+1]/254;huePeak[2]=snapshot.hue[base+2]/254;
-        return huePeak;
+        out[0]=snapshot.hue[base]/254;out[1]=snapshot.hue[base+1]/254;out[2]=snapshot.hue[base+2]/254;
+        return out;
     };
     const averageCornerHue = (w0,w1,w2,w3,
         h0,h1,h2,h3, opaqueA, opaqueB, out)=>{
@@ -289,11 +288,14 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
         const w1 = blockLightAt(baseX + ax, baseY + ay, baseZ + az);
         const w2 = blockLightAt(baseX + bx, baseY + by, baseZ + bz);
         const w3 = opaqueA && opaqueB ? 0 : blockLightAt(baseX + ax + bx, baseY + ay + by, baseZ + az + bz);
-        averageCornerHue(
-            w0, w1, w2, w3,
-            hueAt(baseX, baseY, baseZ), hueAt(baseX + ax, baseY + ay, baseZ + az),
-            hueAt(baseX + bx, baseY + by, baseZ + bz),
-            hueAt(baseX + ax + bx, baseY + ay + by, baseZ + az + bz),
+        // Cada amostra precisa de armazenamento próprio: `hueAt` antes reusava
+        // um único vetor, fazendo h0..h3 apontarem para a última cor consultada.
+        // Isso colapsava o gradiente dos cantos e produzia manchas triangulares.
+        hueAt(baseX, baseY, baseZ, hueSamples[0]);
+        hueAt(baseX + ax, baseY + ay, baseZ + az, hueSamples[1]);
+        hueAt(baseX + bx, baseY + by, baseZ + bz, hueSamples[2]);
+        hueAt(baseX + ax + bx, baseY + ay + by, baseZ + az + bz, hueSamples[3]);
+        averageCornerHue(w0, w1, w2, w3, hueSamples[0], hueSamples[1], hueSamples[2], hueSamples[3],
             opaqueA, opaqueB, hueShade);
         // Força = saturação da matiz. Uma célula quente (254,254,254) tem
         // saturação 0; uma vermelha pura tem 1. É o que o shader interpola.
