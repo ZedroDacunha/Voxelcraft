@@ -133,3 +133,6 @@ fechamento e não detectava nada).
 - auditoria do material: zero uniforms mortos (`uCaveGlow`, `uCaveTint`,
   `uCaveTintMix`, `uCaveTintGain` todos usados no GLSL), zero atributos de
   vértice novos no mesher do terreno
+- CI do PR #305: "Testes e validação" e "Partida online em dois navegadores"
+  verdes (o segundo é o que pega NaN de shader — foi ele que achou o
+  `voxelWarmLight(0)` na Etapa 1)
