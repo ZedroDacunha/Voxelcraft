@@ -109,6 +109,7 @@ import { PLAYER_MODEL_HEIGHT } from '../player/player-model.js';
 import { advanceSwim, createSwimState, swimFirstPersonPose, swimPose } from '../player/player-swim-animation.js';
 import { advanceLocomotion, applyGroundPose, createLocomotion, groundCameraPose, groundPose, rigLocomotion } from '../player/player-locomotion.js';
 import { createPlayerHeldItem, applyThirdPersonHeldArmPose } from '../player/player-held-item.js';
+import { createHeldMushrooms, heldMushroomVariant } from '../player/player-held-mushroom.js';
 import { THIRD_PERSON_BODY_MIN_DISTANCE, THIRD_PERSON_DISTANCE, cameraOffsetSign, nextCameraView, thirdPersonDistance } from '../player/player-third-person.js';
 import { ATTACK_COOLDOWN, attackReady } from '../../world-creature.js';
 import { createContactShadowSystem } from '../../world-contact-shadows.js';
@@ -2655,6 +2656,13 @@ let handScene, handCamera, handPivot, heldAnchor, handAmbient;
 let playerLighting;
 const playerLight={sky:0,block:0,hue:null,hueStrength:0}, playerLightTarget={sky:0,block:0,hue:null,hueStrength:0}, playerLightScratch={sky:0,block:0,hue:[1,1,1],hueStrength:0};
 let heldMesh = null, heldFlameMesh = null, heldTorchLight = null, heldTorch = null, heldTorchTP = null, heldId = -1;
+// Os cogumelos da mão: a geometria é a do mundo (`world.caveFeatureAssets`, sem
+// cópia) e só os dois materiais são próprios. Criados na primeira vez que são
+// pedidos — o aquecimento de shaders os pede ao carregar, para equipar não travar.
+let heldMushrooms = null;
+function heldMushroomModels() {
+    return heldMushrooms ??= createHeldMushrooms(THREE, world.caveFeatureAssets, world.material.map);
+}
 let firstPersonArms;
 const handAnim = createHandAnimation();
 const swordSwing = createSwordSwing();
@@ -2731,6 +2739,17 @@ function refreshHeldItem() {
         // Instância dedicada para a terceira pessoa (grupo separado, animado
         // pelo mesmo updateHeldTorch). playerHeldItem.update o anexa ao pivô.
         if (!heldTorchTP) heldTorchTP = createHeldTorch(THREE);
+        return;
+    }
+    // Cogumelo luminoso: o MODELO 3D do mundo (raiz, haste, lamelas e chapéu em
+    // níveis), não o ícone extrudado. O `Group` fica na identidade e a pose mora
+    // na malha filha: a terceira pessoa e a prévia do inventário o clonam e
+    // zeram posição/rotação/escala do item, e o clone sai igual nas três vistas.
+    // A luz suave da cor dele é a PointLight única de `world-point-lights.js`.
+    const mushroom = heldMushroomVariant(item);
+    if (mushroom >= 0) {
+        heldMesh = heldMushroomModels().build(mushroom);
+        heldAnchor.add(heldMesh);
         return;
     }
     if (itemRenderMode(item) === 'sprite') {
@@ -6032,7 +6051,7 @@ async function init() {
     const warmObjects = [warmMofim,warmSheep,warmZombie,warmTorch].filter(Boolean);
     const commonMaterials = [world.material,world.itemCutoutMaterial,world.water.material,spriteMaterial,tallGrassMaterial,
         ...breakParticles.warmupMaterials()];
-    const heldWarmMaterials=playerLighting.warmupMaterials(commonMaterials);
+    const heldWarmMaterials=playerLighting.warmupMaterials([...commonMaterials,...heldMushroomModels().materials]);
     const extras = [...warmObjects,...commonMaterials,...heldWarmMaterials,world.chunkMaterial,world.cutoutMaterial,world.water.surfaceMaterial,
         ...tallGrassMaterials.map((material,i)=>({material,geometry:grassGeometries[i],isInstancedMesh:true,instanceColor:true}))];
     refreshHeldItem();
