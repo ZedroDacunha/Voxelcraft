@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
 import { createHeldTorch, updateHeldTorch } from '../world-held-torch.js';
-import { heldLightFor, heldLightIntensity } from '../world-point-lights.js';
+import {
+    createHeldPointLight, heldLightFor, heldLightIntensity, HELD_LIGHT_DEFAULT_COLOR, resetHeldPointLight,
+    updateHeldPointLight,
+} from '../world-point-lights.js';
 import { ID } from '../world-catalog.js';
 
 import { createPlayerModel } from '../src/player/player-model.js';
@@ -131,4 +134,131 @@ test('a candela da PointLight respira junto com a brasa do carvão', t => {
     assert.ok(r < 0.999, 'sem virar uma cópia constante da brasa');
     assert.ok(lo > spec.base * 0.8 && hi < spec.base * 1.2,
         `o tremor é leve em volta da base (${lo.toFixed(2)}–${hi.toFixed(2)} de ${spec.base})`);
+});
+
+
+// ---------------------------------------------------------------------------
+// A única PointLight da cena acompanha o item da mão — e volta ao âmbar
+// ---------------------------------------------------------------------------
+
+/** Ciclo completo na mesma luz: a contagem de luzes da cena nunca muda. */
+function heldLightCiclo() {
+    const scene = new THREE.Scene();
+    const light = createHeldPointLight(THREE, scene);
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(0, 1.6, 0);
+    const passo = (id, underwater = false) => {
+        updateHeldPointLight(light, camera, id, underwater, 0);
+        return { hex: light.color.getHex(), intensity: light.intensity, distance: light.distance, decay: light.decay };
+    };
+    return { scene, light, passo };
+}
+
+test('a luz da mão troca de cor entre os dois cogumelos e a tocha', () => {
+    const { passo } = heldLightCiclo();
+    const tocha = passo(ID.TORCH);
+    const vermelho = passo(ID.RED_GLOW_MUSHROOM);
+    const azul = passo(ID.BLUE_GLOW_MUSHROOM);
+
+    assert.equal(tocha.hex, HELD_LIGHT_DEFAULT_COLOR, 'tocha não usa o âmbar padrão');
+    assert.equal(vermelho.hex, 0xff4a52, 'vermelho fora do rubi da Etapa 2');
+    assert.equal(azul.hex, 0x4aa8ff, 'azul fora do cobalto da Etapa 2');
+    // As cores são inconfundíveis entre si e nenhuma é o âmbar.
+    assert.notEqual(vermelho.hex, azul.hex);
+    assert.notEqual(vermelho.hex, tocha.hex);
+    assert.notEqual(azul.hex, tocha.hex);
+
+    // O cogumelo é decoração, não fonte portátil: alcance e candela bem menores.
+    for (const cogumelo of [vermelho, azul]) {
+        assert.ok(cogumelo.distance < tocha.distance * 0.4, 'o cogumelo alcança longe demais');
+        assert.ok(cogumelo.intensity < tocha.intensity * 0.2, 'o cogumelo compete com a tocha');
+        assert.ok(cogumelo.intensity > 0.1, 'o cogumelo precisa iluminar a parede a um passo');
+    }
+    // E os dois cogumelos diferem só na cor.
+    assert.equal(vermelho.distance, azul.distance);
+    assert.equal(vermelho.decay, azul.decay);
+});
+
+test('voltar para a tocha restaura cor, alcance e decaimento por completo', () => {
+    const { passo } = heldLightCiclo();
+    const original = passo(ID.TORCH);
+    for (const cor of [ID.RED_GLOW_MUSHROOM, ID.BLUE_GLOW_MUSHROOM]) {
+        passo(cor);
+        const volta = passo(ID.TORCH);
+        assert.deepEqual(volta, original,
+            `a tocha voltou diferente depois de segurar ${cor === ID.RED_GLOW_MUSHROOM ? 'o vermelho' : 'o azul'}`);
+    }
+});
+
+test('guardar o cogumelo devolve a luz ao âmbar, não à cor do último cogumelo', () => {
+    // O bug: o caminho de desligar zerava só a intensidade. A cor ficava a do
+    // último item, e a tocha "nascia" vermelha ou azul na próxima vez.
+    const { light, passo } = heldLightCiclo();
+    passo(ID.RED_GLOW_MUSHROOM);
+    const guardado = passo(null);
+    assert.equal(guardado.intensity, 0, 'guardado ainda ilumina');
+    assert.equal(guardado.hex, HELD_LIGHT_DEFAULT_COLOR, 'guardado ficou com a cor do cogumelo');
+    assert.equal(guardado.distance, heldLightFor(ID.TORCH).distance, 'o alcance não voltou ao da tocha');
+    assert.equal(light.color.getHexString(), HELD_LIGHT_DEFAULT_COLOR.toString(16).padStart(6, '0'));
+
+    // Mergulhar passa pelo mesmo reset.
+    passo(ID.BLUE_GLOW_MUSHROOM);
+    const submerso = passo(ID.BLUE_GLOW_MUSHROOM, true);
+    assert.equal(submerso.intensity, 0);
+    assert.equal(submerso.hex, HELD_LIGHT_DEFAULT_COLOR, 'submerso ficou tingido');
+});
+
+test('o reset explícito não acende a luz nem cria uma segunda PointLight', () => {
+    const scene = new THREE.Scene();
+    const light = createHeldPointLight(THREE, scene);
+    const antes = scene.children.filter(c => c.isPointLight).length;
+    resetHeldPointLight(light);
+    updateHeldPointLight(light, new THREE.PerspectiveCamera(), ID.RED_GLOW_MUSHROOM, false, 0);
+    resetHeldPointLight(light);
+    assert.equal(light.intensity, 0, 'reset deixou a luz acesa');
+    assert.equal(light.color.getHex(), HELD_LIGHT_DEFAULT_COLOR);
+    // Nunca um segundo PointLight: o custo é recompilar todos os materiais.
+    assert.equal(scene.children.filter(c => c.isPointLight).length, antes);
+    assert.equal(antes, 1, 'a cena tem de ter exatamente uma PointLight');
+});
+
+test('o ciclo inteiro não troca a contagem de luzes da cena', () => {
+    const { scene, passo } = heldLightCiclo();
+    const contar = () => scene.children.filter(c => c.isPointLight).length;
+    const inicio = contar();
+    for (const id of [ID.TORCH, ID.RED_GLOW_MUSHROOM, null, ID.BLUE_GLOW_MUSHROOM, ID.TORCH, null]) passo(id);
+    assert.equal(contar(), inicio);
+});
+
+test('o ciclo real de jogo: tocha, os dois cogumelos, guardar e mergulhar', () => {
+    // Sequência que o jogador faz de verdade, lida como `particleHeldLight` em
+    // `game.js` lê (sem alocar): a cor nunca é a do item anterior e a intensidade
+    // some no mesmo instante em que a luz "desliga".
+    const scene = new THREE.Scene();
+    const light = createHeldPointLight(THREE, scene);
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(10, 20, 30);
+    const estado = (id, naAgua = false) => {
+        updateHeldPointLight(light, camera, id, naAgua, 0);
+        return {
+            cor: light.color.getHexString(),
+            intensidade: light.intensity,
+            alcance: light.distance,
+            particulas: light.intensity > 0.001,
+        };
+    };
+    const tocha = estado(ID.TORCH);
+    assert.equal(estado(ID.RED_GLOW_MUSHROOM).cor, 'ff4a52');
+    assert.equal(estado(ID.BLUE_GLOW_MUSHROOM).cor, '4aa8ff');
+    assert.deepEqual(estado(ID.TORCH), tocha, 'a tocha não voltou idêntica');
+    // Guardar: apagada e âmbar — o caso que vazava a cor.
+    const guardada = estado(null);
+    assert.equal(guardada.particulas, false);
+    assert.equal(guardada.cor, tocha.cor);
+    // Mergulhar: mesma regra.
+    const dentro = estado(ID.BLUE_GLOW_MUSHROOM, true);
+    assert.equal(dentro.particulas, false);
+    assert.equal(dentro.cor, tocha.cor);
+    // E a tocha continua idêntica depois de tudo.
+    assert.deepEqual(estado(ID.TORCH), tocha);
 });
