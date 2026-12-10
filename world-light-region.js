@@ -166,10 +166,33 @@ export function propagateBlockLightSpectrum(region, colorOut, options = {}) {
     const chunkSize = options.chunkSize ?? 16;
     const volume = region[0].blockLight?.length || chunkSize * chunkSize * 64;
     const height = Math.max(1, Math.round(volume / (chunkSize * chunkSize)));
+    // `collectChunkRegion()` enumerates X outer/Z inner, while local relight
+    // regions are assembled Z outer/X inner. A flat sqrt-based index silently
+    // transposed those layouts: light crossed the wrong neighboring chunk at
+    // borders and was cut depending on whether a source sat on an X or Z edge.
+    // Resolve neighbors by world coordinates instead of assuming array order.
+    const scratch = options.scratch ?? {};
+    const chunksByX = scratch.chunksByX ??= new Map();
+    const zMapPool = scratch.zMapPool ??= [];
+    for (const zMap of zMapPool) zMap.clear();
+    chunksByX.clear();
+    let usedZMaps = 0;
+    let coordinateIndexed = true;
+    for (let i = 0; i < chunks; i++) {
+        const chunk = region[i];
+        if (chunk?.isSpectrumVoid) continue;
+        if (!Number.isInteger(chunk?.cx) || !Number.isInteger(chunk?.cz)) { coordinateIndexed = false; break; }
+        let zMap = chunksByX.get(chunk.cx);
+        if (!zMap) {
+            zMap = zMapPool[usedZMaps] ??= new Map();
+            usedZMaps++;
+            chunksByX.set(chunk.cx, zMap);
+        }
+        zMap.set(chunk.cz, i);
+    }
     const columns = Math.max(1, Math.round(Math.sqrt(chunks)));
     const rows = Math.ceil(chunks / columns);
     const cells = chunks * volume;
-    const scratch = options.scratch ?? {};
     // Um acumulador por canal: três máximos independentes, nunca uma média
     // entre fontes (ver o cabeçalho da seção).
     if (!scratch.acc || scratch.acc.length < cells * 3) scratch.acc = new Uint8Array(cells * 3);
@@ -258,7 +281,8 @@ export function propagateBlockLightSpectrum(region, colorOut, options = {}) {
             const lx = local % chunkSize;
             const y = Math.floor(local / (chunkSize * chunkSize));
             const lz = Math.floor(local / chunkSize) % chunkSize;
-            const cx = chunkIndex % columns, cz = Math.floor(chunkIndex / columns);
+            const sourceChunk = region[chunkIndex];
+            const cx = sourceChunk.cx, cz = sourceChunk.cz;
             for (let d = 0; d < 6; d++) {
                 const step = neighbors[d];
                 const ny = y + step[1];
@@ -266,9 +290,18 @@ export function propagateBlockLightSpectrum(region, colorOut, options = {}) {
                 let nx = lx + step[0], nz = lz + step[2], ncx = cx, ncz = cz;
                 if (nx < 0) { ncx--; nx += chunkSize; } else if (nx >= chunkSize) { ncx++; nx -= chunkSize; }
                 if (nz < 0) { ncz--; nz += chunkSize; } else if (nz >= chunkSize) { ncz++; nz -= chunkSize; }
-                if (ncx < 0 || ncx >= columns || ncz < 0 || ncz >= rows) continue;
-                const targetChunk = ncz * columns + ncx;
-                if (targetChunk >= chunks) continue;
+                let targetChunk;
+                if (coordinateIndexed) {
+                    targetChunk = chunksByX.get(ncx)?.get(ncz);
+                    if (targetChunk === undefined) continue;
+                } else {
+                    // Compatibility for older pure-kernel fixtures that provide
+                    // chunks without world coordinates; production chunks always
+                    // carry cx/cz and use the exact-coordinate branch above.
+                    if (ncx < 0 || ncx >= columns || ncz < 0 || ncz >= rows) continue;
+                    targetChunk = ncz * columns + ncx;
+                    if (targetChunk >= chunks) continue;
+                }
                 const target = region[targetChunk];
                 const targetLocal = nx + nz * chunkSize + ny * chunkSize * chunkSize;
                 const type = target.data[targetLocal];
