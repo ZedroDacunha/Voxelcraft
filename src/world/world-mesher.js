@@ -7,7 +7,7 @@ import { FACES,faceNaBordaDaCelula } from '../../world-faces.js';
 import { DEFAULT_BLOCK_FACING,isFrontFace,tileForBlockFace } from '../../world-block-orientation.js';
 import { bedShapes,bedPart,bedColor } from '../../world-bed.js';
 import { NO_SHAPES,doorPartShape,variantTile } from './world-geometry.js';
-import { averageCornerLight, voxelOcclusionWeight } from './world-lighting.js';
+import { averageCornerLight, voxelOcclusionWeight, readPackedRgbLight, createRgbLightBuffer } from './world-lighting.js';
 import { createWaterSystemClass } from '../../world-water.js';
 import { acquireMeshScratch,storeMeshScratch,exactMeshBuffer } from '../../world-mesh-buffers.js';
 
@@ -55,6 +55,12 @@ function meshSnapshotArray(scratch,key,size){
     if(!a||a.length<size){let n=a?.length||64;while(n<size)n*=2;scratch[key]=a=new Uint8Array(n);}
     return a;
 }
+function meshSnapshotRgbArray(scratch,size){
+    if(!scratch)return createRgbLightBuffer(size);
+    let a=scratch.lightRgb;
+    if(!a||a.length<size){let n=a?.length||64;while(n<size)n*=2;scratch.lightRgb=a=createRgbLightBuffer(n);}
+    return a;
+}
 export function extractChunkMeshSnapshot(chunk,getChunk,{getFacing=()=>DEFAULT_BLOCK_FACING,isBurning=()=>false,isChestOpen=()=>false,scratch=null}={}){
     const CS=CHUNK_SIZE,side=CS+2,plane=side*side,CS2=CS*CS;
     const maxY=Math.max(0,Math.min(WORLD_HEIGHT-1,chunk.maxY)),height=Math.min(WORLD_HEIGHT,maxY+2);
@@ -62,6 +68,7 @@ export function extractChunkMeshSnapshot(chunk,getChunk,{getFacing=()=>DEFAULT_B
     const voxels=meshSnapshotArray(scratch,'voxels',size),sky=meshSnapshotArray(scratch,'sky',size),light=meshSnapshotArray(scratch,'light',size);
     const states=meshSnapshotArray(scratch,'states',stateSize);
     const hue=meshSnapshotArray(scratch,'hue',size*3);
+    const lightRgb=meshSnapshotRgbArray(scratch,size);
     if(scratch){voxels.fill(0,0,size);sky.fill(0,0,size);light.fill(0,0,size);states.fill(0,0,stateSize);hue.fill(0,0,size*3);}
     // Copia a região central por linhas; borda amostra o vizinho correto.
     // A ausência de cardinal é sólida, a diagonal ausente é ar (legado).
@@ -83,6 +90,9 @@ export function extractChunkMeshSnapshot(chunk,getChunk,{getFacing=()=>DEFAULT_B
                     // escala de 0..254. Zero = "sem cor" (o caminho quente).
                     const cor=part.blockLightColor;
                     if(cor){const s=(i+k)*3, d=(dst+k)*3;hue[d]=cor[s];hue[d+1]=cor[s+1];hue[d+2]=cor[s+2];}
+                    // O halo inteiro também viaja no formato canônico de 16 bits;
+                    // nada de máscara de byte ou reconstrução parcial no worker.
+                    lightRgb[dst+k]=readPackedRgbLight(part,i+k);
                 }
             }else if(!(dx&&dz))voxels.fill(1,dst,dst+count);
             x+=count;
@@ -100,9 +110,9 @@ export function extractChunkMeshSnapshot(chunk,getChunk,{getFacing=()=>DEFAULT_B
     const meshVersion=meshVersionOf(chunk);
     return {cx:chunk.cx,cz:chunk.cz,maxY,height,revision:meshVersion,meshVersion,
         voxels:voxels.subarray(0,size),sky:sky.subarray(0,size),light:light.subarray(0,size),states:states.subarray(0,stateSize),
-        hue:hue.subarray(0,size*3)};
+        hue:hue.subarray(0,size*3),lightRgb:lightRgb.subarray(0,size)};
 }
-const SNAPSHOT_KEYS=['voxels','sky','light','states','hue'];
+const SNAPSHOT_KEYS=['voxels','sky','light','states','hue','lightRgb'];
 const RESULT_KEYS=['positions','normals','uvs','colors','torchInfluence','sandConnection','lightHue','indices'];
 function transferBuffers(packet,keys){
     const transferSet=new Set();

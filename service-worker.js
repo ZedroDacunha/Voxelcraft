@@ -73,6 +73,9 @@ const MINIMUM_SHELL = [
     // e pelas partículas; sem eles a casca offline perde a cor da caverna.
     './world-light-spectrum.js',
     './world-light-region.js',
+    // A API canônica também consulta a luz do item segurado; workers precisam
+    // desse módulo na casca, sem importmap.
+    './world-point-lights.js',
     './world-save-worker.js',
     './world-terrain-worker.js',
     // Workers não herdam o importmap. Guarde os URLs sem query de todo

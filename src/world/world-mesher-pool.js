@@ -10,7 +10,8 @@ export function mesherPoolSize(cores=globalThis.navigator?.hardwareConcurrency,o
     return Math.max(1,Math.min(MAX_MESHER_WORKERS,requested));
 }
 
-const INPUT_KEYS=['voxels','sky','light','states','hue'];
+const INPUT_KEYS=['voxels','sky','light','states','hue','lightRgb'];
+const inputArrayForKey=(key,buffer)=>key==='lightRgb'?new Uint16Array(buffer):new Uint8Array(buffer);
 /** HIGH preempta a fila NORMAL, não aborta trabalho CPU já em execução.
  * Um slot por worker, snapshots apenas no despacho; pump e drain por frame. */
 export function createMesherPool({
@@ -121,7 +122,7 @@ export function createMesherPool({
         for(const key of INPUT_KEYS){
             const buffer=data.snapshotBuffers?.[key]?.buffer;
             if(!(buffer instanceof ArrayBuffer)||!buffer.byteLength||scratchBuffers.has(buffer))continue;
-            scratchBuffers.add(buffer);slot.scratch[key]=new Uint8Array(buffer);
+            scratchBuffers.add(buffer);slot.scratch[key]=inputArrayForKey(key,buffer);
         }
         if(Number.isFinite(data.poolReused)){poolReused+=Math.max(0,data.poolReused-slot.reused);slot.reused=data.poolReused;}
         if(Number.isFinite(data.meshingMs)&&data.meshingMs>=0){totalMs+=data.meshingMs;timed++;}

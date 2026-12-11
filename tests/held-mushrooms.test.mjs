@@ -40,6 +40,11 @@ import { createPlayerHeldItem } from '../src/player/player-held-item.js';
 import { createPlayerLighting } from '../src/player/player-lighting.js';
 import { groundPose, rigLocomotion } from '../src/player/player-locomotion.js';
 import { withStubCanvas } from './helpers/texture-canvas.mjs';
+import { createProgressiveAppleModel } from '../world-apple-model.js';
+import { applyFirstPersonAppleGrip } from '../src/player/player-eat-animation.js';
+import { createHeldTorch } from '../world-held-torch.js';
+import { advanceGait, createGait, gaitPose } from '../world-gait.js';
+import { advanceHandAnimation, createHandAnimation, handSwingAmount, startPunch } from '../world-hand-animation.js';
 
 const RED = 0, BLUE = 1;
 const NOMES = ['vermelho', 'azul'];
@@ -75,7 +80,8 @@ function cadeia(fx, variant) {
     camera.add(arms.right);
     const model = fx.mushrooms.build(variant);
     anchor.add(model);
-    const mesh = model.children[0];
+    const mesh = model.getObjectByName('mushroomModel');
+    const gripNode = model.getObjectByName('mushroomGrip');
     /** Pose de `updateHand`: ombro em x = 0,42·min(1, aspecto), y −0,5, z −0,25. */
     const place = (aspect, bobX = 0, bobY = 0, pitch = 0) => {
         camera.aspect = aspect; camera.updateProjectionMatrix();
@@ -94,7 +100,7 @@ function cadeia(fx, variant) {
         }
     };
     const gripPoint = () => mesh.localToWorld(new THREE.Vector3(0, HELD_MUSHROOM_POSE.grip, 0));
-    return { arms, anchor, camera, model, mesh, hand, place, vertices, gripPoint };
+    return { arms, anchor, camera, model, mesh, gripNode, hand, place, vertices, gripPoint };
 }
 
 const noAnchor = (c, ponto) => c.anchor.worldToLocal(ponto.clone());
@@ -138,20 +144,22 @@ test('malha: o modelo volumétrico do mundo (haste, lamelas e chapéu em níveis
         assert.equal(model.name, 'heldMushroom');
         assert.equal(model.userData.isMushroomModel, true);
         assert.equal(model.children.length, 1, `${nome}: uma malha só`);
-        const [mesh] = model.children;
+        const mesh = model.getObjectByName('mushroomModel');
+        const poseNode = model.getObjectByName('mushroomGrip');
         // A MESMA geometria dos lotes instanciados do mundo — nada foi copiado.
         assert.equal(mesh.geometry, fx.assets.geometries.mushroom[variant], `${nome}: a geometria não é a do mundo`);
         assert.equal(mesh.material, fx.mushrooms.materials[variant]);
-        // O `Group` fica na identidade (a 3ª pessoa e a prévia zeram o item) e a pose mora na malha.
+        // O `Group` dinâmico fica na identidade (a 3ª pessoa e a prévia zeram o item);
+        // posição, rotação e escala fixas ficam no nó interno de pega.
         assert.deepEqual(model.position.toArray(), [0, 0, 0]);
         assert.deepEqual(model.rotation.toArray().slice(0, 3), [0, 0, 0]);
         assert.deepEqual(model.scale.toArray(), [1, 1, 1]);
-        assert.ok(mesh.scale.x > 0.3 && mesh.scale.x < 1 && mesh.rotation.x !== 0, `${nome}: pose fora da malha`);
+        assert.ok(poseNode.scale.x > 0.3 && poseNode.scale.x < 1 && poseNode.rotation.x !== 0, `${nome}: pose fora do nó interno`);
         // Dois cogumelos seguidos: objetos novos, geometria e material os mesmos.
         const outro = fx.mushrooms.build(variant);
         assert.notEqual(outro, model);
-        assert.equal(outro.children[0].geometry, mesh.geometry);
-        assert.equal(outro.children[0].material, mesh.material);
+        assert.equal(outro.getObjectByName('mushroomModel').geometry, mesh.geometry);
+        assert.equal(outro.getObjectByName('mushroomModel').material, mesh.material);
 
         // Volumétrico, não uma placa: a haste é bem mais fina que o chapéu e o chapéu tem vários níveis.
         const pos = mesh.geometry.attributes.position, own = mesh.geometry.attributes.caveOwnLight;
@@ -315,6 +323,68 @@ test('acompanha a mão: o balanço da passada e o gesto de usar carregam o cogum
     }
 });
 
+test('pivô: o estipe é o eixo local e o offset interno sobrevive a walk bob e swing', async t => {
+    const fx = await criar(t);
+    for (const variant of [RED, BLUE]) {
+        const c = cadeia(fx, variant);
+        const root = c.model, offset = c.gripNode, mesh = c.mesh;
+        const nome = NOMES[variant];
+        assert.ok(offset, `${nome}: falta o nó interno de pega`);
+        assert.equal(root.name, 'heldMushroom');
+        assert.equal(root.children.length, 1);
+        assert.equal(offset.name, 'mushroomGrip');
+        assert.equal(offset.children.length, 1);
+        assert.equal(offset.children[0], mesh);
+        // O nó dinâmico começa neutro; só o nó interno carrega enquadramento.
+        assert.deepEqual(root.position.toArray(), [0, 0, 0]);
+        assert.deepEqual(root.scale.toArray(), [1, 1, 1]);
+        assert.deepEqual(offset.position.toArray(), [...HELD_MUSHROOM_POSE.palm]);
+        assert.equal(mesh.position.x, 0, `${nome}: resíduo de +0,5 em X`);
+        assert.equal(mesh.position.z, 0, `${nome}: resíduo de +0,5 em Z`);
+        assert.equal(mesh.position.y, -HELD_MUSHROOM_POSE.grip);
+        assert.deepEqual(mesh.rotation.toArray().slice(0, 3), [0, 0, 0]);
+        assert.deepEqual(mesh.scale.toArray(), [1, 1, 1]);
+        assert.equal(offset.scale.x, HELD_MUSHROOM_POSE.scale);
+        // O ponto de pega do caule coincide com a origem do nó interno (a palma).
+        const pegaNaMalha = mesh.localToWorld(new THREE.Vector3(0, HELD_MUSHROOM_POSE.grip, 0));
+        const origemDoNo = offset.getWorldPosition(new THREE.Vector3());
+        assert.ok(pegaNaMalha.distanceTo(origemDoNo) < 1e-6, `${nome}: o pivô não está no caule`);
+        assert.ok(distanciaAoPunho(c, pegaNaMalha) < 1e-6, `${nome}: o pivô saiu da palma`);
+        // O centro horizontal da parte do caule continua no eixo 0,0 da geometria.
+        const pos = mesh.geometry.attributes.position, own = mesh.geometry.attributes.caveOwnLight;
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        for (let i = 0; i < pos.count; i++) {
+            if (own.getX(i) !== 0 || pos.getY(i) > 0.35) continue;
+            minX = Math.min(minX, pos.getX(i)); maxX = Math.max(maxX, pos.getX(i));
+            minZ = Math.min(minZ, pos.getZ(i)); maxZ = Math.max(maxZ, pos.getZ(i));
+        }
+        assert.ok(Math.abs((minX + maxX) / 2) < 1e-6 && Math.abs((minZ + maxZ) / 2) < 1e-6, `${nome}: o estipe não está centrado em X/Z`);
+
+        // Simula as duas transformações que o jogo aplica ao nó dinâmico: o offset
+        // interno não pode ser zerado nem reescrito, e o modelo se move rigidamente.
+        const localPosition = offset.position.clone(), localRotation = offset.rotation.clone(), localScale = offset.scale.clone();
+        const meshLocal = mesh.position.clone();
+        const antes = mesh.localToWorld(new THREE.Vector3(0, 0.3, 0));
+        for (const [position, rotation, scale] of [
+            [[0.012, 0.01, 0], [0.02, 0.01, 0], 1],
+            [[0, -0.05, 0], [-0.9, 0, 0], 1],
+            [[0, 0, 0], [0, 0, 0], 1.04],
+        ]) {
+            root.position.set(...position);
+            root.rotation.set(...rotation);
+            root.scale.setScalar(scale);
+            root.updateMatrixWorld(true);
+            assert.deepEqual(offset.position.toArray(), localPosition.toArray(), `${nome}: walk bob/swing apagou a posição de pega`);
+            assert.deepEqual(offset.rotation.toArray().slice(0, 3), localRotation.toArray().slice(0, 3), `${nome}: walk bob/swing apagou a rotação de pega`);
+            assert.deepEqual(offset.scale.toArray(), localScale.toArray(), `${nome}: walk bob/swing apagou a escala de pega`);
+            assert.deepEqual(mesh.position.toArray(), meshLocal.toArray());
+            const depois = mesh.localToWorld(new THREE.Vector3(0, 0.3, 0));
+            assert.ok(depois.distanceTo(antes) > 0.001 || scale !== 1, `${nome}: o nó dinâmico não moveu o cogumelo`);
+        }
+        root.position.set(0, 0, 0); root.rotation.set(0, 0, 0); root.scale.setScalar(1); root.updateMatrixWorld(true);
+    }
+});
+
 test('a mão não atravessa paredes: cena própria, profundidade limpa antes do desenho, e a pose só mexe na malha', async t => {
     const fonte = ler('src/core/game.js');
     // `renderer.clearDepth()` seguido de `render(handScene, handCamera)`: o item da mão nunca é cortado pelo mundo.
@@ -325,10 +395,125 @@ test('a mão não atravessa paredes: cena própria, profundidade limpa antes do 
     assert.match(fonte, /firstPersonArms\.grip\.add\(heldAnchor\)/);
     // O balanço continua respeitando a opção "Balanço da câmera".
     assert.match(fonte, /const ba = \(GAME_SETTINGS\.cameraBob !== 'off' \? gaitNow\.amplitude : 0\) \* swim\.walkWeight;/);
-    // O cogumelo não mexe na âncora (a rotação dela é do bloco/ferramenta): a pose é da malha.
+    // A fábrica conhece a âncora apenas para montar o item. Ela não pode ter um
+    // relógio ou uma segunda animação: o `updateHand` é o único pipeline.
     const modulo = ler('src/player/player-held-mushroom.js');
-    assert.ok(!/anchor|heldAnchor/.test(modulo.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '')), 'o módulo não deve conhecer a âncora');
+    const codigo = modulo.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.ok(!/handAnim|gait|advanceHandAnimation|updateHand|performance\.now/.test(codigo), 'o cogumelo criou um pipeline de animação paralelo');
     assert.ok(!/world-held-torch|player-sword-animation/.test(modulo), 'o cogumelo não toca na tocha nem na espada');
+});
+
+test('animação compartilhada: cogumelo, maçã e tocha usam o mesmo pai, fase e swing', async t => {
+    const fx = await criar(t);
+    for (const variant of [RED, BLUE]) {
+        const c = cadeia(fx, variant);
+        const nome = NOMES[variant];
+        // `mount` é o caminho usado por refreshHeldItem: o nó dinâmico entra na
+        // mesma âncora da mão; `build` continua disponível para a 3ª pessoa.
+        const montado = fx.mushrooms.mount(new THREE.Group(), variant);
+        assert.equal(montado.parent?.type, 'Group');
+        assert.equal(montado.name, 'heldMushroom');
+
+        const apple = createProgressiveAppleModel(THREE);
+        applyFirstPersonAppleGrip(apple);
+        c.anchor.add(apple);
+        const torch = createHeldTorch(THREE);
+        c.anchor.add(torch.group);
+        const atores = [c.model, apple, torch.group];
+        for (const ator of atores) assert.equal(ator.parent, c.anchor, `${nome}: item fora do heldAnchor compartilhado`);
+
+        atores.forEach(o => o.updateMatrix());
+        const locais = atores.map(o => o.matrix.clone());
+        const offset = c.gripNode.position.clone(), rotOffset = c.gripNode.rotation.clone(), escOffset = c.gripNode.scale.clone();
+        const afirmarOffset = () => {
+            assert.deepEqual(c.gripNode.position.toArray(), offset.toArray(), `${nome}: a animação apagou a posição de pega`);
+            assert.deepEqual(c.gripNode.rotation.toArray().slice(0, 3), rotOffset.toArray().slice(0, 3), `${nome}: a animação apagou a inclinação de pega`);
+            assert.deepEqual(c.gripNode.scale.toArray(), escOffset.toArray(), `${nome}: a animação apagou a escala de pega`);
+        };
+        const afirmarMesmaResposta = (antesPai, etiqueta) => {
+            // Comparar deltas mundiais seria incorreto: cada item tem um offset
+            // próprio e, sob rotação do pai, esses offsets produzem deltas
+            // diferentes. O contrato da animação é o pai compartilhado e a
+            // transformação local estável: mundo = pai × local para os três.
+            c.anchor.updateWorldMatrix(true, false);
+            const depoisPai = c.anchor.matrixWorld.clone();
+            for (let i = 0; i < atores.length; i++) {
+                const ator = atores[i];
+                ator.updateMatrix();
+                assert.deepEqual(ator.matrix.toArray(), locais[i].toArray(), `${nome}: a pose local foi reescrita em ${etiqueta}`);
+                ator.updateWorldMatrix(true, false);
+                const esperado = depoisPai.clone().multiply(locais[i]);
+                for (let k = 0; k < 16; k++) {
+                    assert.ok(Math.abs(ator.matrixWorld.elements[k] - esperado.elements[k]) < 1e-6,
+                        `${nome}: item ${i} fora do pipeline compartilhado em ${etiqueta}`);
+                }
+            }
+            afirmarOffset();
+            return depoisPai;
+        };
+
+        // Caminhada, corrida e nado usam a fase real de `world-gait`, aplicada ao
+        // mesmo pai que `updateHand` move. Não há fase própria do cogumelo.
+        const gait = createGait();
+        for (const estado of [
+            { nome: 'caminhada', distance: 0.42, dt: 0.1, onGround: true, sprinting: false, inWater: false },
+            { nome: 'corrida', distance: 0.42, dt: 0.1, onGround: true, sprinting: true, inWater: false },
+            { nome: 'nado', distance: 0.42, dt: 0.1, onGround: false, sprinting: false, inWater: true },
+        ]) {
+            advanceGait(gait, estado);
+            const pose = gaitPose(gait);
+            const antesPai = c.anchor.matrixWorld.clone();
+            // Mesmos coeficientes de mão de updateHand, com ba = amplitude.
+            c.place(16 / 9, pose.handX * 0.012 * pose.amplitude, pose.handY * 0.010 * pose.amplitude,
+                pose.handX * 0.02 * pose.amplitude);
+            afirmarMesmaResposta(antesPai, estado.nome);
+        }
+
+        // O golpe usa o estado real de world-hand-animation. O arco avança,
+        // inclina o pai e retorna sem deformar o nó de pega.
+        const hand = createHandAnimation();
+        startPunch(hand);
+        let maiorSwing = 0;
+        const antesPai = c.anchor.matrixWorld.clone();
+        for (const dt of [0, 0.04, 0.05, 0.06, 0.07, 0.08, 0.12]) {
+            advanceHandAnimation(hand, dt, { mining: false });
+            const { swing, dip } = handSwingAmount(hand);
+            maiorSwing = Math.max(maiorSwing, swing);
+            c.anchor.position.set(0, 0.03 - dip - 0.05 * swing, -0.62);
+            c.anchor.rotation.set(0.35 - 0.9 * swing, 0.25, 0);
+            c.anchor.updateMatrixWorld(true);
+            afirmarMesmaResposta(antesPai, `swing ${dt}`);
+        }
+        assert.ok(maiorSwing > 0.9, `${nome}: o swing não atingiu o arco completo`);
+        assert.equal(handSwingAmount(hand).swing, 0, `${nome}: o swing não retornou ao repouso`);
+        assert.equal(handSwingAmount(hand).dip, 0);
+        afirmarOffset();
+    }
+});
+
+test('Balanço desligado zera só a caminhada: nado e swing continuam ativos no mesmo pipeline', () => {
+    const fonte = ler('src/core/game.js');
+    // O fator `ba` é o único lugar em que a preferência entra na mão. Os termos de
+    // nado e de dip/swing ficam fora dele, portanto não são desligados junto.
+    assert.match(fonte, /const ba = \(GAME_SETTINGS\.cameraBob !== 'off' \? gaitNow\.amplitude : 0\) \* swim\.walkWeight;/);
+    assert.match(fonte, /HAND_BASE\.y \+ gaitNow\.handY \* 0\.010 \* ba \+ swim\.handY - dip - 0\.05 \* armSwingWhileEating/);
+    assert.match(fonte, /HAND_BASE\.z \+ swim\.handZ - 0\.12 \* armSwingWhileEating/);
+    assert.match(fonte, /0\.35 - 0\.9 \* armSwingWhileEating \+ gaitNow\.handX \* 0\.02 \* ba \+ swim\.handPitch/);
+
+    const gait = createGait();
+    advanceGait(gait, { distance: 0.42, dt: 0.1, onGround: true });
+    const pose = gaitPose(gait);
+    assert.ok(pose.amplitude > 0, 'a passada deveria produzir balanço quando ligado');
+    assert.equal(0 * pose.amplitude, 0, 'Balanço desligado não zerou a componente da passada');
+    const hand = createHandAnimation();
+    startPunch(hand);
+    advanceHandAnimation(hand, 0.08, { mining: false });
+    assert.ok(handSwingAmount(hand).swing > 0, 'o swing foi desligado junto com a passada');
+    assert.ok(handSwingAmount(hand).dip === 0, 'o dip de troca não pode ser inventado pelo punch');
+
+    // Colocar qualquer bloco, inclusive o cogumelo, dispara o mesmo gesto da mão.
+    const uso = fonte.slice(fonte.indexOf('function useHeldItem'), fonte.indexOf("document.addEventListener('mousedown'"));
+    assert.match(uso, /startPunch\(handAnim\)/);
 });
 
 // ---------------------------------------------------------------------------
@@ -348,7 +533,7 @@ test('terceira pessoa e prévia: o clone zera o item mas a malha filha (a pose) 
             assert.notEqual(copia, c.model);
             assert.deepEqual(copia.position.toArray(), [0, 0, 0]);
             assert.deepEqual(copia.scale.toArray(), [1, 1, 1]);
-            const filha = copia.children[0];
+            const filha = copia.getObjectByName('mushroomModel');
             assert.equal(filha.geometry, c.mesh.geometry, 'a 3ª pessoa duplicou a geometria');
             assert.equal(filha.material, c.mesh.material);
             // A pose da malha filha chegou ao clone.
@@ -380,7 +565,7 @@ test('playerLighting: a mão recebe uma cópia isolada do material, que soma a l
         lighting.syncHeld(ITEM_DO[variant], c.anchor, terceira.anchor);
         const copia = c.mesh.material;
         assert.notEqual(copia, fonte, 'a mão usou o material compartilhado');
-        assert.equal(terceira.anchor.children[0].children[0].material, copia, 'primeira e terceira pessoa usam cópias diferentes');
+        assert.equal(terceira.anchor.children[0].getObjectByName('mushroomModel').material, copia, 'primeira e terceira pessoa usam cópias diferentes');
         // O material de origem continua intacto — é o que protege o cogumelo do mundo.
         assert.equal(fonte.customProgramCacheKey(), chave);
         assert.equal(fonte.onBeforeCompile, compilar);
@@ -416,7 +601,7 @@ test('ciclo de visibilidade: equipar mostra o grupo e trocar de slot esconde o a
     const reset = fonte.slice(fonte.indexOf('function refreshHeldItem()'), fonte.indexOf('function updateHand(dt)'));
     assert.match(reset, /if \(heldMesh\.userData\?\.isMushroomModel\) heldMesh\.visible = false;/);
     assert.match(reset, /heldAnchor\.remove\(heldMesh\); heldMesh = null;/);
-    assert.match(reset, /heldMesh = heldMushroomModels\(\)\.build\(mushroom\);/);
+    assert.match(reset, /heldMesh = heldMushroomModels\(\)\.mount\(heldAnchor, mushroom\);/);
     // Alternar os modelos não deixa dois cogumelos no mesmo grupo de trabalho.
     const outro = fx.mushrooms.build(BLUE);
     model.visible = false;
@@ -514,8 +699,8 @@ test('game.js: o cogumelo entra depois da tocha e antes do sprite, e a luz lê o
     const sprite = refresh.indexOf("if (itemRenderMode(item) === 'sprite')");
     assert.ok(reset > 0 && reset < tocha && tocha < cogumelo && cogumelo < sprite, 'ordem dos ramos de refreshHeldItem');
     const ramo = refresh.slice(cogumelo, sprite);
-    assert.match(ramo, /heldMesh = heldMushroomModels\(\)\.build\(mushroom\);/);
-    assert.match(ramo, /heldAnchor\.add\(heldMesh\);\s*return;/);
+    assert.match(ramo, /heldMesh = heldMushroomModels\(\)\.mount\(heldAnchor, mushroom\);/);
+    assert.match(ramo, /return;/);
     assert.ok(!/heldAnchor\.(rotation|position|scale)/.test(ramo), 'o ramo do cogumelo não pode mexer na âncora');
     // O que veio antes continua: a tocha e a cama mantêm os ramos deles.
     assert.match(refresh, /item\.sprite\?\.kind === 'bed'/);

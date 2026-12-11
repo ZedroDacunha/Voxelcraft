@@ -46,7 +46,7 @@ import { createZombieVisibilitySystem, createZombiePopulationSystem, updateZombi
 import { createMesher, configureSandConnection } from '../world/world-mesher-render.js';
 import { createMesherPool } from '../world/world-mesher-pool.js';
 import { sandConnectionMaskAt, extractChunkMeshSnapshot, buildChunkMeshBuffers, markChunkDirty, createDirtyMeshSelector, createMeshFrameBudget, MAX_MESH_UPLOADS_PER_FRAME, MESH_UPLOAD_BUDGET_MS } from '../world/world-mesher.js';
-import { rebuildSkyLightColumn, sampleVoxelLight, samplePlayerLightingAt, smoothPlayerLighting, daylightForObjects, voxelOcclusionWeight } from '../world/world-lighting.js';
+import { rebuildSkyLightColumn, sampleVoxelLight, samplePlayerLightingAt, smoothPlayerLighting, daylightForObjects, voxelOcclusionWeight, readRgbLightCell, syncChunkRgbLighting, getBlockLightEmission } from '../world/world-lighting.js';
 import { createPlayerLighting } from '../player/player-lighting.js';
 import { createFallingBlocksSystem, resolveFallingBlockEntityOverlap, LANDING_CLEAR, LANDING_STEP } from '../world/world-falling-blocks.js';
 import { isGravityBlock } from '../world/world-catalog.js';
@@ -84,7 +84,6 @@ import { buildLightRegions, propagateBlockLightSpectrum, rebuildLocalBlockLight 
 // `webgl` acusava `blockLightSource is not defined` na primeira edição de bloco
 // e o jogo parava antes de desenhar. O teste de higiene pega import não usado,
 // não o inverso; por isso a suíte Node ficava verde.
-import { blockLightSource } from '../../world-light-spectrum.js';
 import { updateCreatureVoxelLighting } from '../../world-creature-base.js';
 import {
     CHUNK_SIZE, DEATH_DROP_TTL, MAX_BREATH, MAX_HEALTH, MAX_HUNGER,
@@ -315,9 +314,9 @@ class Chunk {
         // mesmo laço de luz — não há alocação por quadro. Zero = sem cor (o
         // caminho quente âmbar de sempre).
         this.blockLightColor = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT * 3);
-        // Um array por chunk, na ordem da última propagação de cor: o `World`
-        // troca a lista inteira de uma vez (nunca mexe numa view ao meio).
-        this.blockLightColorFlat = this.blockLightColor;
+        // Representação canônica RGB (4 bits por canal), sincronizada ao fim
+        // de cada reconstrução de luz.
+        this.blockLightRgb = new Uint16Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
         this.maxY = 0;
         this.revision = 0;
         this.meshVersion = 0;
@@ -479,9 +478,9 @@ class World {
             const lx = index % CHUNK_SIZE;
             const lz = Math.floor(index / CHUNK_SIZE) % CHUNK_SIZE;
             const x = chunk.cx * CHUNK_SIZE + lx, z = chunk.cz * CHUNK_SIZE + lz;
-            return blockLightSource(type, { burning: furnaces.get(`${x},${y},${z}`)?.burn > 0 });
+            return getBlockLightEmission(type, { burning: furnaces.get(`${x},${y},${z}`)?.burn > 0 });
         }
-        return blockLightSource(type);
+        return getBlockLightEmission(type);
     }
 
     /**
@@ -630,6 +629,9 @@ class World {
                 if(dx||dz)this.remeshIfReady(part.cx+dx,part.cz+dz);
             }
         }
+        // Publica a representação canônica Uint16 para mesher, entidades e
+        // partículas depois que nível e matiz foram reconciliados.
+        for (const part of blockLightRegion) syncChunkRgbLighting(part);
     }
 
     /** `color` marca a edição de uma fonte **colorida** (cogumelo): a cor muda
@@ -682,6 +684,7 @@ class World {
             // formações daquele chunk têm de responder junto (projeto §3.1).
             this.refreshDecorationLight(c);
         }
+        for (const c of changed) if (c) syncChunkRgbLighting(c);
         return result;
     }
 
@@ -1538,12 +1541,12 @@ class World {
                 if (!owner) return null;
             }
             const index = idx(x - owner.cx * CHUNK_SIZE, y, z - owner.cz * CHUNK_SIZE);
-            sample.sky = owner.skyLight?.[index] ?? 0;
-            sample.block = owner.blockLight?.[index] ?? 0;
+            // A mesma leitura canônica das entidades e partículas também alimenta
+            // as formações: o pacote Uint16 acompanha a matiz sem duplicar a conta.
+            readRgbLightCell(owner, index, sample);
             sample.occlusion = voxelOcclusionWeight(BLOCKS[owner.data[index]]);
-            const colors=owner.blockLightColor, base=index*3;
-            const r=colors?.[base]??0,g=colors?.[base+1]??0,b=colors?.[base+2]??0,peak=Math.max(r,g,b);
-            if(peak>0&&sample.block>0){sample.tint.r=r/peak;sample.tint.g=g/peak;sample.tint.b=b/peak;sample.tint.strength=(peak-Math.min(r,g,b))/peak;}else sample.tint.strength=0;
+            if(sample.hue){sample.tint.r=sample.hue[0];sample.tint.g=sample.hue[1];sample.tint.b=sample.hue[2];sample.tint.strength=sample.hueStrength;}
+            else sample.tint.strength=0;
             return sample;
         };
         const average = averageSpeleothemLight({ read, x: wx, z: wz, levels, weights });
@@ -2149,28 +2152,19 @@ function updateContactShadows() {
 
 const sampledObjectLight={sky:0,block:0,hue:null,hueStrength:0};
 const voxelLightCell={sky:0,block:0,hue:null,hueStrength:0};
-const voxelLightHue=[1,1,1];
 function readObjectLight(x,y,z) {
     if(y<0)return null;
-    if(y>=WORLD_HEIGHT){voxelLightCell.sky=15;voxelLightCell.block=0;voxelLightCell.hue=null;voxelLightCell.hueStrength=0;return voxelLightCell;}
+    if(y>=WORLD_HEIGHT){
+        voxelLightCell.sky=15; voxelLightCell.block=0; voxelLightCell.packed=0;
+        voxelLightCell.hue=null; voxelLightCell.hueStrength=0;
+        return voxelLightCell;
+    }
     const chunk=world.getChunk(floorDiv(x,CHUNK_SIZE),floorDiv(z,CHUNK_SIZE));
     if(!chunk)return null;
     const i=idx(x-chunk.cx*CHUNK_SIZE,y,z-chunk.cz*CHUNK_SIZE);
-    voxelLightCell.sky=chunk.skyLight[i];voxelLightCell.block=chunk.blockLight[i];
-    // Matiz da luz artificial (Etapa 2): três canais 0..1 e a força, no mesmo
-    // objeto reutilizado. Sem cogumelo na célula os campos são nulos/zero — o
-    // consumidor cai no âmbar de sempre sem alocar nada.
-    const cor = chunk.blockLightColor;
-    if (cor && chunk.blockLight[i] > 0) {
-        const base = i * 3, r = cor[base], g = cor[base + 1], b = cor[base + 2];
-        if (r || g || b) {
-            const peak = Math.max(r, g, b) || 1;
-            voxelLightHue[0] = r / peak; voxelLightHue[1] = g / peak; voxelLightHue[2] = b / peak;
-            voxelLightCell.hue = voxelLightHue;
-            voxelLightCell.hueStrength = (peak - Math.min(r, g, b)) / peak;
-        } else { voxelLightCell.hue = null; voxelLightCell.hueStrength = 0; }
-    } else { voxelLightCell.hue = null; voxelLightCell.hueStrength = 0; }
-    return voxelLightCell;
+    // Uma única leitura alimenta entidades, partículas, jogador e a API RGB:
+    // o objeto é reutilizado e o pacote Uint16 viaja junto da matiz legada.
+    return readRgbLightCell(chunk,i,voxelLightCell);
 }
 function lightWorldObject(root,x,y,z) {
     sampleVoxelLight(x,y,z,readObjectLight,sampledObjectLight);
@@ -2755,8 +2749,9 @@ function refreshHeldItem() {
     // A luz suave da cor dele é a PointLight única de `world-point-lights.js`.
     const mushroom = heldMushroomVariant(item);
     if (mushroom >= 0) {
-        heldMesh = heldMushroomModels().build(mushroom);
-        heldAnchor.add(heldMesh);
+        // A fábrica monta o nó dinâmico no mesmo `heldAnchor` dos demais itens;
+        // updateHand continua sendo o único pipeline de animação da mão.
+        heldMesh = heldMushroomModels().mount(heldAnchor, mushroom);
         return;
     }
     if (itemRenderMode(item) === 'sprite') {

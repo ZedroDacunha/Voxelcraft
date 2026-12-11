@@ -49,16 +49,21 @@ export const HELD_MUSHROOM_GLOW = Object.freeze([0.7, 1.0]);
  * tamanho de uma célula), `rotation` (Euler YXZ, radianos), `grip` a altura da
  * haste, no modelo, que vai para a palma, e `palm` onde a palma está na âncora.
  *
- * A mão mede cerca de 0,2 × 0,22 × 0,11 em volta da âncora e o punho cobriria a
- * haste inteira, então o cogumelo é pego **pela raiz**: a base da haste fica no
- * topo do punho e a coluna sobe livre, à vista, com o chapéu acima dela. A
- * inclinação (de frente e para a direita) afasta o chapéu da mira.
+ * A origem do nó interno (`mushroomGrip`) é o ponto inferior/médio do caule, não
+ * o centro do voxel: a geometria tem x/z = 0 no estipe e a malha é deslocada por
+ * `-grip` para que esse ponto fique na palma. O nó externo continua livre para a
+ * animação da mão. A inclinação sutil para frente e para dentro mantém o chapéu e
+ * o caule visíveis sem entrar na mira.
  */
 export const HELD_MUSHROOM_POSE = Object.freeze({
     scale: 0.54,
     rotation: Object.freeze([0.3, 0.55, -0.34]),
-    grip: 0.0,
-    palm: Object.freeze([0.035, 0.0, 0.0]),
+    // Altura do caule que fica na palma, em unidades do modelo. O ponto não é
+    // mais a base do voxel: fica na parte inferior/média do estipe.
+    grip: 0.12,
+    // `palm` = posição de enquadramento + R * S * grip. Os decimais preservam
+    // a transformação mundial já aprovada enquanto o pivô sobe para o caule.
+    palm: Object.freeze([0.062859346187, 0.058361986011, 0.004095780619]),
 });
 
 /** Índice da cor (0 = vermelho, 1 = azul) do item, ou -1 se ele não é um cogumelo luminoso. */
@@ -79,19 +84,21 @@ export function createHeldMushrooms(THREE, assets, atlas, pose = HELD_MUSHROOM_P
             glow, tint, tintGain: mushroomGlowGain(tint, GLOW_MUSHROOM_CAP_TOP[variant.spectrum]),
         });
     });
-    // A pose é a mesma nas duas cores; a conta do deslocamento roda uma vez.
+    // A pose é a mesma nas duas cores. Ela mora no nó interno, nunca no nó que a
+    // mão anima: o caule é o eixo local (x = z = 0) e `grip` é a altura de pega.
     const { scale, rotation, grip, palm } = pose;
     const euler = new THREE.Euler(rotation[0], rotation[1], rotation[2], 'YXZ');
-    const offset = new THREE.Vector3(0, grip * scale, 0).applyEuler(euler);
-    const position = new THREE.Vector3(palm[0], palm[1], palm[2]).sub(offset);
 
     return {
         materials,
         /**
-         * Um cogumelo novo para a mão. O `Group` externo fica na identidade — a
-         * terceira pessoa e a prévia do inventário o clonam e zeram posição,
-         * rotação e escala do item — e a pose mora na malha filha, então o
-         * clone sai igual nas três vistas. Geometria e material são compartilhados.
+         * Um cogumelo novo para a mão. `heldMushroom` é o nó dinâmico anexado à
+         * âncora (walk bob, swing e troca de slot podem transformá-lo livremente).
+         * `mushroomGrip` é o nó fixo de enquadramento: sua origem é o ponto de
+         * pega no estipe e sua posição é a palma. A malha fica abaixo dele com
+         * rotação e escala identitárias, deslocada apenas para que esse ponto
+         * coincida com a origem do nó de pega. Assim a geometria continua sendo a
+         * mesma do mundo e nenhuma atualização de animação apaga a pose.
          */
         build(variant) {
             const index = GLOW_MUSHROOM_VARIANTS[variant] ? variant : 0;
@@ -100,12 +107,33 @@ export function createHeldMushrooms(THREE, assets, atlas, pose = HELD_MUSHROOM_P
             group.visible = true;
             group.userData.isMushroomModel = true;
             group.userData.variant = index;
+
+            const gripNode = new THREE.Group();
+            gripNode.name = 'mushroomGrip';
+            gripNode.position.set(palm[0], palm[1], palm[2]);
+            gripNode.rotation.copy(euler);
+            gripNode.scale.setScalar(scale);
+
             const mesh = new THREE.Mesh(assets.geometries.mushroom[index], materials[index]);
             mesh.name = 'mushroomModel';
-            mesh.rotation.copy(euler);
-            mesh.scale.setScalar(scale);
-            mesh.position.copy(position);
-            group.add(mesh);
+            // O modelo já tem x/z centrados no estipe; só a altura da pega é
+            // subtraída. Não há resíduo de coordenada de bloco (+0,5).
+            mesh.position.set(0, -grip, 0);
+            mesh.rotation.set(0, 0, 0);
+            mesh.scale.set(1, 1, 1);
+            gripNode.add(mesh);
+            group.add(gripNode);
+            return group;
+        },
+        /**
+         * Monta o cogumelo no **mesmo** `heldAnchor` usado pela maçã e pela
+         * tocha. A montagem acontece só ao equipar/trocar de slot; o `updateHand`
+         * continua sendo o único dono de walk bob, nado, swing e dip. Não há um
+         * segundo relógio nem alocação por quadro.
+         */
+        mount(anchor, variant) {
+            const group = this.build(variant);
+            anchor.add(group);
             return group;
         },
         /** Só os materiais da mão: a geometria é do mundo e continua dele. */

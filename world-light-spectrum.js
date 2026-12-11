@@ -40,6 +40,10 @@ export const WARM_COLOR = Object.freeze([COLOR_FULL, COLOR_FULL, COLOR_FULL]);
 
 /** Cor de um espectro em 0..`COLOR_FULL`, ou o branco quente se não houver. */
 export function spectrumColor(spectrum, out = [0, 0, 0]) {
+    // `null` significa fonte quente, não um espectro RGB a ser multiplicado.
+    // Antes, WARM_COLOR passava pela conversão uma segunda vez e a tocha
+    // aparecia como [64516, 64516, 64516] na tabela canônica.
+    if (!spectrum) { out[0] = out[1] = out[2] = COLOR_FULL; return out; }
     const rgb = Array.isArray(spectrum) ? spectrum : (LIGHT_SPECTRA[spectrum] ?? WARM_COLOR);
     out[0] = Math.round(rgb[0] * COLOR_FULL);
     out[1] = Math.round(rgb[1] * COLOR_FULL);
