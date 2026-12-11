@@ -170,7 +170,7 @@ import {
     dead, hunger, wantToCrouch, isSprinting, touchPositions, furnaceDirty,
     setFurnaceDirty
 } from './game-state.js';
-import { setBreath, setDead, setHealth, setHemiLight, setHunger, setIsSprinting, setJumpHeld, setMoveBackward, setMoveForward, setMoveLeft, setMoveRight, setPlayerLighting, setResolutionFullscreen, setSaturation, setSelectedSlot, setSunLight, setSwimStrokeLocked, setTouchPositions, setWantToCrouch, setWorldSaveReady } from './game-state.js';
+import { setBreath, setBuildCubeGeo, setBuildHeldBedGeo, setBuildSpriteGeo, setDead, setHealth, setHemiLight, setHunger, setIsSprinting, setJumpHeld, setMoveBackward, setMoveForward, setMoveLeft, setMoveRight, setPlayerLighting, setResolutionFullscreen, setSaturation, setSelectedSlot, setSunLight, setSwimStrokeLocked, setTouchPositions, setWantToCrouch, setWorldSaveReady } from './game-state.js';
 import {
     adaptFrame, applyGameSettings, applyRenderResolution, createHand, currentEatPose, cycleQuality, leavesFrame, mobFramePlayer, mofimFrame, refreshDprLimit, sheepFrame, spawnZombies, swimFrame, syncFXAA, toggleThirdPerson, updateCaveAmbience, updateGrassWind, updateHand, updateHeldTorchLight, updatePlayerBody, updatePlayerVoxelLight, updateWaterfall, updateWorldClock, windState, zombieFrame,
 } from './game-render-environment.js';
@@ -197,6 +197,15 @@ const mesher = createMesher(THREE, {
     BLOCKS, FACES, atlasUV, ATLAS_UV_PAD_PX, tileForBlockFace, DEFAULT_BLOCK_FACING, bedHandGeometry,
 });
 const { buildCubeGeo, buildSpriteGeo, buildHeldBedGeo } = mesher;
+// O `game-state.js` monta a geometria dos drops (`getItemGeometry`) e dos itens
+// na mão (`refreshHeldItem`) com estes dois construtores. Eles moram no estado
+// — que é importado pelos outros módulos — por isso entram por setter, e não
+// pelo retorno do `createMesher`: sem esta ligação os dois ficam `null` e
+// `spawnItemEntity` estoura com `buildCubeGeo is not a function` antes de
+// empilhar o item, então nenhum bloco quebrado dropa na sobrevivência.
+setBuildCubeGeo(buildCubeGeo);
+setBuildSpriteGeo(buildSpriteGeo);
+setBuildHeldBedGeo(buildHeldBedGeo);
 
 // =====================================================================
 // 1. CONFIGURAÇÃO
