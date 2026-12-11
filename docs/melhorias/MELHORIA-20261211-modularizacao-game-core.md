@@ -1,10 +1,30 @@
+---
+data: 2026-12-11
+status: concluido
+tipo: refatoração estrutural
+esfera: arquitetura do núcleo, carregamento ESM e CI
+arquivos_principais:
+  - src/core/game.js
+  - src/core/game-state.js
+  - src/core/game-hud-input.js
+  - src/core/game-block-actions.js
+  - src/core/game-render-environment.js
+  - src/core/game-world-session.js
+  - tests/game-core-modularity.test.mjs
+  - tests/game-core-load.test.mjs
+---
+
 # Modularização do núcleo do jogo (`src/core/game.js`)
 
-**Data:** 2026-12-11
 **Arquivo original:** `src/core/game.js` — 346 KB, um único módulo ESM com a
 classe `World`, o HUD, a entrada, o render, as ações de bloco, a física e o save.
 
 ## O problema
+
+A divisão dialoga com o que [[MELHORIA-20261205-otimizacao-cpu-gc-shaders]] fez
+pelo lado da performance (pooling, shaders estáveis) e com
+[[MELHORIA-20261204-mesher-worker-e-upload-budget]], que já tinha tirado o
+mesher do laço principal: aqui o alvo é o **desenho do código**, não o quadro.
 
 O `game.js` tinha virado o ponto onde tudo encosta em tudo. Um arquivo de 346 KB
 tem três custos concretos:
