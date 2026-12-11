@@ -63,7 +63,7 @@ laço de animação.
 `TypeError` em tempo de execução. O estado exporta `setX(valor)` para os pontos
 que precisam escrever de fora, e cada dono declara os seus.
 
-## Os cinco bugs que a divisão criou (e que os testes agora pegam)
+## Os sete bugs que a divisão criou (e que os testes agora pegam)
 
 Nenhum dos cinco dava erro de compilação. Os três primeiros travavam o jogo na
 primeira tela — ou, no caso do 3, a conexão entre os dois jogadores; os dois
@@ -146,7 +146,29 @@ A regex casou `nome =` dentro de `nome +=` e colou o setter no nome. Isso é
 quadro de fôlego — e é a razão de o teste 5 abaixo existir: ele confere que
 todo nome usado tem dono.
 
-### 4. O binding que passou a ter dois donos
+### 4. `scene` e `look` na sessão: o `startOnlinePlay` que nunca rodava
+
+O corpo do `startOnlinePlay` foi para o `game-world-session.js`, mas dois nomes
+que ele usa ficaram no `game-state.js` sem o import:
+
+```js
+function startOnlinePlay() {
+    peerAvatar = createPlayerModel(THREE);
+    scene.add(peerAvatar.root);          // ReferenceError: scene is not defined
+```
+
+O `init` do `game.js` chama `startOnlinePlay()` perto do fim. A exceção subia
+até o `catch` do topo, que chama `showWorldLoadError`. O mundo carregava, o
+`init` morria ali, e o `peerAvatar` nunca entrava na cena — então
+`window.dbg.peerPosition()` devolvia `null` para sempre, e o teste de dois
+navegadores esperava os 120 s. O `updateOnlinePlay`, que manda a pose a cada
+100 ms, tinha o mesmo problema com `look` (`look.yaw`), mas esse só aparecia
+depois do primeiro conserto.
+
+Foi o par mais caro de achar: nenhum teste local importa o `game.js` de
+verdade, e o `startOnlinePlay` só roda com `ACTIVE_WORLD.online`.
+
+### 5. O binding que passou a ter dois donos
 
 Mover um `let` para o estado sem apagar a declaração antiga não dá erro nenhum:
 os dois arquivos compilam, os dois têm o nome, e **cada um escreve no seu**.
@@ -196,6 +218,59 @@ Junto, um quinto bug de nome, o mesmo tipo do bug 2: o `game-state.js` ganhou um
 para `setTouchEditingState`, e o `game-hud-input.js` mantém a função com o corpo
 original.
 
+### 6. O setter que devolvia `undefined`
+
+A conversão de `x = v` para `setX(v)` está certa quando ninguém usa o valor.
+Quando alguém usa, o resultado muda em silêncio:
+
+```js
+// main
+const dropId = `${SEED}:${++onlineDropSequence}`;          // "1:1"
+// depois da divisão
+const dropId = `${SEED}:${setOnlineDropSequence(n + 1)}`;  // "1:undefined"
+```
+
+O `setter` não tem `return`. O drop remoto passava a ter um id que não casava
+com o registro no estado, então o item sumia para o colega. Um `if` separado,
+antes de montar o id, resolve — e o teste 7 é a catraca.
+
+### 7. `mouseLeftHeld`, que o `resetInputFlags` lia de outro módulo
+
+O `resetInputFlags` foi para o `game-state.js`, mas `mouseLeftHeld` ficou no
+`game.js`. Todo reset estourava:
+
+```js
+function resetInputFlags() {
+    ({ …, leftHeld, mouseLeftHeld } = resetInputState({ … }));
+    //               ^ ReferenceError: mouseLeftHeld is not defined
+```
+
+E o custo não foi só o mouse: **`openChat()` chama `resetInputFlags()` na
+primeira linha**. Tocar no botão de chat não abria nada, e o Playwright
+esperava 30 s pelo `#chat-input` — foi exatamente a etapa em que o CI parou
+depois de o `peerPosition` passar a funcionar. O binding passou para o estado,
+o `game.js` importa e escreve pelo `setMouseLeftHeld`.
+
+## Como essas falhas foram encontradas
+
+Nenhuma aparecia nos 1999 testes locais. O que valeu foi **executar o caminho
+online**, não ler o código:
+
+- `tests/game-core-load.test.mjs` só avalia o topo dos módulos; handlers de
+  `pointerup` e `startOnlinePlay` nunca rodam.
+- Um harness descartável copia `src/core/` para um diretório temporário, publica
+  `scene`/`world`/`camera`/`controls` pelo estado e chama as funções da sessão
+  uma a uma, com um `online` falso que guarda o callback de `receive`. Foi
+  assim que `scene` e `look` (bugs 3 e 4 do `startOnlinePlay`) apareceram como
+  `ReferenceError`, e o `peerAvatar.root.visible` virou `true` só depois do
+  conserto — o caminho que o CI verifica.
+- O mesmo harness contra o `index.html` real (jsdom) mostrou o chat abrindo com
+  `display: block`, isolando o problema no `resetInputFlags`.
+
+A lição que virou teste: **um nome só falha em ESM quando aquela linha roda.**
+Por isso as catracas 5, 6 e 7 comparam o texto dos seis módulos entre si, em
+vez de confiar em carregar o arquivo.
+
 ## Os testes
 
 A suíte tinha 1990 testes e a maioria lia trechos de `src/core/game.js` por
@@ -210,36 +285,39 @@ que conferiam "o jogo faz X" continuam valendo sem saber em qual módulo X mora.
 um arquivo específico (usado quando o trecho compilado atravessa módulos, como a
 `class Chunk`), e `worldClassSource()` devolve só a classe `World`.
 
-**`tests/game-core-load.test.mjs`** — **o teste que teria pegado os dois bugs.**
+**`tests/game-core-load.test.mjs`** — **o teste que teria pegado os bugs do boot.**
 Ele importa os cinco módulos de verdade, num ambiente de navegador mínimo (DOM
-falso, sem CDN), e exige que avaliem até o fim. Um teste de texto não pega um
-`ReferenceError`, porque o nome está lá, bonito, no meio do código — só o import
-pega.
+falso, sem CDN), e exige que avaliem até o fim. Aviso honesto: isso pega o
+`ReferenceError` que acontece no **topo** do módulo (`THREE`, `GAME_SETTINGS`),
+não o que está dentro de um handler. `scene` e `look` no `startOnlinePlay`
+passaram por ele sem serem vistos — quem pega essa classe é a catraca 5.
 
-**`tests/game-core-modularity.test.mjs`** — catraca estrutural, em seis
+**`tests/game-core-modularity.test.mjs`** — catraca estrutural, em sete
 asserções: todo import do núcleo resolve no módulo de origem; o grafo é acíclico
 (Kahn); ninguém escreve num binding importado; o `game.js` continua sendo o
 orquestrador; e **todo nome exportado por um módulo é importado por quem o usa**.
-Essas duas últimas são as catracas dos bugs 3 e 4 — as únicas que pegam um nome
-movido para o estado e esquecido no arquivo de origem, ou um `let` que virou
-dois. A do import só olha nomes *exportados*, então não confunde `key`, `p` e
+As três últimas são as catracas dos bugs 3 a 7: nome movido e esquecido, `let`
+com dois donos, e setter cujo retorno não existe usado como valor. A do import só olha nomes *exportados*, então não confunde `key`, `p` e
 `inv`, que são locais repetidos em vários módulos, com estado compartilhado. A
 do dono único tolera o caso legítimo (o estado guarda um slot que o `game.js`
 preenche no boot) e exige que o preenchimento seja uma chamada de verdade —
-`import { setX }` não conta como publicar.
+`import { setX }` não conta como publicar. A do setter preserva o conteúdo de
+`${ }` dentro dos templates, que é justamente onde o uso como valor aparece.
 
 ## Resultado
 
 | Antes | Depois |
 |---|---|
-| 1 arquivo, 346 KB | 6 arquivos, maior deles 1976 linhas |
+| 1 arquivo, 346 KB | 6 arquivos, o maior com ~1980 linhas |
 | — | grafo acíclico, verificado por teste |
 | — | estado com dono único, escrita só por setter |
-| 1990 testes | 1998 testes, todos verdes |
+| 1990 testes | 1999 testes, todos verdes |
 | — | os 5 módulos carregam de verdade (`game-core-load`) |
+| — | catraca de 7 asserções contra a próxima extração |
+| "Partida online" vermelho | CI verde nos dois jobs |
 
 `npm run check` continua limpo: 479 arquivos de sintaxe, importmap carimbado,
-`CACHE_VERSION` em dia.
+`CACHE_VERSION` em dia. A "Partida online em dois navegadores" fecha em 1m27s.
 
 ## O que ficou de fora, de propósito
 
