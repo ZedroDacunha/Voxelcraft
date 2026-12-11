@@ -18,7 +18,7 @@
 // balido…) continuam a ser tocados no próprio ponto do jogo — são chamadas
 // únicas a `audio.play`, não um subsistema com estado.
 
-import { ambientAvailability, createAmbientState, stepAmbient } from '../../world-ambient-sounds.js';
+import { ambientAvailability, caveEchoGain, createAmbientState, stepAmbient } from '../../world-ambient-sounds.js';
 import { materialSoundName } from '../../world-block-materials.js';
 import { createGrassStepPicker, stepPitch, stepSoundFor } from '../../world-step-sounds.js';
 
@@ -46,7 +46,26 @@ export function createSoundEngine(ctx) {
     const {
         getAudio, getPlayer, getWorld, getCurrentHit, ID, getDay, WATER_LEVEL,
         playing, isDead, isHidden, isSprinting, isCrouching, haptic,
+        // Opcionais: o caveFactor e a dureza do material. Sem eles o eco fica
+        // desligado, então os testes antigos e qualquer chamador parcial seguem
+        // funcionando sem passar nada.
+        getCaveFactor = () => 0,
+        materialHardness = () => 1,
     } = ctx;
+
+    /**
+     * Eco de caverna no próximo impacto. Só mexe no envio quando há caverna e
+     * material que reflete; fora disso desliga de uma vez.
+     */
+    function applyCaveEcho(hardness) {
+        const level = Number(getCaveFactor()) || 0;
+        if (!(level > 0)) return;
+        const audio = getAudio();
+        if (typeof audio.setCaveEcho !== 'function') return;
+        // O ganho exato é calculado no sistema de áudio, que conhece o grafo.
+        // Aqui basta avisar o nível e a dureza: ele decide quanto do sinal volta.
+        audio.setCaveEcho(level, hardness);
+    }
 
     // O ambiente não é trilha: são fases curtas e espaçadas (silêncio, vento,
     // grilos, às vezes os dois). Quem decide a fase é world-ambient-sounds.js;
@@ -86,6 +105,7 @@ export function createSoundEngine(ctx) {
         if (currentHit.type === ID.TALL_GRASS) return;
         const sound = materialSoundName(currentHit.type, 'hit');
         if (!sound) return;
+        applyCaveEcho(materialHardness(currentHit.type));
         for (let i = 0; i < strikes; i++) getAudio().play(sound, { rate: stepPitch() });
     }
 
@@ -99,6 +119,7 @@ export function createSoundEngine(ctx) {
             Math.floor(player.pos.x), Math.floor(player.pos.y - 0.05), Math.floor(player.pos.z));
         const sound = stepSoundFor(type);
         if (!sound) return;
+        applyCaveEcho(materialHardness(type));
         for (let i = 0; i < steps; i++) {
             getAudio().play(sound, {
                 sample: type === ID.GRASS ? nextGrassStep() : sound,

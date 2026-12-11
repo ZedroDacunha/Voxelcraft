@@ -17,6 +17,7 @@
 // `world-caves.js` faz) e não conhece DOM, Three.js nem o catálogo.
 
 import { ID } from './world-catalog.js';
+import { mulberry32 } from './world-math.js';
 
 export const AMBIENT_LAYERS = Object.freeze(['wind', 'crickets']);
 
@@ -341,4 +342,119 @@ export function stepCaveFactor(state, target, dt) {
     if (next < CAVE_SILENT_BELOW && goal === 0) next = 0;
     state.level = clamp01(next);
     return state.level;
+}
+
+// ── Pingos d'água e eco de caverna (Parte 1.2) ───────────────────────────────
+//
+// A ressonância da Parte 1.1 é um colchão contínuo. Estas funções acrescentam os
+// dois sinais que dizem "caverna" ao ouvido: a gota com cauda de eco e a
+// reflexão curta que dá corpo aos passos e à picareta.
+
+/** Semente fixa do agendador: mesma sessão, mesmos pingos. */
+export const DRIP_SEED = 0x5eed1e5;
+/** Intervalo médio entre gotas (segundos) numa caverna sem estalactite. */
+export const DRIP_INTERVAL_SECONDS = Object.freeze([3.2, 8.4]);
+/** Com estalactite próxima o intervalo encurta até este fator (mais pingos). */
+export const DRIP_NEAR_FACTOR = 0.42;
+/** Abaixo deste `caveFactor` não há pingo nenhum. */
+export const DRIP_MIN_CAVE_FACTOR = 0.35;
+/** Raio (em blocos) em que uma estalactite conta como "perto". */
+export const DRIP_SPELEOTHEM_RADIUS = 6;
+
+const clampByte = value => Math.min(1, Math.max(0, Number(value) || 0));
+
+/**
+ * Frequência relativa dos pingos: 1 no pior caso (sem estalactite), maior perto
+ * delas. `nearby` são as estalactites num raio de `DRIP_SPELEOTHEM_RADIUS`.
+ *
+ * A curva é suave de propósito: passar de uma estalactite para três não deve
+ * dobrar o ritmo de repente, senão o som vira metralhadora ao andar.
+ */
+export function dripRateFor({ caveFactor = 0, nearby = 0 } = {}) {
+    const level = clampByte(caveFactor);
+    if (level <= DRIP_MIN_CAVE_FACTOR) return 0;
+    const near = Math.max(0, Number(nearby) || 0);
+    // 0 estalactite → 1×, 1 → ~1,4×, 2 → ~1,8×, 6+ → satura em 1/0.42 ≈ 2,4×
+    const boost = 1 + 1.4 * (1 - Math.exp(-near / 2));
+    // Entra suavemente acima do limiar: o pingo não aparece no talo.
+    const ramp = clampByte((level - DRIP_MIN_CAVE_FACTOR) / (1 - DRIP_MIN_CAVE_FACTOR));
+    return Math.min(1 / DRIP_NEAR_FACTOR, boost) * (0.55 + 0.45 * ramp);
+}
+
+/**
+ * Próximo intervalo entre gotas, em segundos. Determinístico pela semente:
+ * `random` é um PRNG injetado (em produção, `mulberry32(DRIP_SEED)`).
+ */
+export function nextDripInterval({ caveFactor = 0, nearby = 0, random }) {
+    const rate = dripRateFor({ caveFactor, nearby });
+    if (!(rate > 0)) return Infinity;
+    const [min, max] = DRIP_INTERVAL_SECONDS;
+    const u = clampByte(random ? random() : 0.5);
+    const base = min + (max - min) * u;
+    return base / rate;
+}
+
+/** Estado do agendador. `remaining` é o tempo até a próxima gota. */
+export function createDripState(seed = DRIP_SEED) {
+    return { remaining: 2.5, random: mulberry32(seed), seed, drops: 0 };
+}
+
+/**
+ * Avança o agendador um quadro. Devolve quantas gotas tocar agora — quase
+ * sempre 0 ou 1; o laço existe para um quadro muito longo não perder o pulso.
+ *
+ * Sem caverna o contador `remaining` fica em zero e retorna 0 na hora: ao entrar
+ * na caverna, a primeira gota cai depois de um intervalo natural, não colada na
+ * transição.
+ */
+export function stepDrips(state, dt, { caveFactor = 0, nearby = 0 } = {}) {
+    if (!state || typeof state !== 'object') return 0;
+    const rate = dripRateFor({ caveFactor, nearby });
+    if (!(rate > 0)) {
+        state.remaining = 0;
+        return 0;
+    }
+    if (!Number.isFinite(dt) || dt <= 0) return 0;
+    if (!(state.remaining > 0)) {
+        state.remaining = nextDripInterval({ caveFactor, nearby, random: state.random });
+        return 0;
+    }
+    state.remaining -= dt;
+    let drops = 0;
+    while (state.remaining <= 0 && drops < 4) {
+        drops++;
+        state.remaining += nextDripInterval({ caveFactor, nearby, random: state.random });
+    }
+    state.drops += drops;
+    return drops;
+}
+
+/** Eco dos impactos: parâmetros do slapback. */
+export const CAVE_ECHO_MIN_FACTOR = 0.45;
+export const CAVE_ECHO_DELAY_SECONDS = Object.freeze([0.055, 0.085]);
+export const CAVE_ECHO_MAX_GAIN = 0.26;
+/** Som mais grave ecoa mais: a pedra reflete, a grama absorve. */
+export const CAVE_ECHO_HARD_GAIN = 1;
+
+/**
+ * Ganho do eco de um impacto (0 = sem eco), proporcional a `caveFactor`.
+ *
+ * `hardness` escala de 0 (material macio) a 1 (pedra/minério). Passos em pedra
+ * ecoam; passos em terra quase não. É o que faz a picareta soar dentro da
+ * caverna sem transformar o caminhar no capim em catedral.
+ */
+export function caveEchoGain({ caveFactor = 0, hardness = 1 } = {}) {
+    const level = clampByte(caveFactor);
+    if (level <= CAVE_ECHO_MIN_FACTOR) return 0;
+    const hard = clampByte(hardness);
+    const span = 1 - CAVE_ECHO_MIN_FACTOR;
+    const t = clampByte((level - CAVE_ECHO_MIN_FACTOR) / span);
+    return CAVE_ECHO_MAX_GAIN * t * (0.35 + 0.65 * hard) * CAVE_ECHO_HARD_GAIN;
+}
+
+/** Atraso do slapback, em segundos, estável para um mesmo `caveFactor`. */
+export function caveEchoDelay(caveFactor = 0) {
+    const level = clampByte(caveFactor);
+    const [min, max] = CAVE_ECHO_DELAY_SECONDS;
+    return min + (max - min) * level;
 }

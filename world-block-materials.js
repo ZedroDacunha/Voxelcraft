@@ -49,3 +49,17 @@ export function materialSoundName(blockType, prefix) {
 export function blocksWithMaterial() {
     return [...MATERIAL_BY_BLOCK.keys()].sort((a, b) => a - b);
 }
+
+// Quanto o material **reflete** o som (0..1). É o que decide se o eco de
+// caverna soa naquele passo ou picareta: pedra e minério rebatem, grama e lã
+// absorvem. Cascalho e areia ficam no meio — granulado, refletem pouco.
+export const MATERIAL_HARDNESS = Object.freeze({
+    stone: 1, gravel: 0.55, sand: 0.4, wood: 0.45, dirt: 0.3, grass: 0.12, wool: 0.05,
+});
+
+/** Dureza acústica do bloco (0 = absorve tudo, 1 = pedra). */
+export function materialHardnessFor(blockType) {
+    // Sem material (ar, tocha, água) não há impacto para ecoar: 0 é honesto.
+    const material = blockMaterialFor(blockType);
+    return material ? (MATERIAL_HARDNESS[material] ?? 0.5) : 0;
+}

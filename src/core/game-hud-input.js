@@ -25,6 +25,7 @@ import { touchLookSensitivity } from '../../world-touch-controls.js';
 import { touchLayoutState } from '../../world-touch-layout.js';
 import { clampOffsetPx, offsetPercent, saveTouchPositions } from '../../world-touch-positions.js';
 import { createSoundEngine } from '../audio/sound-engine.js';
+import { materialHardnessFor } from '../../world-block-materials.js';
 import { keyToSlotAction, nextSlotIndex, slotLabel, statusLabels } from '../inventory/inventory-a11y.js';
 import { armorClick, canEquipArmor } from '../inventory/inventory-armor.js';
 import { craftSlotsAlongSegment, createCraftRightDrag } from '../inventory/inventory-craft-drag.js';
@@ -1062,6 +1063,10 @@ const bindingCode = (action) => inputBindings[action] || DEFAULT_INPUT_BINDINGS[
 
 let regenTimer = 0, starveTimer = 0, invuln = 0, hurtFlash = 0;
 
+// O caveFactor vem do render por injeção (o render já importa este módulo;
+// importar de volta criaria ciclo). Até o primeiro quadro, vale 0: sem eco.
+let caveFactorReader = () => 0;
+
 const soundEngine = createSoundEngine({
     getAudio: () => audio,
     getPlayer: () => player,
@@ -1076,7 +1081,14 @@ const soundEngine = createSoundEngine({
     isSprinting: () => isSprinting,
     isCrouching: () => isCrouching,
     haptic,
+    getCaveFactor: () => caveFactorReader(),
+    materialHardness: materialHardnessFor,
 });
+
+// Quem chama isto é `game-render-environment.js`, uma vez, na inicialização.
+export function setCaveFactorReader(reader) {
+    caveFactorReader = typeof reader === 'function' ? reader : () => 0;
+}
 
 const { applyAmbientLevels, updateAmbient, playMiningHits, playFootsteps } = soundEngine;
 

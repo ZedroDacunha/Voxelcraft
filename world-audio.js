@@ -9,6 +9,10 @@
 // Tudo é injetável (AudioContext, fetch, document, relógio) para o módulo
 // funcionar nos testes sem navegador.
 
+import {
+    CAVE_ECHO_DELAY_SECONDS, caveEchoDelay, caveEchoGain,
+} from './world-ambient-sounds.js';
+
 export const SOUND_RECIPES = Object.freeze({
     // clique seco, curto, um pouco mais grave no fim
     'ui-click': Object.freeze({
@@ -261,6 +265,16 @@ export const CAVE_RECIPE = Object.freeze({
 // andando na beirada do alcance, e um fade curto faria o som piscar.
 export const WATERFALL_FADE_SECONDS = 1.1;
 
+// Receita da gota: impacto + duas reflexões. O impacto é o "plim" cristalino; as
+// reflexões são mais graves (a pedra perde agudo), mais fracas e em panoramas
+// opostos, para a cauda não soar como um só ponto.
+export const DRIP = Object.freeze({ gain: 0.055, decay: 0.34 });
+export const DRIP_PARTS = Object.freeze([
+    Object.freeze({ frequency: 1850, delay: 0, amp: 1, pan: 0, tail: 1, cut: 0 }),
+    Object.freeze({ frequency: 1180, delay: 0.075, amp: 0.36, pan: -0.45, tail: 1.6, cut: 1600 }),
+    Object.freeze({ frequency: 880, delay: 0.145, amp: 0.18, pan: 0.5, tail: 2.2, cut: 1200 }),
+]);
+
 export function soundAssetCandidates(name) {
     if (name.endsWith('.wav') || name === 'crickets.mp3') return [`${SOUND_ASSET_DIR}/${name}`];
     return SOUND_ASSET_EXTENSIONS.map(ext => `${SOUND_ASSET_DIR}/${name}.${ext}`);
@@ -282,6 +296,9 @@ export function createAudioSystem({
         context: null,
         master: null,
         burialFilter: null, burialGain: null, directGain: null, buried: false,
+        // Eco de caverna: um envio único (master -> delay -> filtro -> ganho),
+        // criado uma vez. Nada é alocado por som disparado.
+        echoSend: null, echoDelay: null, echoFilter: null, echoGain: null, echoLevel: 0,
         volume: clampVolume(volume),
         muted: false,
         failed: false,
@@ -295,6 +312,58 @@ export function createAudioSystem({
 
     const effectiveVolume = () => (state.muted ? 0 : state.volume);
 
+    // Eco de caverna como **envio**: o master manda uma cópia atenuada para um
+    // delay curto filtrado, e essa cópia volta ao destino. Um nó só serve todos
+    // os sons; o que muda por impacto é o ganho do envio, não a topologia.
+    function ensureCaveEcho(context) {
+        if (state.echoGain || !context) return;
+        // Sem `createDelay` não há eco: sair antes de criar qualquer nó mantém
+        // o grafo mínimo (e os contadores dos testes de áudio intactos).
+        if (typeof context.createDelay !== 'function') return;
+        const delay = context.createDelay(0.5);
+        const send = context.createGain();
+        send.gain.value = 0;
+        delay.delayTime.value = CAVE_ECHO_DELAY_SECONDS[0];
+        send.connect(delay);
+        if (typeof context.createBiquadFilter === 'function') {
+            const filter = context.createBiquadFilter();
+            filter.type = 'lowpass';
+            // A reflexão perde agudo: só o corpo grave volta.
+            filter.frequency.value = 1100;
+            filter.Q.value = 0.6;
+            delay.connect(filter);
+            filter.connect(context.destination);
+            state.echoFilter = filter;
+        } else {
+            delay.connect(context.destination);
+        }
+        state.echoDelay = delay;
+        state.echoGain = send;
+        state.master.connect(send);
+    }
+
+    /**
+     * Liga/desliga o eco conforme o `caveFactor` e o material do impacto.
+     * `hardness` 0..1: pedra reflete, terra absorve.
+     */
+    function setCaveEcho(level, hardness = 1) {
+        const wanted = caveEchoGain({ caveFactor: level, hardness });
+        if (!state.context || !state.echoGain) {
+            state.echoLevel = wanted;
+            return false;
+        }
+        if (Math.abs(wanted - state.echoLevel) < 0.004) return false;
+        const when = state.context.currentTime ?? 0;
+        if (state.echoDelay) state.echoDelay.delayTime.setTargetAtTime(caveEchoDelay(level), when, 0.05);
+        if (typeof state.echoGain.gain.setTargetAtTime === 'function') {
+            state.echoGain.gain.setTargetAtTime(wanted, when, 0.12);
+        } else {
+            state.echoGain.gain.value = wanted;
+        }
+        state.echoLevel = wanted;
+        return true;
+    }
+
     function ensureContext() {
         if (state.context || state.failed) return state.context;
         if (!AudioContextClass) {
@@ -307,6 +376,7 @@ export function createAudioSystem({
             state.master = state.context.createGain();
             state.master.gain.value = effectiveVolume();
             state.master.connect(state.context.destination);
+            ensureCaveEcho(state.context);
             if(state.buried)applyBurialRouting();
         } catch (error) {
             state.failed = true;
@@ -780,6 +850,70 @@ export function createAudioSystem({
         return synth();
     }
 
+    /**
+     * Uma gota d'água sintetizada, com duas reflexões e panorama variável.
+     *
+     * - impacto: oscilador com salto curto de frequência para baixo (o "plim"
+     *   cristalino), decaimento rápido;
+     * - cauda: duas reflexões mais graves e mais fracas, com atraso e
+     *   panorama diferentes, para parecerem vir de pontos distintos da gruta;
+     * - `panorama` (-1..1) desloca o conjunto, então gotas seguidas não
+     *   empilham no mesmo ponto do campo estéreo.
+     *
+     * Nós são criados por gota (uma gota por vários segundos: custo irrelevante
+     * e não há como reaproveitar sem virar alocação por quadro).
+     */
+    function playDrip({ gain = 1, panorama = 0, rate = 1 } = {}) {
+        const context = state.context;
+        if (!context || !state.master) return false;
+        if (effectiveVolume() <= 0) return false;
+        const when = (context.currentTime ?? 0) + 0.01;
+        // Parcela 0 é o impacto; 1 e 2 são as reflexões. Lista fixa, sem índice
+        // que dependa do tamanho de outro array.
+        const parts = DRIP_PARTS;
+        for (let i = 0; i < parts.length; i++) {
+            const part = parts[i];
+            const start = when + part.delay;
+            const osc = context.createOscillator();
+            const env = context.createGain();
+            osc.type = 'sine';
+            const f0 = part.frequency * rate;
+            // Salto de frequência: a gota começa mais aguda e cai no impacto.
+            osc.frequency.setValueAtTime(f0 * 1.9, start);
+            osc.frequency.exponentialRampToValueAtTime(Math.max(30, f0), start + 0.012);
+            const peak = Math.max(0.0001, DRIP.gain * part.amp * gain);
+            const fimEnv = start + DRIP.decay * part.tail;
+            env.gain.setValueAtTime(0.0001, start);
+            env.gain.linearRampToValueAtTime(peak, start + 0.004);
+            env.gain.exponentialRampToValueAtTime(0.0001, fimEnv);
+            osc.connect(env);
+            let node = env;
+            if (context.createStereoPanner) {
+                const panner = context.createStereoPanner();
+                panner.pan.value = clampPanorama(panorama + part.pan);
+                env.connect(panner);
+                node = panner;
+            }
+            if (part.cut && context.createBiquadFilter) {
+                // Reflexão perde agudo: só o corpo da gota volta.
+                const filter = context.createBiquadFilter();
+                filter.type = 'lowpass';
+                filter.frequency.value = part.cut;
+                node.connect(filter);
+                node = filter;
+            }
+            node.connect(state.master);
+            osc.start(start);
+            osc.stop(fimEnv + 0.02);
+        }
+        return true;
+    }
+
+    function clampPanorama(value) {
+        const p = Number(value);
+        return Number.isFinite(p) ? Math.min(1, Math.max(-1, p)) : 0;
+    }
+
     function setVolume(value) {
         state.volume = clampVolume(value, state.volume);
         if (state.master) state.master.gain.value = effectiveVolume();
@@ -815,6 +949,10 @@ export function createAudioSystem({
         state.context = null;
         state.master = null;
         state.burialFilter=state.burialGain=state.directGain=null;state.buried=false;
+        // O envio de eco morre junto com o contexto; soltar as referências
+        // evita que elas sobrevivam ao próximo `ensureContext`.
+        state.echoSend=state.echoDelay=state.echoFilter=state.echoGain=null;
+        state.echoLevel=0;
         assets.clear();
         pending.clear();
     }
@@ -829,6 +967,8 @@ export function createAudioSystem({
         setAmbientLevels,
         setWaterfallLevel,
         setCaveLevel,
+        setCaveEcho,
+        playDrip,
         setRainLevel,
         setSuffocating,
         stopAmbient,
