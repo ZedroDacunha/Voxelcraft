@@ -1866,7 +1866,7 @@ function animate() {
     updateHand(dt);
     updateCrackVisual(dt);
     updateAmbient(dt);
-    updateCaveAmbience();
+    updateCaveAmbience(dt);
     updateGrassWind(dt);
     updateWaterfall(dt);
     // Flash de dano desligado (opção Efeitos): o vermelho nunca aparece; a

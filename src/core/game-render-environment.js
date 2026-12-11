@@ -3,7 +3,7 @@
 // Reúne câmera em 1ª/3ª pessoa (gait bobbing, FOV dinâmico, sufocamento), céu,
 // ciclo do dia/noite, luzes, nuvens e chuva, áudio de ambiente/cachoeira, a
 // qualidade/resolução automática e o render com FXAA (world-fxaa.js).
-import { caveAmbienceLevel } from '../../world-ambient-sounds.js';
+import { caveFactor, createCaveFactorState, sampleCaveSurroundings, stepCaveFactor } from '../../world-ambient-sounds.js';
 import { setAppleBiteStage } from '../../world-apple-model.js';
 import { itemRenderMode } from '../../world-block-icons.js';
 import { gammaForBrightness } from '../../world-brightness.js';
@@ -193,10 +193,27 @@ function updateWorldClock(dt) {
 
 const windState = { time: 0, level: 0 };
 
+// Fator de caverna com memória. Um por sessão; `stepCaveFactor` muta só estes
+// dois campos, então o quadro não aloca nada.
+const caveFactorState = createCaveFactorState();
+
 let caveSoundLevel = -1;
 
-function updateCaveAmbience() {
-    let level = 0;
+let caveSampleChunk = null;
+
+// Leitura de célula vizinha com o mesmo layout do chunk. Fora da área do chunk
+// devolve `undefined` e a sonda simplesmente ignora a célula — sem isso o índice
+// plano transbordaria para o chunk vizinho e a leitura filtraria bloco alheio.
+function caveNeighbourType(lx, y, lz) {
+    const chunk = caveSampleChunk;
+    if (!chunk) return undefined;
+    if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE) return undefined;
+    if (y < 0 || y >= WORLD_HEIGHT) return undefined;
+    return chunk.data[idx(lx, y, lz)];
+}
+
+function updateCaveAmbience(dt) {
+    let target = 0;
     if (world && playing() && !dead && !document.hidden && !world.water?.headInWater) {
         const p = player.pos;
         const x = Math.floor(p.x);
@@ -205,15 +222,24 @@ function updateCaveAmbience() {
         if (y >= 0 && y < WORLD_HEIGHT) {
             const chunk = world.getChunk(floorDiv(x, CHUNK_SIZE), floorDiv(z, CHUNK_SIZE));
             if (chunk) {
-                const sky = chunk.skyLight[idx(x - chunk.cx * CHUNK_SIZE, y, z - chunk.cz * CHUNK_SIZE)];
+                const lx = x - chunk.cx * CHUNK_SIZE;
+                const lz = z - chunk.cz * CHUNK_SIZE;
+                const sky = chunk.skyLight[idx(lx, y, lz)];
                 const surface = world.generator.heightAt(x, z);
-                level = caveAmbienceLevel({
+                caveSampleChunk = chunk;
+                const around = sampleCaveSurroundings({
+                    lx, y, lz,
+                    getData: caveNeighbourType,
+                });
+                caveSampleChunk = null;
+                target = caveFactor({
                     skyLight: sky, playerY: p.y, surfaceY: surface,
-                    submerged: Boolean(world.water?.headInWater),
+                    submerged: Boolean(world.water?.headInWater), ...around,
                 });
             }
         }
     }
+    const level = stepCaveFactor(caveFactorState, target, dt);
     // Quantização reduz agendamentos WebAudio sem tornar o fade perceptível.
     const quantized = Math.round(level * 8) / 8;
     if (Math.abs(quantized - caveSoundLevel) < 0.12) return;

@@ -11,6 +11,12 @@
 // quando coincidem, é curtinho.
 //
 // Este módulo só decide *quanto* de cada camada; o áudio aplica com fade.
+//
+// A única exceção é a leitura do mundo: `sampleCaveSurroundings` percorre células
+// de chunk. Ela é pura mesmo assim — recebe os IDs por parâmetro (como
+// `world-caves.js` faz) e não conhece DOM, Three.js nem o catálogo.
+
+import { ID } from './world-catalog.js';
 
 export const AMBIENT_LAYERS = Object.freeze(['wind', 'crickets']);
 
@@ -176,4 +182,163 @@ export function caveAmbienceLevel({ skyLight = 15, playerY = 0, surfaceY = 0, su
         || !Number.isFinite(player) || !Number.isFinite(surface) || player >= surface - 2) return 0;
     const t = clamp01((surface - player - 3) / 24);
     return t * t * (3 - 2 * t);
+}
+
+// ── Atmosfera de caverna ─────────────────────────────────────────────────────
+//
+// `caveAmbienceLevel` (acima) é o piso histórico: só olha luz e profundidade.
+// Ele continua existindo porque é um contrato já testado, mas erra em dois casos
+// que o jogador percebe na hora: uma casa de tábuas na superfície tem `skyLight`
+// baixo e ficaria "caverna", e a boca da caverna oscila porque a decisão muda de
+// quadro a quadro sem memória. As funções abaixo resolvem os dois.
+
+/** Blocos naturais de subsolo: pedra, terra, cascalho e todo minério. */
+export const NATURAL_CAVE_IDS = Object.freeze(new Set([
+    ID.STONE, ID.DIRT, ID.GRASS, ID.GRAVEL, ID.SAND,
+    ID.COAL_ORE, ID.COPPER_ORE, ID.IRON_ORE, ID.GOLD_ORE, ID.DIAMOND_ORE,
+]));
+
+/** Espelotemas são `solid: false`, mas são teto de caverna de verdade. */
+export const SPELEOTHEM_CAVE_IDS = Object.freeze(new Set([
+    ID.STALACTITE, ID.STALAGMITE, ID.STALACTITE_TIP, ID.STALAGMITE_TOP,
+]));
+
+/** Tudo que o jogador ergue ou fabrica. Nunca conta como teto natural. */
+export const BUILT_BLOCK_IDS = Object.freeze(new Set([
+    ID.PLANKS, ID.COBBLE, ID.LOG, ID.CRAFTING_TABLE, ID.FURNACE, ID.CHEST,
+    ID.TORCH, ID.TORCH_WALL_XP, ID.TORCH_WALL_XN, ID.TORCH_WALL_ZP, ID.TORCH_WALL_ZN,
+    ID.MOFIM_LANTERN, ID.WOOL_BLOCK_WHITE, ID.WOOL_BLOCK_GRAY, ID.WOOL_BLOCK_BLACK,
+    ID.WOOD_DOOR_BOTTOM, ID.WOOD_DOOR_TOP, ID.WOOD_DOOR_BOTTOM_OPEN, ID.WOOD_DOOR_TOP_OPEN,
+    ID.BED, ID.BED_HEAD, ID.BED_FOOT, ID.BED_GRAY, ID.BED_HEAD_GRAY, ID.BED_FOOT_GRAY,
+    ID.BED_BLACK, ID.BED_HEAD_BLACK, ID.BED_FOOT_BLACK,
+]));
+
+const CAVE_SAMPLE_RADIUS = 2;
+const CAVE_SAMPLE_HEIGHT = 2;
+// A sonda olha um voxel abaixo dos pés: o piso pesa tanto quanto o teto para
+// dizer "estou dentro da pedra", e sem ele o jogador apoiado na rocha contaria
+// só o teto.
+const CAVE_SAMPLE_FLOOR = 1;
+
+/**
+ * Lê o volume ao redor da cabeça do jogador num `chunk` de 16 × 16.
+ *
+ * Devolve contagens, não frações: quem decide o peso de cada uma é
+ * `caveFactor`, e manter a leitura crua deixa o teste falar a mesma língua.
+ * `getData(lx, y, lz)` isola o layout do chunk de quem chama.
+ *
+ * Custo: 4 alturas × 5 × 5 células = 100 leituras, uma vez por quadro. Nada é
+ * alocado além do objeto de retorno.
+ */
+export function sampleCaveSurroundings({
+    lx, y, lz, getData,
+    radius = CAVE_SAMPLE_RADIUS, height = CAVE_SAMPLE_HEIGHT, floor = CAVE_SAMPLE_FLOOR,
+}) {
+    const out = { natural: 0, built: 0, solid: 0, air: 0, water: 0 };
+    for (let dy = -floor; dy <= height; dy++) {
+        for (let dz = -radius; dz <= radius; dz++) {
+            for (let dx = -radius; dx <= radius; dx++) {
+                const type = getData(lx + dx, y + dy, lz + dz);
+                if (type === undefined || type === null) continue;
+                if (type === 0) { out.air++; continue; }
+                if (NATURAL_CAVE_IDS.has(type)) { out.natural++; out.solid++; continue; }
+                if (SPELEOTHEM_CAVE_IDS.has(type)) { out.natural++; continue; }
+                if (BUILT_BLOCK_IDS.has(type)) { out.built++; out.solid++; continue; }
+                if (type >= ID.WATER_FLOW_1 && type <= ID.WATER_FALL) { out.water++; continue; }
+                if (type === ID.WATER) { out.water++; continue; }
+                // Bloco que não é natural nem construído (vegetação, item solto):
+                // não é teto, mas também não deve bloquear a leitura.
+                if (type !== 0) out.solid++;
+            }
+        }
+    }
+    return out;
+}
+
+/**
+ * Fator de caverna instantâneo (0..1), sem memória. É a entrada de
+ * `stepCaveFactor`, que aplica histerese e amortecimento.
+ *
+ * Regras, em ordem de desempate:
+ * 1. Água na cabeça, céu aberto ou chão acima do teto: não é caverna.
+ * 2. Abrigo construído sem pedra natural ao redor: casa, não caverna. É o
+ *    anti-falso-positivo — tábuas, portas e cama de uma casa são `solid` e
+ *    baixariam a luz, mas não têm `natural` suficiente.
+ * 3. Profundidade manda: quanto mais fundo abaixo da superfície, mais caverna,
+ *    com saturação em 32 voxels (a partir daí já é caverna de verdade).
+ * 4. Escuridão confirma: sem luz do céu é o sinal mais forte de subsolo.
+ * 5. Corredores de 1 bloco cercados de pedra também valem, mesmo rasos.
+ */
+export function caveFactor({
+    skyLight = 15, playerY = 0, surfaceY = 0, submerged = false,
+    natural = 0, built = 0, solid = 0, air = 0,
+} = {}) {
+    const sky = Number(skyLight);
+    const player = Number(playerY);
+    const surface = Number(surfaceY);
+    if (submerged) return 0;
+    if (!Number.isFinite(sky) || !Number.isFinite(player) || !Number.isFinite(surface)) return 0;
+    if (sky > 1) return 0;
+    if (player >= surface - 2) return 0;
+
+    const depth = surface - player;
+    // Casa de tábuas: quase tudo sólido é construído e quase nada é pedra.
+    if (built > 0 && natural < built) return 0;
+
+    const naturalShare = solid > 0 ? clamp01(natural / solid) : 0;
+    const depthFactor = clamp01((depth - 3) / 32);
+    const darkFactor = clamp01((2 - sky) / 2);
+    // Corredor fechado: pouca coisa para onde ir, tudo pedra.
+    const enclosed = natural >= 8 && air <= 6
+        ? clamp01((natural - 8) / 16) * clamp01((12 - air) / 8)
+        : 0;
+    const raw = Math.max(depthFactor * (0.35 + 0.65 * darkFactor) * naturalShare, enclosed * naturalShare);
+    return clamp01(raw);
+}
+
+/** Limiares de entrada e saída da histerese. A folga evita piscar na boca. */
+export const CAVE_ENTER_LEVEL = 0.35;
+export const CAVE_EXIT_LEVEL = 0.18;
+/** Segundos para o fador subir e descer (amortecimento dependente de `dt`). */
+export const CAVE_RISE_SECONDS = 1.4;
+export const CAVE_FALL_SECONDS = 2.6;
+/** Abaixo disto o fator é tratado como zero: não vale gastar nó de áudio. */
+export const CAVE_SILENT_BELOW = 0.02;
+
+/** Estado inicial do fator. `active` é a memória da histerese. */
+export function createCaveFactorState() {
+    return { level: 0, active: false };
+}
+
+/**
+ * Avança o fator um quadro. Delega `target` a `caveFactor` (instantâneo) e
+ * aplica histerese + interpolação exponencial dependente de `dt`.
+ *
+ * A histerese é a memória `state.active`: para *entrar* é preciso passar de
+ * `CAVE_ENTER_LEVEL`; uma vez dentro, só *sai* abaixo de `CAVE_EXIT_LEVEL`.
+ * Sem ela, caminhar na boca da caverna ligaria e desligaria a cada passo.
+ */
+export function stepCaveFactor(state, target, dt) {
+    if (!state || typeof state !== 'object') return 0;
+    const raw = clamp01(Number(target) || 0);
+    const instant = { level: Number(state.level) || 0, active: Boolean(state.active) };
+
+    if (!Number.isFinite(dt) || dt <= 0) return instant.level;
+
+    if (state.active) {
+        if (raw < CAVE_EXIT_LEVEL) state.active = false;
+    } else if (raw > CAVE_ENTER_LEVEL) {
+        state.active = true;
+    }
+
+    const goal = state.active ? raw : 0;
+    const current = Number(state.level) || 0;
+    // Amortecimento exponencial: 1 - e^(-dt/tau). Nunca ultrapassa o alvo e
+    // independe da taxa de quadros — 30 e 144 Hz chegam ao mesmo lugar.
+    const tau = goal > current ? CAVE_RISE_SECONDS : CAVE_FALL_SECONDS;
+    const alpha = 1 - Math.exp(-dt / tau);
+    let next = current + (goal - current) * alpha;
+    if (next < CAVE_SILENT_BELOW && goal === 0) next = 0;
+    state.level = clamp01(next);
+    return state.level;
 }
