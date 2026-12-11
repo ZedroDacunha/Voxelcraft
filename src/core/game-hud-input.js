@@ -43,6 +43,7 @@ import { BLOCKS, FUEL, ID, ITEMS, matchRecipe, RECIPES, SMELT } from '../world/w
 import { DAY_LENGTH, INVULN_TIME, WATER_LEVEL } from '../world/world-constants.js';
 import { createSuffocationFeedback } from './game-suffocation-feedback.js';
 import { applyTouchPositions, armorSlots, breath, breathTimer, cancelEating, chat, chests, clearTouchAim, craftInv, currentHit, cursorHeld, dead, eat, exhaustion, fingerAimEnabled, furnaces, gfx, haptic, haptics, health, heldFlameMesh, heldId, heldMesh, hintTouchPortrait, hunger, inventory, inventoryOpen, isCrouching, isSprinting, itemEntities, mining, pendingAppleCrumbBites, perf, player, playerLighting, playing, publishLocalContainer, readObjectLight, refreshHeldItem, requestLock, resetInputFlags, resolutionMode, respawnOrigin, saturation, saveGame, saveManager, selectedSlot, setChestOpen, showToast, showTouchCollisionStatus, spawnItemEntity, startPlay, stopSleep, syncPauseMenu, syncTouchUi, tmpDir, touchActive, touchAim, touchAimMode, touchEditing, touchImmersive, touchMode, touchPositions, touchSafeBounds, touchStandalone, updateFurnaceBars, updateSky, updateTouchHotbar, viewportSize, visibleTouchPieces, waitForWorldRegion, worldClock, worldSaveReady, setInventoryOpen, setTouchPositions, setTouchEditingState, setTouchAimMode, setExhaustion, setHealth, setHunger, setSaturation, setBreath, setBreathTimer, setDead, setTouchActive, GAME_SETTINGS, HELD_TOOL_KINDS, SEED, camera, isCreative, online, onlineGuest, playerArmor, renderer, setFurnaceDirty, setGameMode, setStation, worldSky, EAT_TIME, world, audio, creativeFlight, station, worldClouds, THREE , setRefreshHotbarAfterDamage, controls} from './game-state.js';
+import { readRainCeiling } from '../world/world-rain.js';
 
 let armorSlotEls = [], armorPlaceholders = [];
 
@@ -202,6 +203,39 @@ function chatCommandContext() {
             clearSuffocationFeedback();
             syncSuffocationFeedback(camera.position);
             return true;
+        },
+        /**
+         * `/raio` e `/lightning`: dispara um raio físico onde o jogador mira.
+         *
+         * O alvo é o bloco atingido pelo raycast (`currentHit`); olhando para o
+         * céu, cai a ~14 blocos à frente no chão — senão o comando não faria
+         * nada justamente quando o jogador olha para cima procurando o raio.
+         *
+         * A coluna é **descoberta**: se o ponto mirado estiver sob um teto, o
+         * raio sobe até a superfície exposta, para o feixe não nascer dentro de
+         * uma casa. Devolve a posição atingida, ou `false` se não deu.
+         */
+        spawnLightning() {
+            if (!world) return false;
+            const alvo = currentHit;
+            let x, z;
+            if (alvo && Number.isFinite(alvo.x)) {
+                x = alvo.x;
+                z = alvo.z;
+            } else {
+                // Mira no céu: 14 blocos à frente, no plano horizontal do olhar.
+                x = Math.floor(player.pos.x + Math.sin(look.yaw) * -14);
+                z = Math.floor(player.pos.z + Math.cos(look.yaw) * -14);
+            }
+            // O alvo é exato: usamos o teto da **própria** coluna mirada, não a
+            // busca em volta do raio natural.
+            const teto = readRainCeiling(world, x, z, null, 0);
+            if (!Number.isFinite(teto)) return false;
+            const bloco = world.getBlock(x, Math.floor(teto) - 1, z);
+            const y = Math.floor(teto) - 1;
+            const disparo = world.storm?.strikeAt?.(x, y, z, player.pos, world);
+            if (!disparo) return false;
+            return { x: x + 0.5, y: y + 1, z: z + 0.5, block: bloco };
         },
         setWeather(mode) {
             if (onlineGuest) online.send({ kind: 'weather', mode });

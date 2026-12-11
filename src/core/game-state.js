@@ -56,6 +56,7 @@ import { loadGameSettings } from '../../world-game-settings.js';
 import { getSharedAudio } from '../../world-audio.js';
 import { damageTool as damageToolStack } from '../../world-tool-rules.js';
 import { EAT_DURATION } from '../player/player-eat-animation.js';
+import { SCREEN_FLASH_SCALE } from '../world/world-lightning-bolt.js';
 
 // ---------------------------------------------------------------------------
 // CONFIGURAÇÃO DE BOOT E SINGLETONS COMPARTILHADOS
@@ -623,9 +624,23 @@ function updateSky() {
     skyFrame.stormIntensity=world?.rain?.weather.stormIntensity??0;
     // O clarão já sai do sistema com o conforto aplicado; o raio vai junto para
     // o céu poder trocar o buffer quando um relâmpago novo começa.
-    skyFrame.flash=stormLightning?.flash??0;
+    //
+    // **Parte 1.3:** o clarão de tela cheia é reduzido por `SCREEN_FLASH_SCALE`.
+    // O protagonismo visual agora é o feixe 3D no mundo e a luz pontual no ponto
+    // do impacto; um clarão forte por cima disso vira um filtro branco que apaga
+    // justamente o raio que deveria ser o herói. O que sobe no céu é o
+    // **resíduo** atmosférico — o suficiente para ler "tempestade", não o
+    // suficiente para ofuscar. O relógio do relâmpago não muda: o trovão
+    // continua chegando no mesmo instante.
+    skyFrame.flash=(stormLightning?.flash??0)*SCREEN_FLASH_SCALE;
     skyFrame.lightning=stormLightning?.current??null;
     worldSky.update(skyFrame);
+    // Pulso de luz do impacto do raio (Parte 1.3). Soma na luz difusa que o
+    // `worldSky.update` acabou de escrever: é **curto** (0,22 s) e **local** por
+    // intenção, mas a luz difusa é global — o recorte espacial vem do feixe
+    // estar ali e das partículas no ponto, que é o que o jogador lê como "aqui".
+    // Não existe PointLight nova: o Three recompilaria todos os materiais.
+    if (world?.impactLight?.active) hemiLight.intensity += world.impactLight.level;
     if (world) {
         const water = world.water.surfaceMaterial.uniforms;
         water.horizonColor.value.copy(scene.fog.color);

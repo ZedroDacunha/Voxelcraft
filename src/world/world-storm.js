@@ -25,6 +25,10 @@
 // O consumo zera a fila: o trovão toca uma vez por relâmpago, não a cada quadro.
 
 import { mulberry32 } from '../../world-math.js';
+import {
+    buildBoltGeometry, chooseStrikeColumn, createBoltGeometry, createBoltPulse,
+    createStrikeColumn, readSurfaceKind, startBoltPulse,
+} from './world-lightning-bolt.js';
 
 /** Abaixo disto a tempestade não produz relâmpagos (chuva comum também não). */
 export const STORM_FLASH_THRESHOLD = 0.35;
@@ -217,6 +221,11 @@ export function createStormLightningSystem({ seed = 1, comfort = 1 } = {}) {
     let active = false;
     let strikes = 0;
     let lastStrike = null;
+    // Estado do raio físico, pré-alocado: um objeto de geometria (buffers fixos)
+    // e um de pulso por sistema. Nada é criado no `update`.
+    const boltGeometry = createBoltGeometry();
+    const boltPulse = createBoltPulse();
+    const strikeColumn = createStrikeColumn();
 
     function schedule() {
         // O próximo intervalo já sai do PRNG na hora do disparo: o sorteio não
@@ -224,33 +233,129 @@ export function createStormLightningSystem({ seed = 1, comfort = 1 } = {}) {
         timer = LIGHTNING_INTERVAL_MIN + random() * (LIGHTNING_INTERVAL_MAX - LIGHTNING_INTERVAL_MIN);
     }
 
-    function strike() {
+    // Diagnóstico da 1.3: quantos raios acharam coluna no mundo e quantos não.
+    let physicalStrikes = 0;
+    let fallenBack = 0;
+
+    function strike(originX, originZ, world) {
         envelope = createFlashEnvelope(random);
         age = 0;
         active = true;
         strikes++;
-        const distance = LIGHTNING_DISTANCE_MIN + random() * (LIGHTNING_DISTANCE_MAX - LIGHTNING_DISTANCE_MIN);
-        const azimuth = random() * Math.PI * 2;
-        const shape = createBoltShape(random);
-        // O pico do clarão é 1 longe do olho; perto, ofusca mais (é a mesma
-        // conta que o céu usa para a luz). Fica gravado para o trovão da 1.2
-        // poder escolher o volume.
-        const proximity = 1 - (distance - LIGHTNING_DISTANCE_MIN) /
-            (LIGHTNING_DISTANCE_MAX - LIGHTNING_DISTANCE_MIN);
-        lastStrike = { distance, intensity: 0.55 + 0.45 * proximity, azimuth, shape };
-        triggers.push({
-            distance,
-            intensity: lastStrike.intensity,
-            azimuth,
-            // Sem o formato do raio: a fila é do áudio, e o desenho lê
-            // `lastStrike.shape` direto.
-        });
+        // O raio **físico** procura uma coluna real no mapa. Quando o mundo não
+        // está disponível (teste puro, carregamento), cai no formato de céu da
+        // 1.1 — o raio ainda existe, só não toca o chão.
+        let physical = false;
+        if (world && Number.isFinite(originX) && Number.isFinite(originZ)) {
+            physical = chooseStrikeColumn(world, originX, originZ, random, strikeColumn);
+        }
+        if (physical) {
+            physicalStrikes++;
+            buildBoltGeometry(boltGeometry, strikeColumn.x, strikeColumn.y, strikeColumn.z, random);
+            startBoltPulse(boltPulse, random);
+            // Distância **3D real** até o jogador: o trovão da 1.2 e o tremor da
+            // câmera usam a mesma, e é o que faz um raio a 20 blocos na diagonal
+            // soar como 20 e não como a distância horizontal.
+            const dx = boltGeometry.baseX - originX;
+            const dy = boltGeometry.baseY;
+            const dz = boltGeometry.baseZ - originZ;
+            const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            // O azimute continua existindo para o consumidor antigo (o céu e o
+            // teste da 1.1), mas agora vem da posição real do impacto.
+            const azimuth = Math.atan2(dz, dx);
+            const proximity = 1 - Math.min(1, Math.max(0,
+                (distance - LIGHTNING_DISTANCE_MIN) /
+                (LIGHTNING_DISTANCE_MAX - LIGHTNING_DISTANCE_MIN)));
+            const intensity = 0.55 + 0.45 * proximity;
+            lastStrike = {
+                distance, intensity, azimuth, physical: true,
+                shape: createBoltShape(random),
+                x: boltGeometry.baseX, y: boltGeometry.baseY, z: boltGeometry.baseZ,
+                strikeX: strikeColumn.x, strikeY: strikeColumn.y, strikeZ: strikeColumn.z,
+                surface: strikeColumn.surface,
+                bolt: boltGeometry, pulse: boltPulse,
+            };
+            // O disparo leva a posição física: é dela que saem a luz do impacto,
+            // as partículas, o terreno e a reação dos mobs. A fila é a mesma; o
+            // formato do raio não entra nela (o áudio não desenha).
+            triggers.push({
+                distance, intensity, azimuth,
+                x: lastStrike.x, y: lastStrike.y, z: lastStrike.z,
+                strikeX: strikeColumn.x, strikeY: strikeColumn.y, strikeZ: strikeColumn.z,
+                surface: strikeColumn.surface,
+                physical: true,
+            });
+        } else {
+            fallenBack++;
+            const distance = LIGHTNING_DISTANCE_MIN + random() * (LIGHTNING_DISTANCE_MAX - LIGHTNING_DISTANCE_MIN);
+            const azimuth = random() * Math.PI * 2;
+            const shape = createBoltShape(random);
+            const proximity = 1 - (distance - LIGHTNING_DISTANCE_MIN) /
+                (LIGHTNING_DISTANCE_MAX - LIGHTNING_DISTANCE_MIN);
+            lastStrike = { distance, intensity: 0.55 + 0.45 * proximity, azimuth, shape, physical: false };
+            triggers.push({ distance, intensity: lastStrike.intensity, azimuth, physical: false });
+        }
         schedule();
     }
 
-    function update(dt, stormIntensity = 0) {
+    /**
+     * Dispara um raio **agora** numa coluna exata (comando `/raio`).
+     *
+     * Diferente do `strike` natural: aqui o alvo não é sorteado nem passa pelo
+     * buffer de segurança — o jogador pediu aquele ponto. Mesmo assim o raio é
+     * o mesmo objeto (geometria, pulso, disparo na fila), então o trovão, o
+     * tremor e a reação dos mobs acontecem exatamente como num raio natural.
+     *
+     * Devolve a posição atingida, ou `false` quando o mundo não está pronto.
+     */
+    function strikeAt(x, y, z, origin, world) {
+        if (!world || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return false;
+        envelope = createFlashEnvelope(random);
+        age = 0;
+        active = true;
+        strikes++;
+        physicalStrikes++;
+        buildBoltGeometry(boltGeometry, x, y, z, random);
+        startBoltPulse(boltPulse, random);
+        const originX = origin ? Number(origin.x) : boltGeometry.baseX;
+        const originZ = origin ? Number(origin.z) : boltGeometry.baseZ;
+        const dx = boltGeometry.baseX - originX;
+        const dy = boltGeometry.baseY;
+        const dz = boltGeometry.baseZ - originZ;
+        const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        const azimuth = Math.atan2(dz, dx);
+        const proximity = 1 - Math.min(1, Math.max(0,
+            (distance - LIGHTNING_DISTANCE_MIN) / (LIGHTNING_DISTANCE_MAX - LIGHTNING_DISTANCE_MIN)));
+        const intensity = 0.55 + 0.45 * proximity;
+        const surface = readSurfaceKind(world, x, y, z);
+        lastStrike = {
+            distance, intensity, azimuth, physical: true,
+            shape: createBoltShape(random),
+            x: boltGeometry.baseX, y: boltGeometry.baseY, z: boltGeometry.baseZ,
+            strikeX: x, strikeY: y, strikeZ: z, surface,
+            bolt: boltGeometry, pulse: boltPulse,
+        };
+        triggers.push({
+            distance, intensity, azimuth,
+            x: lastStrike.x, y: lastStrike.y, z: lastStrike.z,
+            strikeX: x, strikeY: y, strikeZ: z, surface, physical: true,
+        });
+        schedule();
+        return true;
+    }
+
+    /**
+     * Passo da tempestade.
+     *
+     * `origin` e `world` são opcionais para não quebrar quem já chamava só com
+     * `(dt, intensidade)`: sem eles, o raio cai como template de céu (1.1). Com
+     * eles, o raio procura uma coluna real e atinge o terreno (1.3).
+     */
+    function update(dt, stormIntensity = 0, origin = null, world = null) {
         const intensity = clamp01(stormIntensity);
         if (!(dt > 0)) return flash;
+        const originX = origin ? Number(origin.x) : NaN;
+        const originZ = origin ? Number(origin.z) : NaN;
         if (intensity < STORM_FLASH_THRESHOLD) {
             // Sem tempestade não há clarão nenhum — nem o raio anterior termina
             // de piscar. A intensidade cai junto com a chuva e o envelope morre
@@ -262,7 +367,7 @@ export function createStormLightningSystem({ seed = 1, comfort = 1 } = {}) {
             return flash;
         }
         timer -= dt;
-        if (timer <= 0) strike();
+        if (timer <= 0) strike(originX, originZ, world);
         if (envelope) {
             // Amostra **antes** de avançar o relógio: o pulso principal tem
             // constante de tempo de ~30 ms e um quadro de 60 Hz dura 16 ms — se
@@ -291,6 +396,7 @@ export function createStormLightningSystem({ seed = 1, comfort = 1 } = {}) {
 
     return {
         update,
+        strikeAt,
         consumeTriggeredLightnings,
         /**
          * Quantos raios estão na fila. O laço do jogo consulta isto antes de
@@ -309,6 +415,22 @@ export function createStormLightningSystem({ seed = 1, comfort = 1 } = {}) {
         get current() { return active ? lastStrike : null; },
         get flashing() { return active; },
         get strikes() { return strikes; },
+        /**
+         * O raio físico em curso: `{ bolt, pulse, x, y, z, ... }` ou `null`.
+         *
+         * O renderizador ([[world-lightning-render.js]]) lê daqui uma vez por
+         * relâmpago e escreve as matrizes de instância. Não é cópia: `bolt` é o
+         * buffer pré-alocado do sistema, reescrito no próximo raio.
+         */
+        get physical() { return lastStrike && lastStrike.physical ? lastStrike : null; },
+        /** O pulso da piscada em curso (pré-alocado, mutado por quadro). */
+        get pulse() { return lastStrike && lastStrike.physical ? boltPulse : null; },
+        /** Quantos raios acharam coluna no mundo (diagnóstico de teste). */
+        get physicalStrikes() { return physicalStrikes; },
+        /** Quantos caíram no formato de céu por falta de mundo. */
+        get fallenBackStrikes() { return fallenBack; },
+        /** Encerra o raio físico em curso (a piscada acabou). */
+        clearPhysical() { lastStrike = null; },
         get comfort() { return comfortScale; },
     };
 }

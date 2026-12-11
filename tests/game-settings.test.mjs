@@ -79,7 +79,7 @@ test('save grava na chave certa e load devolve o mesmo', () => {
         sensitivity: 1.5, fov: 90, renderDistance: 2, uiScale: 'auto', volume: 0.35, graphics: '0.5',
         brightness: 1.4, fxaa: 'off',
         particles: 'off', clouds: 'off', leaves: 'off', cameraBob: 'off', hurtFlash: 'off',
-        lightningFlash: 'suave',
+        lightningFlash: 'suave', lightningTerrainImpact: 'off',
         touchAimMode: 'finger', touchLayout: 'left', touchButtonSize: 1.2, touchVibration: 'off',
         touchSensitivity: 1.1, resolution: '1280x720',
     };

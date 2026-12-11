@@ -385,26 +385,20 @@ export function createWorldSkySystem({
         // O raio só existe enquanto o clarão está de pé e a tempestade o
         // sustenta. `lightning` é o pacote do módulo puro: um raio novo troca o
         // buffer; o mesmo raio só é reposicionado na câmera.
+        // O raio **saiu do céu** na Parte 1.3.
+        //
+        // Antes, ele era um `LineSegments` sem espessura posicionado na câmera a
+        // cada quadro: um template colado na tela, que nunca tocava o chão e
+        // acompanhava o jogador ao caminhar. Agora o raio é geometria sólida em
+        // coordenadas de mundo ([[world-lightning-render.js]]), com núcleo e aura
+        // e ancorado na coluna atingida.
+        //
+        // O céu fica com o que é dele: o clarão atmosférico, a neblina e a luz
+        // difusa. O `bolt` continua criado só para o teste da 1.1 conseguir ler
+        // que ele **não** é mais reposicionado na câmera — e é escondido aqui,
+        // porque dois raios no mesmo quadro brigariam pelo espaço visual.
         if (bolt) {
-            // Booleanos explícitos: `&&` devolve o operando, e um `boltShape`
-            // nulo faria `visible` virar `null` (three.js desenha, mas o teste e
-            // o resto do código leem "falso como verdadeiro").
-            const visible = flashAmount > 0.05 && boltShape !== null && !underwater;
-            bolt.mesh.visible = visible;
-            if (visible) {
-                // O raio fica no horizonte voltado para `azimuth`, na altura das
-                // nuvens: quem está dentro de casa ou de uma caverna não o vê
-                // atravessando o teto — ele é desenhado atrás do terreno (o céu
-                // é o fundo) e some junto com o resto do céu.
-                bolt.mesh.position.copy(cameraPosition);
-                bolt.mesh.rotation.set(0, boltAzimuth, 0);
-                // Longe, ele fica discreto; perto, impõe. A opacidade segue
-                // `flashAmount` para o pisca terminar junto com a luz.
-                const near = 1 - Math.min(1, Math.max(0,
-                    (boltDistance - LIGHTNING_DISTANCE_MIN) / (260 - LIGHTNING_DISTANCE_MIN)));
-                bolt.material.opacity = Math.min(1, flashAmount * (0.55 + 0.45 * near));
-            }
-            if (lightning) setBolt(lightning.shape, lightning.azimuth ?? 0, lightning.distance ?? LIGHTNING_DISTANCE_MIN);
+            bolt.mesh.visible = false;
         }
         clouds?.updateTint?.(day, warm, sunDirection, rainIntensity, stormLevel, flashAmount);
     }

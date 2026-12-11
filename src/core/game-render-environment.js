@@ -469,6 +469,9 @@ function applyGameSettings(settings, { quiet = false } = {}) {
     GAME_SETTINGS.hurtFlash = settings.hurtFlash;
     // Conforto visual do relâmpago: vale na hora, no raio que já está no ar.
     GAME_SETTINGS.lightningFlash = settings.lightningFlash;
+    // Impacto do raio no terreno (Parte 1.3): vale no próximo raio que cair.
+    // Desligada, luz, faísca e som continuam — o que some é a mudança de bloco.
+    GAME_SETTINGS.lightningTerrainImpact = settings.lightningTerrainImpact;
     world?.storm?.setComfort?.(settings.lightningFlash === 'suave' ? 0.5 : 1);
     worldClouds.setVisible(settings.clouds !== 'off');
     applyUiScale(settings);

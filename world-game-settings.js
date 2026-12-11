@@ -110,6 +110,15 @@ export const GAME_SETTING_FIELDS = Object.freeze({
         default: 'on',
         format: value => GAME_SETTING_FIELDS.lightningFlash.labels[value] ?? 'Normal',
     }),
+    // Impacto do raio no terreno (Parte 1.3): grama queimada e folhas caídas.
+    // Desligada, o raio continua caindo com luz, faísca e som — é uma opção de
+    // **alteração do mundo**, não de feedback, então o impacto visual fica.
+    lightningTerrainImpact: Object.freeze({
+        choices: Object.freeze(['on', 'off']),
+        labels: Object.freeze({ on: 'Ligado', off: 'Desligado' }),
+        default: 'on',
+        format: value => GAME_SETTING_FIELDS.lightningTerrainImpact.labels[value] ?? 'Ligado',
+    }),
     // Toque: de que lado ficam joystick e botões (canhoto troca tudo de lado) e
     // o tamanho dos controles. Valem só no modo toque; no desktop não há o que
     // mudar, mas a preferência fica guardada para o celular.

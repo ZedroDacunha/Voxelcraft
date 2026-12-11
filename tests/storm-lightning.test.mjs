@@ -378,10 +378,13 @@ test('a fila de disparos é drenada uma vez por relâmpago', () => {
     const primeira = system.consumeTriggeredLightnings();
     assert.ok(primeira.length > 0, 'houve relâmpagos');
     assert.deepEqual(system.consumeTriggeredLightnings(), [], 'a segunda leitura não repete');
-    // O disparo carrega exatamente o que a Parte 1.2 do trovão precisa.
+    // O disparo carrega exatamente o que a Parte 1.2 do trovão precisa — mais o
+    // `physical` da 1.3, que diz se o raio atingiu o terreno ou caiu como
+    // template de céu (aqui não há mundo, então é sempre `false`).
     for (const trigger of primeira) {
-        assert.deepEqual(Object.keys(trigger).sort(), ['azimuth', 'distance', 'intensity']);
+        assert.deepEqual(Object.keys(trigger).sort(), ['azimuth', 'distance', 'intensity', 'physical']);
         assert.ok(Number.isFinite(trigger.distance) && Number.isFinite(trigger.azimuth) && Number.isFinite(trigger.intensity));
+        assert.equal(trigger.physical, false, 'sem mundo, cai no formato de céu');
     }
 });
 
@@ -463,35 +466,37 @@ test('o clarão acende a luz difusa e o fundo, e apaga ao terminar', () => {
     assert.equal(depois.sky.flash, 0);
 });
 
-test('o raio fica escondido até o clarão passar de 0,05 e some ao mergulhar', () => {
+test('o céu não desenha mais o raio: ele virou geometria no mundo (1.3)', () => {
+    // Este teste afirmava o contrário: que o céu acendia um `LineSegments` colado
+    // na câmera quando o clarão passava de 0,05. Esse raio foi **removido de
+    // propósito** na Parte 1.3 — ele não tocava o chão e acompanhava o jogador.
+    // O raio agora é geometria sólida em coordenadas de mundo
+    // ([[world-lightning-render.js]]), e o céu fica só com o clarão.
+    //
+    // O contrato novo: seja qual for o clarão, o raio do céu **nunca** aparece.
     const scene = makeSkyScene();
     const sky = makeSky();
     sky.create(scene);
     const args = makeSkyArgs(scene);
-    const flash = { rainIntensity: 1, stormIntensity: 1, flash: 1 };
-    sky.update({ ...args, worldTime: 0.25, ...flash, flash: 0.02 });
-    assert.equal(sky.bolt.mesh.visible, false, 'clarão fraco não desenha o raio');
-    // Clarão forte, mas sem formato sorteado: o céu não inventa raio.
-    sky.update({ ...args, worldTime: 0.25, ...flash });
-    assert.equal(sky.bolt.mesh.visible, false, 'sem relâmpago sorteado não há raio');
-    // Com o formato do módulo puro, o buffer é preenchido e o raio aparece.
+    const flash = { rainIntensity: 1, stormIntensity: 1 };
     const bolt = sky.bolt;
+    for (const amount of [0, 0.02, 0.5, 1]) {
+        sky.update({ ...args, worldTime: 0.25, ...flash, flash: amount });
+        assert.equal(bolt.mesh.visible, false,
+            `clarão ${amount}: o céu não pode desenhar o raio antigo`);
+    }
+    // Mesmo com um formato sorteado no buffer, ele continua escondido: o buffer
+    // segue existindo só para o teste da 1.1 conferir `drawRange` e o material.
     sky.setBolt(createBoltShape(mulberry32(4)), Math.PI / 3, 80);
-    sky.update({ ...args, worldTime: 0.25, ...flash });
-    assert.equal(bolt.mesh.visible, true, 'com raio e clarão, desenha');
-    assert.ok(bolt.material.opacity > 0, 'opaco o bastante para ver');
-    assert.ok(bolt.geometry.drawRange.count > 0, 'há vértices no buffer');
-    assert.equal(bolt.mesh.rotation.y, Math.PI / 3, 'o raio fica na direção do azimute');
-    // Aditivo, sem profundidade e sem névoa: brilha por cima das nuvens.
+    sky.update({ ...args, worldTime: 0.25, ...flash, flash: 1 });
+    assert.equal(bolt.mesh.visible, false, 'nem com formato sorteado');
+    // E os atributos do material continuam os de um raio de céu — o teste da
+    // 1.1 que os confere não perdeu o objeto, só a visibilidade.
     assert.equal(bolt.material.blending, THREE.AdditiveBlending);
     assert.equal(bolt.material.depthWrite, false);
     assert.equal(bolt.material.fog, false);
-    // Debaixo d'água o céu inteiro some — e o raio com ele.
-    sky.update({ ...args, worldTime: 0.25, ...flash, underwater: true });
-    assert.equal(bolt.mesh.visible, false, 'debaixo d’água não se vê o céu, nem o raio');
-    // Voltando à superfície, ele reaparece (o formato continua guardado).
-    sky.update({ ...args, worldTime: 0.25, ...flash });
-    assert.equal(bolt.mesh.visible, true);
+    // O clarão em si continua existindo no céu: é ele que dá a tempestade.
+    assert.ok(sky.flash > 0, 'o clarão atmosférico permanece');
 });
 
 test('o buffer do raio tem tamanho fixo — nenhuma alocação por quadro', () => {
