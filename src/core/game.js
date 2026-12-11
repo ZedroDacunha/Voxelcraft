@@ -165,6 +165,8 @@ import {
     setPlayerModel, setPlayerArmor, setPlayerHeldItem, setFirstPersonBody, setRenderer, setTallGrassMaterials,
     setTallGrassMaterial, setWorld, setFallingLeaves, setCreatureSystem, setSheepSystem, setControls,
     setSaveIndicator, selectedSlot, hemiLight, sunLight, playerLighting, worldSky, TERRAIN_CONFIG, WaterSystem,
+    zombiePopulation, setZombiePopulation, setContactShadows, setLeftHeld,
+    setWorldClouds, setCreativeFlight,
     dead, hunger, wantToCrouch, isSprinting, touchPositions, furnaceDirty,
     setFurnaceDirty
 } from './game-state.js';
@@ -203,6 +205,7 @@ const { buildCubeGeo, buildSpriteGeo, buildHeldBedGeo } = mesher;
 // Preferências da tela de opções (localStorage). O menu grava e este módulo
 // lê ao ser importado — ou seja, ao entrar em um mundo.
 const creativeFlight = { flying: false, lastTap: -Infinity };
+setCreativeFlight(creativeFlight);
 const GPU_PREF = new URLSearchParams(location.search).get('gpu') === 'default' ? 'default' : 'high-performance';
 
 // Física do jogador
@@ -228,6 +231,7 @@ setWaterSystem(createWaterSystemClass({
 // As faces do cubo moram em `world-faces.js`: o mesher, as nuvens e a cama na
 // mão desenham a mesma caixa e precisam do mesmo canto no mesmo lugar.
 const worldClouds = createWorldClouds({ THREE, Noise2D, faces: FACES });
+setWorldClouds(worldClouds);
 setWorldSky(createWorldSkySystem({
     THREE,
     clamp01,
@@ -547,9 +551,7 @@ function initGameplayAssets() {
 // =====================================================================
 // 6. ESTADO GERAL
 // =====================================================================
-let zombiePopulation = null;
 let zombieVisibility;
-let contactShadows = null;
 
 
 // A direção de mira do último `updateTarget`, nos dois modos (mouse ou toque):
@@ -664,10 +666,9 @@ document.addEventListener('visibilitychange', () => {
 void audio.preload(GRASS_STEP_SAMPLES);
 
 
-let leftHeld = false;
 let mouseLeftHeld = false;
 function syncAttackHeld() {
-    leftHeld = attackHeld({ mouse: mouseLeftHeld, button: touchBreakPointerId !== null, gesture: touchLook.mode === 'hold' });
+    setLeftHeld(attackHeld({ mouse: mouseLeftHeld, button: touchBreakPointerId !== null, gesture: touchLook.mode === 'hold' }));
 }
 
 // Status
@@ -1004,7 +1005,7 @@ async function init() {
     setSheepSystem(new SheepSystem(world));
     // Sombras de contato: blobs escuros no chão sob as criaturas terrestres e
     // sob o jogador em terceira pessoa. Pool fixo, criado junto com o mundo.
-    contactShadows = createContactShadowSystem({ THREE, scene, max: CONTACT_SHADOW_MAX });
+    setContactShadows(createContactShadowSystem({ THREE, scene, max: CONTACT_SHADOW_MAX }));
     const save = onlineGuest ? null : await loadGame();
     world.onSaveDirty = () => saveManager.markDirty();
     if (save) {
@@ -1077,7 +1078,7 @@ async function init() {
             return canOccupy(x, y, z);
         };
         zombieVisibility = createZombieVisibilitySystem({ THREE, world });
-        zombiePopulation = createZombiePopulationSystem({
+        setZombiePopulation(createZombiePopulationSystem({
             THREE, scene, world, ID, BLOCKS, CHUNK_SIZE, WORLD_HEIGHT,
             floorDiv, idx, WaterSystem, collidesInWorld, takeDamage,
             onGroan:(s,kind)=>{
@@ -1088,7 +1089,7 @@ async function init() {
                 const gain=Math.max(0,1-Math.hypot(x-player.pos.x,y-player.pos.y,z-player.pos.z)/16);
                 if(gain>.05)audio.play('hit-wood',{gainScale:gain,rate:.86});
             },
-        });
+        }));
         // URL especial continua permitindo um exemplar perto para inspeção.
         if (urlParams.get('zumbiTeste') === '1') {
             let position = null;

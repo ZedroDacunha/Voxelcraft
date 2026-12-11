@@ -57,12 +57,13 @@ function importsOf(file) {
 
 /** Nomes declarados no topo do arquivo (let/const/var/function/class). */
 function topLevelDecls(file) {
+    // Só o nível de topo: uma declaração que começa na coluna 0. O regex antigo
+    // parava no primeiro `;` e engolia tudo depois de um import de várias
+    // linhas — o game.js ficava com 15 nomes em vez de ~200, e os testes 1 e 6
+    // perdiam o resto do arquivo de vista.
     const names = new Set();
-    const text = sources.get(file);
-    // Os setters do estado são de uma linha (`export function setX(valor) { x = valor; }`),
-    // então valem tanto para a declaração da variável quanto para a do setter.
-    const re = /^(?:export\s+)?(?:let|const|var)\s+([A-Za-z_$][\w$]*)|^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)|^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/gm;
-    for (const m of text.matchAll(re)) names.add(m[1] || m[2] || m[3]);
+    const re = /^(?:export\s+)?(?:let|const|var)\s+([A-Za-z_$][\w$]*)|^(?:export\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)|^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/gm;
+    for (const m of sources.get(file).matchAll(re)) names.add(m[1] || m[2] || m[3]);
     return names;
 }
 
@@ -315,4 +316,67 @@ test('todo nome de outro módulo do núcleo é importado por quem usa', () => {
     }
     const unique = [...new Set(problems)];
     assert.deepEqual(unique, [], unique.slice(0, 25).join('\n'));
+});
+
+// --- 6. nenhum binding tem dois donos -------------------------------------
+//
+// O bug mais silencioso da divisão até aqui. Depois de mover um `let` para o
+// game-state.js, a declaração antiga ficou para trás no game.js. Os dois
+// arquivos compilavam, os dois tinham o nome, e cada um escrevia no SEU:
+//
+//   game.js:        let leftHeld = false;      // a que o game.js lia
+//   game-state.js:  export let leftHeld = false;  // a que as ações importavam
+//
+// Então o `mouseLeftHeld` era ligado no game.js e o `game-block-actions.js`
+// continuava vendo `false`: quebrar bloco pelo mouse só funcionava pela tecla.
+// Nada acusa isso — nem teste de texto, nem carregar o módulo. Só comparar as
+// declarações de topo dos seis arquivos, que é o que este teste faz.
+test('nenhum nome é declarado no topo de dois módulos do núcleo', () => {
+    // Inclui os nomes do bloco `export { a, b }`: os módulos terminam com ele e
+    // é onde os bindings do estado aparecem.
+    const declarados = new Map();
+    for (const file of CORE_FILES) {
+        const nomes = new Set(decls.get(file));
+        for (const m of sources.get(file).matchAll(/^export\s*\{([^}]*)\}/gm)) {
+            for (const part of m[1].split(',')) {
+                const nome = part.split(/\s+as\s+/)[0].trim();
+                if (/^[A-Za-z_$][\w$]*$/.test(nome)) nomes.add(nome);
+            }
+        }
+        declarados.set(SHORT(file), nomes);
+    }
+    // Um arquivo conta UMA vez por nome: o `decls` e o bloco `export { }` trazem
+    // o mesmo binding, e sem o `Set` o estado apareceria duas vezes e a
+    // duplicata real (game + game-state) viraria "do estado".
+    const owners = new Map();
+    for (const [file, nomes] of declarados) {
+        for (const name of nomes) {
+            if (!owners.has(name)) owners.set(name, new Set());
+            owners.get(name).add(file);
+        }
+    }
+    // Um nome pode aparecer em dois arquivos quando um deles só GUARDA o valor
+    // que o outro produz (o slot do estado, preenchido por setter no boot).
+    // Nesse caso o dono real precisa publicar nele — senão os consumidores
+    // ficam lendo o slot vazio, que foi exatamente o bug.
+    const ESTADO = 'game-state';
+    const problems = [];
+    for (const [name, conjunto] of owners) {
+        const files = [...conjunto];
+        if (files.length < 2) continue;
+        const doEstado = files.includes(ESTADO);
+        if (doEstado && files.length === 2) {
+            const dono = files.find(f => f !== ESTADO);
+            // Tem de ser uma CHAMADA de atribuição, não a menção do nome na
+            // lista de imports: `import { setLeftHeld }` também "inclui" o
+            // texto, e foi isso que deixou a duplicata passar aqui.
+            const setter = `set${name[0].toUpperCase()}${name.slice(1)}`;
+            const publica = new RegExp(
+                `(?<![.\\w$])${setter}\\(\\s*${name.replace(/[$]/g, '\\$')}\\s*\\)`).test(readCore(`src/core/${dono}.js`));
+            if (!publica) problems.push(`${name} está em ${files.join(' e ')}, mas ${dono} não publica nele`);
+            continue;
+        }
+        problems.push(`${name} é declarado em ${files.join(' e ')}`);
+    }
+    assert.deepEqual(problems, [], problems.join('\n'));
 });

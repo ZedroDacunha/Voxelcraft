@@ -63,10 +63,11 @@ laço de animação.
 `TypeError` em tempo de execução. O estado exporta `setX(valor)` para os pontos
 que precisam escrever de fora, e cada dono declara os seus.
 
-## Os três bugs que a divisão criou (e que os testes agora pegam)
+## Os cinco bugs que a divisão criou (e que os testes agora pegam)
 
-Nenhum dos três dava erro de compilação. Dois travavam o jogo na primeira tela;
-o terceiro passou por todos os testes locais e só o CI de dois navegadores pegou.
+Nenhum dos cinco dava erro de compilação. Os três primeiros travavam o jogo na
+primeira tela — ou, no caso do 3, a conexão entre os dois jogadores; os dois
+últimos passavam por toda a suíte local.
 
 ### 1. Nomes que "sempre estavam lá"
 
@@ -145,6 +146,56 @@ A regex casou `nome =` dentro de `nome +=` e colou o setter no nome. Isso é
 quadro de fôlego — e é a razão de o teste 5 abaixo existir: ele confere que
 todo nome usado tem dono.
 
+### 4. O binding que passou a ter dois donos
+
+Mover um `let` para o estado sem apagar a declaração antiga não dá erro nenhum:
+os dois arquivos compilam, os dois têm o nome, e **cada um escreve no seu**.
+
+```js
+// game.js
+const worldClouds = createWorldClouds({ … });   // a nuvem de verdade
+// game-state.js
+export let worldClouds = null;                  // a que os outros módulos leem
+```
+
+O `game-render-environment.js` importa `worldClouds` do estado para aplicar a
+opção de gráficos; o `game.js` escrevia na cópia dele. Efeito: `null.setVisible`
+no primeiro `applyGameSettings` da inicialização — o mundo nem chegava a
+carregar. O mesmo padrão existia em `creativeFlight` (o voo criativo nascia
+como `{ flying: false }` no `game.js`, e o `game-hud-input.js` desligava o voo
+no objeto `null` do estado), em `zombiePopulation`, em `contactShadows` e em
+`leftHeld`.
+
+`leftHeld` é o caso mais instrutivo, porque **não** quebrava na inicialização:
+
+```js
+// game.js, no pointerdown
+leftHeld = attackHeld({ mouse: mouseLeftHeld, … });   // objeto privado
+// game-block-actions.js
+if (!leftHeld && !options?.tap) return false;         // sempre false
+```
+
+Cavar pelo mouse deixava de funcionar — só a tecla. Nenhum teste pegava: o
+carregamento dos módulos passa, e o teste de duplo clique do CI usa
+`dbg.setBlock`, que não passa por `leftHeld`.
+
+A correção foi dar um dono só a cada binding. Onde o valor precisa nascer no
+`game.js` (depende de `THREE`), o estado declara o slot e o `game.js` publica
+nele no boot, com o comentário explicando que ali não se cria binding:
+
+```js
+const worldClouds = createWorldClouds({ … });
+setWorldClouds(worldClouds);   // publica no estado, dono do binding
+```
+
+Junto, um quinto bug de nome, o mesmo tipo do bug 2: o `game-state.js` ganhou um
+`setTouchEditing`, que **sombreava** a função de mesmo nome do
+`game-hud-input.js` — a que faz a classe `touch-editing` no `<body>`, chama
+`endPieceDrag()` e aplica as posições. Quem importava o setter do estado (o
+`game.js`, com `setTouchEditing(true)`) recebia um no-op. O setter foi renomeado
+para `setTouchEditingState`, e o `game-hud-input.js` mantém a função com o corpo
+original.
+
 ## Os testes
 
 A suíte tinha 1990 testes e a maioria lia trechos de `src/core/game.js` por
@@ -165,14 +216,17 @@ falso, sem CDN), e exige que avaliem até o fim. Um teste de texto não pega um
 `ReferenceError`, porque o nome está lá, bonito, no meio do código — só o import
 pega.
 
-**`tests/game-core-modularity.test.mjs`** — catraca estrutural, em cinco
+**`tests/game-core-modularity.test.mjs`** — catraca estrutural, em seis
 asserções: todo import do núcleo resolve no módulo de origem; o grafo é acíclico
 (Kahn); ninguém escreve num binding importado; o `game.js` continua sendo o
 orquestrador; e **todo nome exportado por um módulo é importado por quem o usa**.
-Essa última é a catraca do bug 3 — e a única que pega um nome movido para o
-estado e esquecido no arquivo de origem. Ela só olha nomes *exportados*, então
-não confunde `key`, `p` e `inv`, que são locais repetidos em vários módulos,
-com estado compartilhado.
+Essas duas últimas são as catracas dos bugs 3 e 4 — as únicas que pegam um nome
+movido para o estado e esquecido no arquivo de origem, ou um `let` que virou
+dois. A do import só olha nomes *exportados*, então não confunde `key`, `p` e
+`inv`, que são locais repetidos em vários módulos, com estado compartilhado. A
+do dono único tolera o caso legítimo (o estado guarda um slot que o `game.js`
+preenche no boot) e exige que o preenchimento seja uma chamada de verdade —
+`import { setX }` não conta como publicar.
 
 ## Resultado
 
@@ -181,7 +235,7 @@ com estado compartilhado.
 | 1 arquivo, 346 KB | 6 arquivos, maior deles 1976 linhas |
 | — | grafo acíclico, verificado por teste |
 | — | estado com dono único, escrita só por setter |
-| 1990 testes | 1997 testes, todos verdes |
+| 1990 testes | 1998 testes, todos verdes |
 | — | os 5 módulos carregam de verdade (`game-core-load`) |
 
 `npm run check` continua limpo: 479 arquivos de sintaxe, importmap carimbado,

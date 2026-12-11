@@ -144,11 +144,15 @@ if (!ACTIVE_WORLD || !Number.isFinite(ACTIVE_WORLD.seed) || !ACTIVE_WORLD.saveKe
 export const SEED = ACTIVE_WORLD.seed;
 export const online = ACTIVE_WORLD.online;
 export const onlineGuest = online && !online.host;
-export let worldClouds = null;
+// Nuvens e voo criativo nascem no game.js (dependem de THREE) e chegam aqui
+// por setter, para os módulos que já importam o estado. O estado NÃO é dono:
+// declarar um `let` aqui criava um segundo binding, e os outros módulos
+// liam sempre o do estado — nulo — enquanto o game.js escrevia no seu.
 export let contactShadows = null;
 export let zombiePopulation = null;
-export let creativeFlight = { flying: false, lastTap: -Infinity };
 export let leftHeld = false;
+export let worldClouds = null;
+export let creativeFlight = null;
 export function setWorldClouds(valor) { worldClouds = valor; }
 export function setContactShadows(valor) { contactShadows = valor; }
 export function setZombiePopulation(valor) { zombiePopulation = valor; }
@@ -1232,7 +1236,7 @@ export function setSunLight(valor) { sunLight = valor; }
 export function setSwimStrokeLocked(valor) { swimStrokeLocked = valor; }
 export function setTouchActive(valor) { touchActive = valor; }
 export function setTouchAimMode(valor) { touchAimMode = valor; }
-export function setTouchEditing(valor) { touchEditing = valor; }
+export function setTouchEditingState(valor) { touchEditing = valor; }
 export function setTouchPositions(valor) { touchPositions = valor; }
 export function setWantToCrouch(valor) { wantToCrouch = valor; }
 export function setWorldSaveReady(valor) { worldSaveReady = valor; }
