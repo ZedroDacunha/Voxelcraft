@@ -63,9 +63,10 @@ laço de animação.
 `TypeError` em tempo de execução. O estado exporta `setX(valor)` para os pontos
 que precisam escrever de fora, e cada dono declara os seus.
 
-## Os dois bugs que a divisão criou (e que os testes agora pegam)
+## Os três bugs que a divisão criou (e que os testes agora pegam)
 
-Nenhum dos dois dava erro de compilação. Ambos travavam o jogo na primeira tela.
+Nenhum dos três dava erro de compilação. Dois travavam o jogo na primeira tela;
+o terceiro passou por todos os testes locais e só o CI de dois navegadores pegou.
 
 ### 1. Nomes que "sempre estavam lá"
 
@@ -102,6 +103,48 @@ function setTouchEditing(on) {
 O nome do setter colidia com o nome da função local do `game-hud-input.js`.
 A correção foi importar com alias (`setTouchEditing as setTouchEditingDoEstado`).
 
+### 3. O nome que só existia no arquivo onde era usado
+
+Os dois bugs acima apareceram no primeiro carregamento. O terceiro só apareceu
+na "Partida online em dois navegadores", o teste de ponta a ponta que abre dois
+navegadores e espera os dois jogadores se verem.
+
+Na divisão, o `let dead = false` (e mais dezesseis bindings: `selectedSlot`,
+`hunger`, `wantToCrouch`, `moveBackward`, `hemiLight`, `worldSky`, `fxaa`…)
+mudou-se para o `game-state.js`. Cada **uso** no `game.js` continuou escrito
+como antes — e compila, porque é só um identificador. Só que, em ESM, um nome
+usado sem import não é erro de sintaxe: é `ReferenceError` na hora em que
+aquela linha roda.
+
+```js
+document.addEventListener('pointerup', () => {
+    if (!playing() || inventoryOpen || chat.open || dead) return;
+    //                                          ^ ReferenceError
+});
+```
+
+O estrago: `dead` era lido dentro dos handlers de `pointerup`, `pointerdown` e
+`keydown`. Todo clique estourava, a exceção subia, o `startPlay()` nunca
+terminava e o `peerAvatar` do outro jogador ficava invisível para sempre. O
+teste de dupla esperava 120 segundos por `window.dbg.peerPosition()` e recebia
+`null`. Nenhum teste de texto pegava: o nome **estava** no arquivo.
+
+O que pegou foi o CI, e o que consertou foi a lista completa de nomes exported
+pelo estado e usados sem import — 17 no `game.js`, 1 no `game-hud-input.js`
+(`controls`, usado em `controls.unlock()` ao abrir o chat e o inventário).
+
+Junto, dois estragos da troca mecânica `x = valor` → `setX(valor)`:
+
+```js
+setExhaustionexhaustion + (x)      // era exhaustion += x
+setBreathTimerbreathTimer + (dt)   // era breathTimer += dt
+```
+
+A regex casou `nome =` dentro de `nome +=` e colou o setter no nome. Isso é
+`ReferenceError` no primeiro `addExhaustion` (todo dano recebido) e no primeiro
+quadro de fôlego — e é a razão de o teste 5 abaixo existir: ele confere que
+todo nome usado tem dono.
+
 ## Os testes
 
 A suíte tinha 1990 testes e a maioria lia trechos de `src/core/game.js` por
@@ -122,10 +165,14 @@ falso, sem CDN), e exige que avaliem até o fim. Um teste de texto não pega um
 `ReferenceError`, porque o nome está lá, bonito, no meio do código — só o import
 pega.
 
-**`tests/game-core-modularity.test.mjs`** — catraca estrutural, em quatro
+**`tests/game-core-modularity.test.mjs`** — catraca estrutural, em cinco
 asserções: todo import do núcleo resolve no módulo de origem; o grafo é acíclico
-(Kahn); ninguém escreve num binding importado; e o `game.js` continua sendo o
-orquestrador.
+(Kahn); ninguém escreve num binding importado; o `game.js` continua sendo o
+orquestrador; e **todo nome exportado por um módulo é importado por quem o usa**.
+Essa última é a catraca do bug 3 — e a única que pega um nome movido para o
+estado e esquecido no arquivo de origem. Ela só olha nomes *exportados*, então
+não confunde `key`, `p` e `inv`, que são locais repetidos em vários módulos,
+com estado compartilhado.
 
 ## Resultado
 
@@ -134,7 +181,7 @@ orquestrador.
 | 1 arquivo, 346 KB | 6 arquivos, maior deles 1976 linhas |
 | — | grafo acíclico, verificado por teste |
 | — | estado com dono único, escrita só por setter |
-| 1990 testes | 1996 testes, todos verdes |
+| 1990 testes | 1997 testes, todos verdes |
 | — | os 5 módulos carregam de verdade (`game-core-load`) |
 
 `npm run check` continua limpo: 479 arquivos de sintaxe, importmap carimbado,

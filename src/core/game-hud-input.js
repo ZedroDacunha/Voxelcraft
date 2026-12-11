@@ -40,7 +40,7 @@ import { advanceSuffocation, getSuffocatingBlockId } from '../player/player-phys
 import { BLOCKS, FUEL, ID, ITEMS, matchRecipe, RECIPES, SMELT } from '../world/world-catalog.js';
 import { DAY_LENGTH, INVULN_TIME, WATER_LEVEL } from '../world/world-constants.js';
 import { createSuffocationFeedback } from './game-suffocation-feedback.js';
-import { applyTouchPositions, armorSlots, breath, breathTimer, cancelEating, chat, chests, clearTouchAim, craftInv, currentHit, cursorHeld, dead, eat, exhaustion, fingerAimEnabled, furnaces, gfx, haptic, haptics, health, heldFlameMesh, heldId, heldMesh, hintTouchPortrait, hunger, inventory, inventoryOpen, isCrouching, isSprinting, itemEntities, mining, pendingAppleCrumbBites, perf, player, playerLighting, playing, publishLocalContainer, readObjectLight, refreshHeldItem, requestLock, resetInputFlags, resolutionMode, respawnOrigin, saturation, saveGame, saveManager, selectedSlot, setChestOpen, showToast, showTouchCollisionStatus, spawnItemEntity, startPlay, stopSleep, syncPauseMenu, syncTouchUi, tmpDir, touchActive, touchAim, touchAimMode, touchEditing, touchImmersive, touchMode, touchPositions, touchSafeBounds, touchStandalone, updateFurnaceBars, updateSky, updateTouchHotbar, viewportSize, visibleTouchPieces, waitForWorldRegion, worldClock, worldSaveReady, setInventoryOpen, setTouchPositions, setTouchEditing as setTouchEditingDoEstado, setTouchAimMode, setExhaustion, setHealth, setHunger, setSaturation, setBreath, setBreathTimer, setDead, setTouchActive, GAME_SETTINGS, HELD_TOOL_KINDS, SEED, camera, isCreative, online, onlineGuest, playerArmor, renderer, setFurnaceDirty, setGameMode, setStation, worldSky, EAT_TIME, world, audio, creativeFlight, station, worldClouds, THREE , setRefreshHotbarAfterDamage} from './game-state.js';
+import { applyTouchPositions, armorSlots, breath, breathTimer, cancelEating, chat, chests, clearTouchAim, craftInv, currentHit, cursorHeld, dead, eat, exhaustion, fingerAimEnabled, furnaces, gfx, haptic, haptics, health, heldFlameMesh, heldId, heldMesh, hintTouchPortrait, hunger, inventory, inventoryOpen, isCrouching, isSprinting, itemEntities, mining, pendingAppleCrumbBites, perf, player, playerLighting, playing, publishLocalContainer, readObjectLight, refreshHeldItem, requestLock, resetInputFlags, resolutionMode, respawnOrigin, saturation, saveGame, saveManager, selectedSlot, setChestOpen, showToast, showTouchCollisionStatus, spawnItemEntity, startPlay, stopSleep, syncPauseMenu, syncTouchUi, tmpDir, touchActive, touchAim, touchAimMode, touchEditing, touchImmersive, touchMode, touchPositions, touchSafeBounds, touchStandalone, updateFurnaceBars, updateSky, updateTouchHotbar, viewportSize, visibleTouchPieces, waitForWorldRegion, worldClock, worldSaveReady, setInventoryOpen, setTouchPositions, setTouchEditing as setTouchEditingDoEstado, setTouchAimMode, setExhaustion, setHealth, setHunger, setSaturation, setBreath, setBreathTimer, setDead, setTouchActive, GAME_SETTINGS, HELD_TOOL_KINDS, SEED, camera, isCreative, online, onlineGuest, playerArmor, renderer, setFurnaceDirty, setGameMode, setStation, worldSky, EAT_TIME, world, audio, creativeFlight, station, worldClouds, THREE , setRefreshHotbarAfterDamage, controls} from './game-state.js';
 
 let armorSlotEls = [], armorPlaceholders = [];
 
@@ -1223,7 +1223,7 @@ function updateHotbarUI() {
     }
 }
 
-function addExhaustion(x) { if (!isCreative()) setExhaustionexhaustion + (x); }
+function addExhaustion(x) { if (!isCreative()) setExhaustion(exhaustion + (x)); }
 
 function resetStats() {
     setHealth(MAX_HEALTH); setHunger(MAX_HUNGER); setSaturation(5); setExhaustion(0);
@@ -1370,7 +1370,7 @@ function updateSurvival(dt) {
 
     // --- Lógica de Fôlego e Afogamento ---
     if (world.water.headInWater) {
-        setBreathTimerbreathTimer + (dt);
+        setBreathTimer(breathTimer + (dt));
         if (breathTimer >= 1.5) { // 1.5s por cada bolha consumida
             setBreathTimer(0);
             setBreath(breath - 1);
@@ -1381,7 +1381,7 @@ function updateSurvival(dt) {
             updateBreathUI();
         }
     } else if (breath < MAX_BREATH) {
-        setBreathTimerbreathTimer + (dt);
+        setBreathTimer(breathTimer + (dt));
         if (breathTimer >= 0.2) { // Recupera rápido fora d'água
             setBreathTimer(0);
             setBreath(breath + 1);
@@ -1395,7 +1395,7 @@ function updateSurvival(dt) {
     }
 
     if (exhaustion >= 4) {
-        setExhaustionexhaustion - (4);
+        setExhaustion(exhaustion - (4));
         if (saturation > 0) setSaturation(Math.max(0, saturation - 1));
         else if (hunger > 0) { setHunger(hunger - 1); updateSurvivalUI(); }
     }

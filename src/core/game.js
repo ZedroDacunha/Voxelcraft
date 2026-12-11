@@ -163,17 +163,21 @@ import {
     scene, renderer, controls, world, creatureSystem, sheepSystem, fallingLeaves, tallGrassMaterial,
     tallGrassMaterials, look, setWorldSky, setWaterSystem, setScene, setCamera, setSwimCamera, setThirdCamera,
     setPlayerModel, setPlayerArmor, setPlayerHeldItem, setFirstPersonBody, setRenderer, setTallGrassMaterials,
-    setTallGrassMaterial, setWorld, setFallingLeaves, setCreatureSystem, setSheepSystem, setControls
+    setTallGrassMaterial, setWorld, setFallingLeaves, setCreatureSystem, setSheepSystem, setControls,
+    setSaveIndicator, selectedSlot, hemiLight, sunLight, playerLighting, worldSky, TERRAIN_CONFIG, WaterSystem,
+    dead, hunger, wantToCrouch, isSprinting, touchPositions, furnaceDirty,
+    setFurnaceDirty
 } from './game-state.js';
 import { setBreath, setDead, setHealth, setHemiLight, setHunger, setIsSprinting, setJumpHeld, setMoveBackward, setMoveForward, setMoveLeft, setMoveRight, setPlayerLighting, setResolutionFullscreen, setSaturation, setSelectedSlot, setSunLight, setSwimStrokeLocked, setTouchPositions, setWantToCrouch, setWorldSaveReady } from './game-state.js';
 import {
     adaptFrame, applyGameSettings, applyRenderResolution, createHand, currentEatPose, cycleQuality, leavesFrame, mobFramePlayer, mofimFrame, refreshDprLimit, sheepFrame, spawnZombies, swimFrame, syncFXAA, toggleThirdPerson, updateCaveAmbience, updateGrassWind, updateHand, updateHeldTorchLight, updatePlayerBody, updatePlayerVoxelLight, updateWaterfall, updateWorldClock, windState, zombieFrame,
 } from './game-render-environment.js';
-import { setFxaa, setPrevTime, setThirdPersonCrumbs, setWindDirection } from './game-render-environment.js';
+import { setFxaa, setPrevTime, setThirdPersonCrumbs, setWindDirection, fxaa, prevTime, thirdPersonCrumbs, windDirection } from './game-render-environment.js';
 import {
     addExhaustion, beginPieceDrag, bindingCode, buildInventoryUI, buildRecipeList, chatCompleter, chatUnlockPending, clearSuffocationFeedback, closeChat, completeChat, deathEl, debugFrameSamples, debugOption, debugVisible, endPieceDrag, handleInventoryKey, hurtEl, movePieceDrag, openChat, openInventory, pickChatSuggestion, reducedMotion, renderChat, renderChatSuggest, renderInventory, restoreTouchFullscreen, setDebugVisible, setFingerAim, setTouchEditing, submitChat, suffocationFeedback, syncSuffocationFeedback, takeDamage, touchLookScale, touchScale, updateAmbient, updateBreathUI, updateDebug, updateEating, updateHotbarUI, updateSurvival, updateSurvivalUI,
 } from './game-hud-input.js';
-import { setHurtFlash, setInputBindings, setInventoryUnlockPending, setInvuln, setLastPointerKind } from './game-hud-input.js';
+import { setHurtFlash, setInputBindings, setInventoryUnlockPending, setInvuln, setLastPointerKind,
+    hurtFlash, inventoryUnlockPending, lastPointerKind } from './game-hud-input.js';
 import {
     NO_FURNACES, createCrackAssets, dropSelectedItem, meshFrustum, meshViewProjection, openStation, placeBed, placeWoodDoor, selectionCenter, selectionGlow, strikeCreature, toggleWoodDoor, updateContactShadows, updateCrackVisual, updateCreatureLightsFromVoxels, updateFurnaces, updateItemEntities, updateMining, updateTarget,
 } from './game-block-actions.js';
@@ -1504,7 +1508,11 @@ async function init() {
         function releaseStick() {
             touchStick.pointerId = null;
             touchStick.x = touchStick.y = 0;
-            setMoveForward(moveBackward = moveLeft = moveRight = isSprinting = false);
+            setMoveForward(false);
+            setMoveBackward(false);
+            setMoveLeft(false);
+            setMoveRight(false);
+            setIsSprinting(false);
             resetTouchStickVisual();
         }
 

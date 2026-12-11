@@ -166,3 +166,153 @@ test('game.js importa os cinco subsistemas e não os repete', () => {
     // Nada de `new Function`/innerHTML de emergência no orquestrador.
     assert.ok(!/\beval\(/.test(game), 'game.js passou a usar eval');
 });
+
+// --- 5. ninguém usa um nome de outro módulo sem importar -------------------
+//
+// Antes da regra, as listas: o que é global do navegador (não precisa de dono)
+// e o que é palavra reservada (nunca é uso de nome).
+
+const GLOBALS = new Set((
+    'window document console Math JSON Object Array String Number Boolean Set Map WeakMap WeakSet ' +
+    'Promise Symbol Date RegExp Error TypeError RangeError SyntaxError Uint8Array Uint16Array ' +
+    'Uint32Array Int8Array Int16Array Int32Array Float32Array Float64Array ArrayBuffer DataView ' +
+    'undefined NaN Infinity globalThis performance location navigator localStorage sessionStorage ' +
+    'requestAnimationFrame cancelAnimationFrame setTimeout clearTimeout setInterval clearInterval ' +
+    'fetch URL URLSearchParams Blob File FileReader Image Audio AudioContext webkitAudioContext ' +
+    'WebSocket RTCPeerConnection RTCSessionDescription RTCIceCandidate createImageBitmap ' +
+    'OffscreenCanvas ImageData TextEncoder TextDecoder structuredClone queueMicrotask crypto ' +
+    'Event CustomEvent PointerEvent KeyboardEvent MouseEvent TouchEvent HTMLElement ' +
+    'HTMLCanvasElement HTMLImageElement IntersectionObserver ResizeObserver MutationObserver ' +
+    'Worker SharedArrayBuffer Atomics Proxy Reflect parseInt parseFloat isNaN isFinite ' +
+    'encodeURIComponent decodeURIComponent alert confirm prompt getComputedStyle matchMedia ' +
+    'devicePixelRatio innerWidth innerHeight screen self top parent history Intl BigInt atob ' +
+    'btoa arguments eval Function indexedDB CSS Notification postMessage open close name status ' +
+    'origin print stop focus blur scroll scrollTo getSelection Gamepad Path2D ' +
+    'requestIdleCallback cancelIdleCallback AbortController DOMParser XMLSerializer WebAssembly ' +
+    'AggregateError WeakRef FinalizationRegistry process Buffer require module'
+).split(/\s+/));
+
+const KEYWORDS = new Set((
+    'break case catch class const continue debugger default delete do else export extends ' +
+    'finally for function if import in instanceof let new return super switch this throw try ' +
+    'typeof var void while with yield async await static get set of from as true false null ' +
+    'undefined'
+).split(/\s+/));
+
+/** Tira comentários e strings, preservando as quebras de linha. */
+function stripNoise(text) {
+    return text
+        .replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' '))
+        .replace(/\/\/[^\n]*/g, '')
+        // Os módulos do núcleo não usam nome solto dentro de template, então
+        // apagar o template inteiro não esconde uso nenhum.
+        .replace(/`(?:\\[\s\S]|[^`\\])*`/g, m => m.replace(/[^\n]/g, ' '))
+        .replace(/'(?:\\[\s\S]|[^'\\\n])*'/g, "''")
+        .replace(/"(?:\\[\s\S]|[^"\\\n])*"/g, '""');
+}
+
+
+//
+// A divisão moveu centenas de `let` do game.js para o game-state.js. Um uso
+// que ficou para trás sem o import correspondente passa em todo teste que só
+// confere texto (o nome está lá, escrito) e só quebra no navegador, na
+// primeira vez que aquele handler roda. Foi assim que `dead`, `hunger`,
+// `selectedSlot` e `controls` derrubaram a partida online: o `ReferenceError`
+// estourava dentro do pointerup, então o avatar do colega nunca aparecia.
+//
+// A regra: se o arquivo USA um nome que o núcleo DECLARA em outro módulo,
+// esse nome tem de estar no import do arquivo. Nomes locais e globais do
+// navegador ficam de fora, então o teste não depende de parser.
+
+/** Declarações do arquivo em QUALQUER nível de indentação e de escopo. */
+function allDecls(file) {
+    const names = new Set();
+    const text = stripNoise(sources.get(file));
+    const add = chunk => {
+        for (const part of chunk.split(',')) {
+            // `a`, `a = 1`, `a: b`, `...a` -> o nome declarado
+            const name = part.trim().replace(/^\.\.\./, '').split(/[=:]/)[0].trim();
+            if (/^[A-Za-z_$][\w$]*$/.test(name)) names.add(name);
+        }
+    };
+    // let/const/var, inclusive com vários declaradores na mesma linha
+    for (const m of text.matchAll(/\b(?:let|const|var)\s+([^;=\n]+(?:\n[^;=]*?)?)(?==|;|$)/g)) add(m[1]);
+    // function/class
+    for (const m of text.matchAll(/\b(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/g)) names.add(m[1]);
+    for (const m of text.matchAll(/\bclass\s+([A-Za-z_$][\w$]*)/g)) names.add(m[1]);
+    // destructuring: let { a, b: c } = ... | let [ a, b ] = ...
+    for (const m of text.matchAll(/\b(?:let|const|var)\s*\{([^}]*)\}\s*=/g)) add(m[1]);
+    for (const m of text.matchAll(/\b(?:let|const|var)\s*\[([^\]]*)\]\s*=/g)) add(m[1]);
+    // parâmetros de função, inclusive destructuring
+    for (const m of text.matchAll(/\(([^()]*)\)\s*(?:=>|\{)/g)) {
+        add(m[1].replace(/^\(|\)$/g, ''));
+    }
+    for (const m of text.matchAll(/(?:function\s*\*?\s*[\w$]*|=>)\s*([A-Za-z_$][\w$]*)\s*(?=[,)=])/g)) names.add(m[1]);
+    // catch (e) e for (const x of ...)
+    for (const m of text.matchAll(/\bcatch\s*\(\s*([A-Za-z_$][\w$]*)/g)) names.add(m[1]);
+    for (const m of text.matchAll(/\bfor\s*\(\s*(?:let|const|var)\s+([A-Za-z_$][\w$]*)/g)) names.add(m[1]);
+    // imports
+    for (const imp of importsOf(file)) for (const { local } of imp.names) names.add(local);
+    return names;
+}
+
+/**
+ * Nomes que o arquivo EXPORTA. Um nome local de outro módulo (`key`, `p`,
+ * `inv` aparecem em todos eles) não é estado compartilhado — só o que é
+ * exportado atravessa a fronteira e precisa de import.
+ */
+function exportsOf(file) {
+    const text = stripNoise(sources.get(file));
+    const names = new Set();
+    for (const m of text.matchAll(/^export\s+(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/gm)) names.add(m[1]);
+    for (const m of text.matchAll(/^export\s+class\s+([A-Za-z_$][\w$]*)/gm)) names.add(m[1]);
+    for (const m of text.matchAll(/^export\s+(?:let|const|var)\s+([A-Za-z_$][\w$]*)/gm)) names.add(m[1]);
+    // bloco final `export { a, b as c }`
+    for (const m of text.matchAll(/^export\s*\{([^}]*)\}/gm)) {
+        for (const part of m[1].split(',')) {
+            const name = part.split(/\s+as\s+/).pop().trim();
+            if (/^[A-Za-z_$][\w$]*$/.test(name)) names.add(name);
+        }
+    }
+    return names;
+}
+
+test('todo nome de outro módulo do núcleo é importado por quem usa', () => {
+    const owners = new Map();
+    const ownDecls = new Map();
+    for (const file of CORE_FILES) {
+        const names = allDecls(file);
+        ownDecls.set(file, names);
+        for (const name of exportsOf(file)) {
+            if (!owners.has(name)) owners.set(name, new Set());
+            owners.get(name).add(file);
+        }
+    }
+
+    const problems = [];
+    for (const file of CORE_FILES) {
+        const own = ownDecls.get(file);
+        const imported = new Set();
+        for (const imp of importsOf(file)) for (const { local } of imp.names) imported.add(local);
+        const lines = stripNoise(sources.get(file)).split('\n');
+        const flagged = new Set();
+        lines.forEach((line, index) => {
+            // tira acesso a membro (obj.x) e chave de objeto ({ x: 1 }), que
+            // não são usos de nome solto
+            const code = line.replace(/\.\s*[A-Za-z_$][\w$]*/g, '').replace(/\b[A-Za-z_$][\w$]*\s*:/g, ':');
+            for (const m of code.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)/g)) {
+                const name = m[1];
+                if (flagged.has(name) || own.has(name) || imported.has(name)) continue;
+                if (KEYWORDS.has(name) || GLOBALS.has(name)) continue;
+                const where = owners.get(name);
+                if (!where) continue;                      // nome desconhecido
+                const outros = [...where].filter(f => f !== file);
+                if (!outros.length) continue;              // só este arquivo declara
+                flagged.add(name);
+                problems.push(`${SHORT(file)}:${index + 1} usa ${name}, declarado em ${outros.map(SHORT).join('/')}, sem importar`);
+            }
+        });
+    }
+    const unique = [...new Set(problems)];
+    assert.deepEqual(unique, [], unique.slice(0, 25).join('\n'));
+});
