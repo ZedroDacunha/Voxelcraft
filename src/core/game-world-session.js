@@ -1882,7 +1882,9 @@ function startOnlinePlay() {
             // O anfitrião ordena as edições, inclusive quando ambos mexem na mesma célula.
             if (online.host) online.send(packet);
         } else if (packet.kind === 'drop:spawn' && online.host && packet.dropId.startsWith('request:')) {
-            const dropId = `${SEED}:${setOnlineDropSequence(onlineDropSequence + 1)}`;
+            // O setter não devolve o valor: incrementa primeiro, usa a variável.
+            setOnlineDropSequence(onlineDropSequence + 1);
+            const dropId = `${SEED}:${onlineDropSequence}`;
             const accepted = { ...packet, dropId };
             online.state.registerDrop(accepted);
             spawnItemEntity(packet.itemId, packet.count,
@@ -1911,9 +1913,10 @@ function startOnlinePlay() {
                     const left = inventory.add(packet.itemId ?? entity.id, packet.count ?? entity.count,
                         0, inventory.slots.length, packet.damage ?? entity.damage);
                     updateHotbarUI();
-                    if (left > 0) online.send({ kind: 'drop:spawn', dropId: `request:${SEED}:${setOnlineDropSequence(onlineDropSequence + 1)}`,
+                    if (left > 0) { setOnlineDropSequence(onlineDropSequence + 1);
+                    online.send({ kind: 'drop:spawn', dropId: `request:${SEED}:${onlineDropSequence}`,
                         itemId: entity.id, count: left, damage: entity.damage, x: entity.pos.x, y: entity.pos.y, z: entity.pos.z,
-                        vx: 0, vy: 1, vz: 0 });
+                        vx: 0, vy: 1, vz: 0 }); }
                 }
                 online.state.removeDrop(packet.dropId);
                 removeItemEntity(index);

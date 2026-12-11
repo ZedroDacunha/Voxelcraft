@@ -207,7 +207,9 @@ function stripNoise(text) {
         .replace(/\/\/[^\n]*/g, '')
         // Os módulos do núcleo não usam nome solto dentro de template, então
         // apagar o template inteiro não esconde uso nenhum.
-        .replace(/`(?:\\[\s\S]|[^`\\])*`/g, m => m.replace(/[^\n]/g, ' '))
+        // template: preserva o que está entre ${ } — é onde setter usado como
+        // valor aparece (dropId `${SEED}:${setX(...)}`).
+        .replace(/`(?:\\[\s\S]|[^`\\$]|\$(?!\{))*`/g, m => m.replace(/[^\n]/g, ' '))
         .replace(/'(?:\\[\s\S]|[^'\\\n])*'/g, "''")
         .replace(/"(?:\\[\s\S]|[^"\\\n])*"/g, '""');
 }
@@ -380,3 +382,37 @@ test('nenhum nome é declarado no topo de dois módulos do núcleo', () => {
     }
     assert.deepEqual(problems, [], problems.join('\n'));
 });
+
+// --- 7. setter não é expressão --------------------------------------------
+//
+// Os setters do estado não devolvem nada (`function setX(v) { x = v; }`). Na
+// conversão de `x = v` para `setX(v)`, um uso que esperava o VALOR vira
+// `undefined` sem erro nenhum:
+//
+//   `${SEED}:${++onlineDropSequence}`        // main: id "1:1"
+//   `${SEED}:${setOnlineDropSequence(n + 1)}` // virou "1:undefined"
+//
+// O drop remoto passava a não casar com o registro e sumia. Este teste procura
+// setter usado onde o valor é consumido: dentro de template, como argumento de
+// outra chamada, em `return` e no lado direito de `=`.
+test('setter do estado não é usado como valor', () => {
+    const problemas = [];
+    for (const file of CORE_FILES) {
+        const linhas = stripNoise(sources.get(file)).split('\n');
+        linhas.forEach((linha, index) => {
+            // `() => setX(...)` é handler; o retorno é descartado de propósito.
+            const semArrows = linha.replace(/\([^()]*\)\s*=>\s*set[A-Z][\w$]*\([^;]*$/, '');
+            for (const m of semArrows.matchAll(/(?<![\w$.])(set[A-Z][\w$]*)\s*\(/g)) {
+                if (/^set(Timeout|Interval|Immediate)$/.test(m[1])) continue;
+                const antes = semArrows.slice(0, m.index);
+                if (/^\s*$/.test(antes)) continue;          // statement inteiro
+                const consumido = /\$\{\s*$|return\s+$|[=(,]\s*$|\+\s*$|\?\s*$|\|\|\s*$|&&\s*$/.test(antes);
+                if (consumido) {
+                    problemas.push(`${SHORT(file)}:${index + 1} usa ${m[1]}() como valor: ${linha.trim().slice(0, 90)}`);
+                }
+            }
+        });
+    }
+    assert.deepEqual([...new Set(problemas)], [], [...new Set(problemas)].slice(0, 20).join('\n'));
+});
+

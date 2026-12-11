@@ -165,7 +165,7 @@ import {
     setPlayerModel, setPlayerArmor, setPlayerHeldItem, setFirstPersonBody, setRenderer, setTallGrassMaterials,
     setTallGrassMaterial, setWorld, setFallingLeaves, setCreatureSystem, setSheepSystem, setControls,
     setSaveIndicator, selectedSlot, hemiLight, sunLight, playerLighting, worldSky, TERRAIN_CONFIG, WaterSystem,
-    zombiePopulation, setZombiePopulation, setContactShadows, setLeftHeld,
+    zombiePopulation, setZombiePopulation, setContactShadows, setLeftHeld, mouseLeftHeld, setMouseLeftHeld,
     setWorldClouds, setCreativeFlight,
     dead, hunger, wantToCrouch, isSprinting, touchPositions, furnaceDirty,
     setFurnaceDirty
@@ -666,7 +666,6 @@ document.addEventListener('visibilitychange', () => {
 void audio.preload(GRASS_STEP_SAMPLES);
 
 
-let mouseLeftHeld = false;
 function syncAttackHeld() {
     setLeftHeld(attackHeld({ mouse: mouseLeftHeld, button: touchBreakPointerId !== null, gesture: touchLook.mode === 'hold' }));
 }
@@ -1462,7 +1461,7 @@ async function init() {
     document.addEventListener('mousedown', (event) => {
         if (!playing() || inventoryOpen || chat.open || dead || document.hidden || document.querySelector('dialog[open]')) return;
         if (event.button === 0) {
-            mouseLeftHeld = true;
+            setMouseLeftHeld(true);
             syncAttackHeld();
             // Também mostra o corte se o clique no ar começar e acabar entre quadros.
             const id = inventory.slots[selectedSlot]?.id;
@@ -1474,7 +1473,7 @@ async function init() {
     });
 
     document.addEventListener('mouseup', (event) => {
-        if (event.button === 0) { mouseLeftHeld = false; syncAttackHeld(); }
+        if (event.button === 0) { setMouseLeftHeld(false); syncAttackHeld(); }
         if (event.button === 2) cancelEating();
     });
 

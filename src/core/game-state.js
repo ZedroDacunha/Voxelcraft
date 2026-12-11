@@ -151,6 +151,7 @@ export const onlineGuest = online && !online.host;
 export let contactShadows = null;
 export let zombiePopulation = null;
 export let leftHeld = false;
+export let mouseLeftHeld = false;
 export let worldClouds = null;
 export let creativeFlight = null;
 export function setWorldClouds(valor) { worldClouds = valor; }
@@ -160,6 +161,7 @@ export function setCreativeFlight(valor) { creativeFlight = valor; }
 export function setStation(valor) { station = valor; }
 export function setFurnaceDirty(valor) { furnaceDirty = valor; }
 export function setLeftHeld(valor) { leftHeld = valor; }
+export function setMouseLeftHeld(valor) { mouseLeftHeld = valor; }
 // Dano na ferramenta em uso. Mora aqui porque a sessão de ações (quebrar bloco,
 // bater em criatura) e a UI do inventário precisam da mesma regra, e as duas já
 // importam o estado. `updateHotbarUI` chega pelo callbacks do HUD para não criar
