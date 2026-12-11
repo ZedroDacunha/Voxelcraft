@@ -923,6 +923,72 @@ export function createAudioSystem({
         return true;
     }
 
+    // --- Estalo do impacto do raio (Parte 1.3) ------------------------------
+    //
+    // Diferente do trovão: o trovão é o som **do céu**, que chega segundos
+    // depois. Este é o som do **ponto de impacto**, instantâneo — o estalo
+    // elétrico e o chiado de vapor de onde o raio tocou o chão.
+    //
+    // Duas camadas curtas (nada de 3 s): um transiente seco de ruído em banda
+    // alta com decaimento em ~90 ms, e um chiado de vapor filtrado por cima. A
+    // soma dura menos de 0,3 s — o suficiente para localizar o impacto sem
+    // competir com o estrondo que vem depois.
+    // Contador de estalos: o teste confere que o impacto pediu som de verdade.
+    let crackleCount = 0;
+    function playLightningCrackle({ distance = 10, gainScale = 1, seed = 1 } = {}) {
+        const context = state.context;
+        if (!context || !state.master) return false;
+        if (effectiveVolume() <= 0) return false;
+        // Longe, o estalo se perde (o trovão continua chegando): é o mesmo
+        // princípio do estalo do trovão, com um alcance bem menor.
+        const drop = 1 - Math.min(1, Math.max(0, (distance - 6) / 40));
+        if (drop <= 0) return false;
+        const random = mulberry32((seed | 0) ^ 0x1a5b);
+        const when = (context.currentTime ?? 0) + 0.005;
+        const volume = effectiveVolume();
+        const peak = Math.max(0.0001, 0.5 * drop * gainScale * volume);
+        const buffer = noiseBufferFor(context);
+
+        // 1. Estalo: ruído curto, passa-alta, ataque quase instantâneo.
+        const crack = context.createBufferSource();
+        crack.buffer = buffer;
+        crack.loop = false;
+        const crackFilter = context.createBiquadFilter();
+        crackFilter.type = 'highpass';
+        crackFilter.frequency.value = 1800 + random() * 1200;
+        const crackGain = context.createGain();
+        const crackEnd = when + 0.05 + random() * 0.04;
+        crackGain.gain.setValueAtTime(0.0001, when);
+        crackGain.gain.linearRampToValueAtTime(peak, when + 0.003);
+        crackGain.gain.exponentialRampToValueAtTime(0.0001, crackEnd);
+        crack.connect(crackFilter);
+        crackFilter.connect(crackGain);
+        crackGain.connect(state.master);
+        crack.start(when);
+        crack.stop(crackEnd + 0.01);
+
+        // 2. Chiado de vapor: ruído em banda média com cauda mais longa.
+        const hiss = context.createBufferSource();
+        hiss.buffer = buffer;
+        hiss.loop = true;
+        const hissFilter = context.createBiquadFilter();
+        hissFilter.type = 'bandpass';
+        hissFilter.frequency.value = 3200 + random() * 1400;
+        hissFilter.Q.value = 0.7;
+        const hissGain = context.createGain();
+        const hissEnd = when + 0.16 + random() * 0.1;
+        hissGain.gain.setValueAtTime(0.0001, when);
+        hissGain.gain.linearRampToValueAtTime(peak * 0.32, when + 0.02);
+        hissGain.gain.exponentialRampToValueAtTime(0.0001, hissEnd);
+        hiss.connect(hissFilter);
+        hissFilter.connect(hissGain);
+        hissGain.connect(state.master);
+        hiss.start(when);
+        hiss.stop(hissEnd + 0.01);
+        crackleCount++;
+        return true;
+    }
+
     // --- Trovão procedural -------------------------------------------------
     //
     // Três camadas, como o ouvido as separa:
@@ -1154,6 +1220,9 @@ export function createAudioSystem({
         setCaveLevel,
         setCaveEcho,
         playDrip,
+        playLightningCrackle,
+        /** Quantos estalos de impacto tocaram (diagnóstico de teste). */
+        get lightningCrackleCount() { return crackleCount; },
         setRainLevel,
         playThunder,
         /** Quantos trovões já tocaram (só inspeção/teste). */

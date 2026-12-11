@@ -25,7 +25,7 @@
 // versões antigas do cache.
 
 const CACHE_PREFIX = 'voxel-sandbox';
-const CACHE_VERSION = 'v72';
+const CACHE_VERSION = 'v73';
 const CACHE_NAME = `${CACHE_PREFIX}-${CACHE_VERSION}`;
 const OFFLINE_DOCUMENT = './index.html';
 const TOOLS_PATH = new URL('./tools/', self.location).pathname;
@@ -66,6 +66,9 @@ const MINIMUM_SHELL = [
     // do game.js e do world-audio.js; sem ele a casca offline fica muda.
     './src/world/world-thunder.js',
     './src/world/world-thunder-shake.js',
+    './src/world/world-lightning-bolt.js',
+    './src/world/world-lightning-render.js',
+    './src/world/world-lightning-impact.js',
     './src/world/world-storm-reaction.js',
     './src/world/world-mesher-render.js',
     './src/world/world-sand-bits.js',

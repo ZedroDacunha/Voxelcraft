@@ -42,6 +42,7 @@ export const EFFECTS_OPTION_CONTROLS = [
     { key: 'cameraBob', button: 'opt-camera-bob', output: 'opt-camera-bob-value', label: 'Balanço da câmera' },
     { key: 'hurtFlash', button: 'opt-hurt-flash', output: 'opt-hurt-flash-value', label: 'Flash de dano' },
     { key: 'lightningFlash', button: 'opt-lightning-flash', output: 'opt-lightning-flash-value', label: 'Clarão do relâmpago' },
+    { key: 'lightningTerrainImpact', button: 'opt-lightning-terrain', output: 'opt-lightning-terrain-value', label: 'Impacto do raio no terreno' },
 ];
 
 export const CONTROL_OPTION_CONTROLS = [

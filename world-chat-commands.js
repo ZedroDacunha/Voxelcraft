@@ -343,6 +343,32 @@ export const CHAT_COMMANDS = Object.freeze([
         },
     })),
     {
+        // Dispara um raio **na hora**, onde o jogador está mirando. É a ferramenta
+        // de teste da Parte 1.3: sem ela, ver o raio físico exigiria esperar uma
+        // tempestade (6 a 18 s por raio) e torcer para cair perto.
+        name: 'raio',
+        usage: '/raio',
+        summary: 'faz cair um raio onde você está mirando',
+        run(ctx) {
+            const alvo = ctx.spawnLightning?.();
+            if (!alvo) return fail('Não é possível chamar o raio agora.');
+            const n = v => Number(v).toFixed(1);
+            return succeed(`Raio em ${n(alvo.x)} ${n(alvo.y)} ${n(alvo.z)}.`);
+        },
+    },
+    {
+        // Nome em inglês para quem vem do Minecraft. Mesma função, mesmo comando.
+        name: 'lightning',
+        usage: '/lightning',
+        summary: 'faz cair um raio onde você está mirando',
+        run(ctx) {
+            const alvo = ctx.spawnLightning?.();
+            if (!alvo) return fail('Não é possível chamar o raio agora.');
+            const n = v => Number(v).toFixed(1);
+            return succeed(`Raio em ${n(alvo.x)} ${n(alvo.y)} ${n(alvo.z)}.`);
+        },
+    },
+    {
         name: 'seed',
         usage: '/seed',
         summary: 'semente do mundo',

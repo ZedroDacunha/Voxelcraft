@@ -61,6 +61,14 @@ import {
     armStormReaction, consumeStormReaction, createStormReaction,
 } from '../world/world-storm-reaction.js';
 import { createThunderQueue, thunderProfileFor } from '../world/world-thunder.js';
+import { PROTECTED_BLOCKS, boltPulseAt } from '../world/world-lightning-bolt.js';
+import { RAIN_SURFACE_WATER } from '../world/world-rain.js';
+import { createLightningRenderer } from '../world/world-lightning-render.js';
+import {
+    IMPACT_SMOKE, IMPACT_SPARKS, SMOKE_COLOR, SPARK_COLOR,
+    advanceImpactLight, createImpactLight, createImpactPlan,
+    planImpact, resetImpactLight, triggerImpactLight,
+} from '../world/world-lightning-impact.js';
 import {
     advanceThunderShake, armThunderShake, createThunderShake, resetThunderShake, thunderShakeVisible,
 } from '../world/world-thunder-shake.js';
@@ -252,6 +260,91 @@ const thunderShake = createThunderShake();
 // Distância do último raio que ainda não armaram o tremor (ver o laço abaixo).
 let thunderShakePending = -1;
 
+// Vizinhos de um bloco, para o plano de impacto. Pré-alocado: o raio raramente
+// cai, mas se cair em grama o plano precisa dos quatro lados sem alocar.
+const impactNeighbors = [
+    { x: 0, y: 0, z: 0, type: 0 },
+    { x: 0, y: 0, z: 0, type: 0 },
+    { x: 0, y: 0, z: 0, type: 0 },
+    { x: 0, y: 0, z: 0, type: 0 },
+];
+const IMPACT_NEIGHBORS = 4;
+
+/**
+ * Executa o impacto físico de um raio que atingiu o chão.
+ *
+ * Quatro canais, nesta ordem — e a ordem importa:
+ *
+ * 1. **Luz** primeiro, porque é o que o jogador vê no mesmo quadro do clarão.
+ * 2. **Partículas** (faísca e fumaça), respeitando a opção do menu.
+ * 3. **Som**: o estalo elétrico do ponto de impacto, separado do trovão que
+ *    chega depois pela fila da 1.2.
+ * 4. **Terreno** por último: se algo falhar, o mundo já teve o efeito visual.
+ *
+ * O terreno passa pela opção *Impacto do raio no terreno* (Efeitos). Desligada,
+ * os três primeiros canais continuam — é uma opção de **destruição**, não de
+ * feedback — e nenhum voxel muda.
+ */
+function applyLightningImpact(strike) {
+    if (!world || !strike) return;
+    const cx = strike.x;
+    const cy = strike.y;
+    const cz = strike.z;
+
+    // 1. Pulso de luz curto e forte no ponto de impacto. Não há `PointLight`
+    // nova: o nível do pulso soma na luz **difusa** da cena em `updateSky`
+    // ([[game-state.js]]). O recorte de "no chão, ali" vem do feixe e das
+    // partículas; a luz difusa é global por construção.
+    if (world.impactLight) triggerImpactLight(world.impactLight, cx, cy + 0.5, cz);
+
+    // 2. Faíscas alaranjadas e fumaça escura. `enabled` já está ligado à opção
+    // Partículas dentro do sistema — aqui só se pede.
+    const tipo = world.getBlock(Math.floor(strike.strikeX), Math.floor(strike.strikeY), Math.floor(strike.strikeZ));
+    breakParticles?.spawn?.(cx, cy + 0.4, cz, tipo, {
+        color: SPARK_COLOR, count: IMPACT_SPARKS, spread: 1.4, speed: 2.2, impact: true,
+    });
+    breakParticles?.spawn?.(cx, cy + 0.8, cz, null, {
+        color: SMOKE_COLOR, count: IMPACT_SMOKE, spread: 0.9, speed: 0.5, impact: true,
+    });
+
+    // 3. Estalo elétrico no ponto. `playLightningCrackle` existe em
+    // world-audio.js; ele respeita volume e pausa como o resto do áudio.
+    audio.playLightningCrackle?.({
+        distance: Math.hypot(cx - player.pos.x, cy - player.pos.y, cz - player.pos.z),
+        seed: Math.round(cx * 7 + cz * 13),
+    });
+
+    // 4. Terreno. Só com a opção ligada.
+    if (GAME_SETTINGS.lightningTerrainImpact === 'off') return;
+    // A coluna é lida para o plano: grama queima, folha some, protegido não muda.
+    const bx = Math.floor(strike.strikeX);
+    const by = Math.floor(strike.strikeY);
+    const bz = Math.floor(strike.strikeZ);
+    // Água não altera bloco: o plano recebe 0 (`NONE`/ar) e só o vapor acontece.
+    const planned = strike.surface === RAIN_SURFACE_WATER ? 0 : tipo;
+    for (let i = 0; i < IMPACT_NEIGHBORS; i++) {
+        const n = impactNeighbors[i];
+        const dx = i === 0 ? 1 : i === 1 ? -1 : 0;
+        const dz = i === 2 ? 1 : i === 3 ? -1 : 0;
+        n.x = bx + dx;
+        n.y = by;
+        n.z = bz + dz;
+        n.type = world.getBlock(n.x, n.y, n.z);
+    }
+    const plan = planImpact(world.impactPlan, bx, by, bz, planned, impactNeighbors);
+    for (let i = 0; i < plan.count; i++) {
+        const entry = plan.entries[i];
+        const atual = world.getBlock(entry.x, entry.y, entry.z);
+        // Cinto e suspensório: mesmo com o plano filtrado, um bloco protegido
+        // que apareça aqui não muda. A blindagem não depende de uma camada só.
+        if (PROTECTED_BLOCKS.has(atual)) continue;
+        world.setBlock(entry.x, entry.y, entry.z, entry.type);
+        // Areia acima do que mudou pode precisar cair: a checagem de gravidade
+        // é a mesma do resto do jogo ([[world-falling-blocks.js]]).
+        world.gravity?.scheduleGravityCheck?.(world, entry.x, entry.y + 1, entry.z);
+    }
+}
+
 /**
  * Cancela tudo que o trovão deixou agendado: a fila de som e o tremor.
  *
@@ -265,6 +358,12 @@ function clearThunderSchedule() {
     thunderQueue?.clear();
     thunderShakePending = -1;
     resetThunderShake(thunderShake);
+    // O raio físico também some na saída/respawn: um pulso de luz de 0,22 s não
+    // pode sobreviver a um mundo recarregado, e o feixe não pode ficar cravado
+    // no ar de uma partida que acabou.
+    if (world?.impactLight) resetImpactLight(world.impactLight);
+    world?.lightningRenderer?.clear();
+    world?.storm?.clearPhysical();
 }
 // O `game-state.js` monta a geometria dos drops (`getItemGeometry`) e dos itens
 // na mão (`refreshHeldItem`) com estes dois construtores. Eles moram no estado
@@ -1061,6 +1160,19 @@ async function init() {
     const stormSystem = createStormLightningSystem({ seed: SEED, comfort: stormComfort() });
     setStormLightning(stormSystem);
     world.storm = stormSystem;
+    // Raio físico 3D (Parte 1.3). O renderizador entra na **cena do mundo**, não
+    // na câmera: o raio fica cravado na coluna atingida e ganha paralaxe real
+    // com árvores e montanhas quando o jogador anda.
+    world.lightningRenderer = createLightningRenderer({ THREE, scene });
+    // Pulso de luz do impacto: **sem** `PointLight` nova. O jogo tem uma só (a
+    // do item na mão) e o Three recompila todos os materiais quando muda a
+    // quantidade de luzes. O pulso soma na luz difusa que o clarão do céu já
+    // move — ver [[world-lightning-impact.js]].
+    world.impactLight = createImpactLight();
+    world.impactPlan = createImpactPlan();
+    // O pulso da piscada corrente: `world.storm.pulse` é do sistema puro, e o
+    // relógio dele corre aqui no laço, no mesmo dt do resto.
+    world.impactClock = 0;
     // Fila do trovão ([[world-thunder.js]]) e a reação da fauna. O relâmpago
     // cai **agora** e o som chega depois; a fauna reage ao impacto, não ao som
     // — é o que dá a sensação de que o raio caiu "ali".
@@ -1950,6 +2062,23 @@ function animate() {
         advanceSwim(swimState,swimFrame);
     }
     world.water.update(world, dt, now);
+    // Luz do impacto do raio: envelope curto (0,22 s), avançado no mesmo dt.
+    if (world.impactLight) advanceImpactLight(world.impactLight, dt);
+    // Piscada do raio físico: pulsos discretos ao longo de ~0,4 s. O pisca é
+    // lido como `on`/`shift` (números) e o renderizador só mexe no grupo e nas
+    // opacidades — nenhuma matriz é reescrita e nada é alocado.
+    if (world.lightningRenderer && world.storm?.physical) {
+        world.impactClock += dt;
+        const pulso = world.storm.pulse;
+        boltPulseAt(pulso, world.impactClock);
+        world.lightningRenderer.update(pulso.on === 1, pulso.shift, pulso.on);
+        if (world.impactClock >= pulso.duration) {
+            // O raio físico terminou: esconde as camadas e some com o alvo, para
+            // o próximo relâmpago começar do zero em vez de piscar um resto.
+            world.lightningRenderer.clear();
+            world.storm.clearPhysical();
+        }
+    }
 
     // Trovões que venceram neste quadro. O relógio do trovão anda mesmo com o
     // jogo rodando (não com o menu aberto): um trovão agendado antes da pausa
@@ -1974,7 +2103,10 @@ function animate() {
             // O relâmpago precisa do mesmo dt do clima: ele agenda em segundos
             // de jogo e o clarão dura um quarto de segundo — um quadro perdido
             // apareceria como um pisca cortado.
-            currentStorm()?.update(dt, world.rain.weather.stormIntensity);
+            // A origem é o jogador: o raio procura uma coluna real em volta dele
+            // (12 a 68 blocos, nunca a menos de 9) e atinge o terreno. Sem o
+            // mundo aqui, cairia no template de céu da 1.1.
+            currentStorm()?.update(dt, world.rain.weather.stormIntensity, player.pos, world);
             // Relâmpago novo -> agenda o trovão e arma a reação da fauna. O
             // `sheltered` é resolvido **agora**, no instante do clarão: é o
             // abrigo de quem ouve quando o som chega ao mundo, não o de três
@@ -2011,6 +2143,20 @@ function animate() {
                     // foram consultadas — armar aqui, no meio do agendamento, poderia
                     // gastar o tremor num quadro invisível.
                     thunderShakePending = trigger.distance;
+                    // Raio físico: escreve as matrizes das duas camadas **uma vez**
+                    // por relâmpago (nunca por quadro) e dispara o impacto no chão.
+                    if (trigger.physical) {
+                        const fisico = storm.physical;
+                        if (fisico && world.lightningRenderer) {
+                            world.lightningRenderer.setBolt(fisico.bolt, fisico.pulse);
+                            world.impactClock = 0;
+                            applyLightningImpact({
+                                x: fisico.x, y: fisico.y, z: fisico.z,
+                                strikeX: fisico.strikeX, strikeY: fisico.strikeY, strikeZ: fisico.strikeZ,
+                                surface: fisico.surface,
+                            });
+                        }
+                    }
                 }
             }
         }

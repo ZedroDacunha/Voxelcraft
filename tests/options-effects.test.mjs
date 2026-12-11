@@ -16,7 +16,7 @@ const root = file => path.join(import.meta.dirname, '..', file);
 const html = readFileSync(root('index.html'), 'utf8');
 const game = readCoreSource();
 
-const KEYS = ['particles', 'clouds', 'leaves', 'cameraBob', 'hurtFlash', 'lightningFlash'];
+const KEYS = ['particles', 'clouds', 'leaves', 'cameraBob', 'hurtFlash', 'lightningFlash', 'lightningTerrainImpact'];
 
 test('os efeitos são campos de lista, padrão ligado, sem barra', () => {
     assert.deepEqual(EFFECTS_OPTION_CONTROLS.map(row => row.key), KEYS);
@@ -38,6 +38,10 @@ test('os efeitos são campos de lista, padrão ligado, sem barra', () => {
     assert.equal(GAME_SETTING_FIELDS.leaves.format('off'), 'Desligadas');
     assert.equal(GAME_SETTING_FIELDS.cameraBob.format('off'), 'Desligado');
     assert.equal(GAME_SETTING_FIELDS.hurtFlash.format('on'), 'Ligado');
+    // Parte 1.3: o impacto do raio no terreno tem a sua linha. Desligado, o raio
+    // continua caindo com luz, faísca e som — o que some é a alteração de bloco.
+    assert.equal(GAME_SETTING_FIELDS.lightningTerrainImpact.format('off'), 'Desligado');
+    assert.equal(GAME_SETTING_FIELDS.lightningTerrainImpact.format('on'), 'Ligado');
 });
 
 test('Efeitos é sub-tela de Gráficos, aberta por botão na grade de Gráficos', () => {
