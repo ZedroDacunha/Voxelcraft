@@ -57,8 +57,8 @@ export const HELD_MUSHROOM_GLOW = Object.freeze([0.7, 1.0]);
 export const HELD_MUSHROOM_POSE = Object.freeze({
     scale: 0.54,
     rotation: Object.freeze([0.3, 0.55, -0.34]),
-    grip: 0.10,
-    palm: Object.freeze([0.0, -0.01, 0]),
+    grip: 0.0,
+    palm: Object.freeze([0.035, 0.0, 0.0]),
 });
 
 /** Índice da cor (0 = vermelho, 1 = azul) do item, ou -1 se ele não é um cogumelo luminoso. */
@@ -97,6 +97,7 @@ export function createHeldMushrooms(THREE, assets, atlas, pose = HELD_MUSHROOM_P
             const index = GLOW_MUSHROOM_VARIANTS[variant] ? variant : 0;
             const group = new THREE.Group();
             group.name = 'heldMushroom';
+            group.visible = true;
             group.userData.isMushroomModel = true;
             group.userData.variant = index;
             const mesh = new THREE.Mesh(assets.geometries.mushroom[index], materials[index]);

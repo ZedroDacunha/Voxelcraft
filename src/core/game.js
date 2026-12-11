@@ -2707,7 +2707,14 @@ function refreshHeldItem() {
     heldId = id;
     if (swordSwing.itemId !== id) swordSwing.itemId = null;
     handAnim.sw = 0;
-    if (heldMesh) { heldAnchor.remove(heldMesh); heldMesh = null; }
+    if (heldMesh) {
+        // O cogumelo é um Group 3D: esconda-o explicitamente ao trocar de slot.
+        // A remoção da âncora já o tirava do render, mas deixar `visible = false`
+        // evita que uma referência retida (prévia/3ª pessoa) continue exibindo o
+        // cogumelo do slot anterior.
+        if (heldMesh.userData?.isMushroomModel) heldMesh.visible = false;
+        heldAnchor.remove(heldMesh); heldMesh = null;
+    }
     if (heldFlameMesh) { heldAnchor.remove(heldFlameMesh); heldFlameMesh = null; }
     if (heldTorch) { heldAnchor.remove(heldTorch.group); heldTorch = null; }
     if (heldTorchTP) { playerHeldItem.anchor.remove(heldTorchTP.group); heldTorchTP = null; }

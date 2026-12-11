@@ -138,8 +138,15 @@ export function configureVoxelObjectLighting(material, uniform, source = materia
         original?.call(this,shader,renderer);
         shader.uniforms.uVoxelObjectLight=uniform;
         shader.uniforms.uVoxelObjectHue={value:uniform.hue};
+        // O material de origem pode já ter injetado a curva quente (é o caso do
+        // cogumelo: `configureCaveFeatureLighting` e este hook compõem o mesmo
+        // shader na cópia da mão). Injetar `WARM_LIGHT_GLSL` duas vezes produzia
+        // `function already has a body`, o programa não compilava e o THREE.Mesh
+        // simplesmente não aparecia. Materiais que ainda não têm a função seguem
+        // recebendo exatamente o mesmo bloco de antes.
+        const warmLight = shader.fragmentShader.includes('vec3 voxelWarmLight(float level)') ? '' : WARM_LIGHT_GLSL;
         shader.fragmentShader=shader.fragmentShader.replace('#include <common>',
-            '#include <common>\nuniform vec2 uVoxelObjectLight;\nuniform vec4 uVoxelObjectHue;\n'+WARM_LIGHT_GLSL)
+            '#include <common>\nuniform vec2 uVoxelObjectLight;\nuniform vec4 uVoxelObjectHue;\n'+warmLight)
             .replace('#include <color_fragment>',
             '#include <color_fragment>\nvec3 voxelObjectAlbedo=diffuseColor.rgb;\ndiffuseColor.rgb *= uVoxelObjectLight.x;');
         const emission=`vec3 objectWarm=voxelWarmLight(uVoxelObjectLight.y);\n            float objectPeak=max(max(uVoxelObjectHue.r,uVoxelObjectHue.g),uVoxelObjectHue.b);\n            vec3 objectColored=mix(objectWarm,objectPeak*uVoxelObjectHue.rgb,uVoxelObjectHue.a);`;

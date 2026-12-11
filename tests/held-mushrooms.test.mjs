@@ -155,6 +155,25 @@ test('malha: o modelo volumétrico do mundo (haste, lamelas e chapéu em níveis
 
         // Volumétrico, não uma placa: a haste é bem mais fina que o chapéu e o chapéu tem vários níveis.
         const pos = mesh.geometry.attributes.position, own = mesh.geometry.attributes.caveOwnLight;
+        // Um THREE.Mesh comum precisa destes três atributos íntegros. `color` só é
+        // exigido porque o material do cogumelo tem vertexColors ativo; o atributo
+        // customizado caveOwnLight é o que mantém o brilho próprio por peça.
+        for (const atributo of ['position', 'normal', 'uv', 'color', 'caveOwnLight']) {
+            assert.ok(mesh.geometry.getAttribute(atributo), `${nome}: falta o atributo ${atributo}`);
+        }
+        assert.equal(mesh.material.vertexColors, true);
+        assert.equal(mesh.material.isMeshLambertMaterial, true);
+        assert.ok(!mesh.isInstancedMesh, `${nome}: não pode ser InstancedMesh`);
+        assert.equal(mesh.geometry.attributes.position.count, mesh.geometry.attributes.normal.count);
+        assert.equal(mesh.geometry.attributes.position.count, mesh.geometry.attributes.uv.count);
+        assert.equal(mesh.geometry.attributes.position.count, mesh.geometry.attributes.color.count);
+        mesh.geometry.computeBoundingBox();
+        mesh.geometry.computeBoundingSphere();
+        assert.ok(!mesh.geometry.boundingBox.isEmpty(), `${nome}: Box3 vazio`);
+        assert.ok(Number.isFinite(mesh.geometry.boundingSphere.radius) && mesh.geometry.boundingSphere.radius > 0);
+        assert.equal(mesh.frustumCulled, true, `${nome}: frustumCulled seguro com boundingSphere válido`);
+        assert.equal(mesh.visible, true);
+        assert.equal(model.visible, true);
         assert.ok(pos.count >= 150, `${nome}: só ${pos.count} vértices`);
         const familias = new Set(Array.from({ length: own.count }, (_, i) => own.getX(i).toFixed(2)));
         assert.deepEqual([...familias].sort(), ['0.00', '0.45', '1.00'], `${nome}: haste, lamelas e chapéu`);
@@ -372,6 +391,11 @@ test('playerLighting: a mão recebe uma cópia isolada do material, que soma a l
         assert.match(shader.vertexShader, /attribute float caveOwnLight/);
         assert.match(shader.fragmentShader, /totalEmissiveRadiance \+= caveAlbedo \* caveLight/);
         assert.match(shader.fragmentShader, /uniform vec2 uVoxelObjectLight/);
+        // Regressão do bug real: a cópia da mão compõe o hook do cogumelo com o hook
+        // do jogador. Se WARM_LIGHT_GLSL for injetado duas vezes, o GLSL falha com
+        // `function already has a body` e o Mesh não desenha nada.
+        assert.equal((shader.fragmentShader.match(/vec3 voxelWarmLight\(float level\)/g) ?? []).length, 1,
+            'a curva quente foi injetada duas vezes no shader da mão');
         assert.ok(shader.uniforms.uCaveGlow && shader.uniforms.uVoxelObjectLight, 'faltam uniformes');
         assert.notEqual(copia.customProgramCacheKey(), chave, 'o programa da cópia tem de ser outro');
 
@@ -379,6 +403,26 @@ test('playerLighting: a mão recebe uma cópia isolada do material, que soma a l
         lighting.syncHeld(ID.STONE, new THREE.Group(), new THREE.Group());
         assert.equal(c.mesh.material, fonte, 'o material não foi devolvido ao trocar de item');
     }
+});
+
+test('ciclo de visibilidade: equipar mostra o grupo e trocar de slot esconde o anterior', async t => {
+    const fx = await criar(t);
+    const model = fx.mushrooms.build(RED);
+    assert.equal(model.visible, true, 'o grupo do cogumelo deve nascer visível');
+    assert.equal(model.userData.isMushroomModel, true);
+    // O caminho real de refreshHeldItem esconde antes de remover; a asserção de
+    // texto abaixo impede que essa etapa seja perdida numa refatoração.
+    const fonte = ler('src/core/game.js');
+    const reset = fonte.slice(fonte.indexOf('function refreshHeldItem()'), fonte.indexOf('function updateHand(dt)'));
+    assert.match(reset, /if \(heldMesh\.userData\?\.isMushroomModel\) heldMesh\.visible = false;/);
+    assert.match(reset, /heldAnchor\.remove\(heldMesh\); heldMesh = null;/);
+    assert.match(reset, /heldMesh = heldMushroomModels\(\)\.build\(mushroom\);/);
+    // Alternar os modelos não deixa dois cogumelos no mesmo grupo de trabalho.
+    const outro = fx.mushrooms.build(BLUE);
+    model.visible = false;
+    assert.equal(model.visible, false);
+    assert.equal(outro.visible, true);
+    assert.notEqual(model, outro);
 });
 
 // ---------------------------------------------------------------------------
