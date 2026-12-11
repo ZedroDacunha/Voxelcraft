@@ -10,6 +10,17 @@ export function mesherPoolSize(cores=globalThis.navigator?.hardwareConcurrency,o
     return Math.max(1,Math.min(MAX_MESHER_WORKERS,requested));
 }
 
+// `requestIdleCallback` só existe no navegador; `setTimeout` cobre o resto e o
+// Node dos testes. O retorno de ambos é uma função de cancelamento.
+function defaultWarmupScheduler(callback,delayMs){
+    if(typeof globalThis.requestIdleCallback==='function'){
+        const id=globalThis.requestIdleCallback(callback,{timeout:Math.max(1,delayMs)});
+        return()=>globalThis.cancelIdleCallback?.(id);
+    }
+    const id=setTimeout(callback,Math.max(0,delayMs));
+    return()=>clearTimeout(id);
+}
+
 const INPUT_KEYS=['voxels','sky','light','states','hue','lightRgb'];
 const inputArrayForKey=(key,buffer)=>key==='lightRgb'?new Uint16Array(buffer):new Uint8Array(buffer);
 /** HIGH preempta a fila NORMAL, não aborta trabalho CPU já em execução.
@@ -18,6 +29,14 @@ export function createMesherPool({
     size,cores,workerFactory=()=>new Worker(new URL('./world-mesher-worker.js',import.meta.url),{type:'module'}),
     current,eligible=()=>true,snapshot,apply,redirty=()=>{},now=()=>performance.now(),
     timeoutMs=20000,
+    // Warmup escalonado: com `staggered`, nasce só 1 worker e os demais entram
+    // aos poucos. `scheduleWarmup` é injetável para o teste controlar o relógio
+    // sem esperar timers de verdade.
+    staggered=false,scheduleWarmup=defaultWarmupScheduler,warmupGapMs=150,
+    // Envolvido por fora: o coordenador **não** substitui as filas nem o
+    // snapshot; ele só responde "posso despachar NORMAL agora?" e "quantos
+    // jobs simultâneos?". Sem coordenador, o comportamento é o de antes.
+    coordinator=null,
 }){
     const capacity=mesherPoolSize(cores,size);
     const slots=[],high=new Set(),normal=new Set(),highReady=new Map(),normalReady=new Map(),inFlight=new Map();
@@ -133,24 +152,76 @@ export function createMesherPool({
         }else{stale++;recycle(job);if(!job.cancelled)requeue(job.chunk);}
         wake();
     }
-    for(let i=0;i<capacity;i++){
+    // Cria um slot e sobe o worker. Devolve `false` quando a fábrica falhou —
+    // quem chama decide se para o warmup ou tenta o próximo.
+    function spawnSlot(index){
         const slot={worker:null,job:null,scratch:{},reused:0};
         try{
-            const worker=workerFactory(i);slot.worker=worker;
+            const worker=workerFactory(index);slot.worker=worker;
             worker.onmessage=({data})=>receive(slot,data);
             worker.onerror=event=>fail(slot,event);worker.onmessageerror=event=>fail(slot,event);
             slots.push(slot);
-        }catch{stopSlot(slot);break;}
+            syncCoordinator();
+            return true;
+        }catch{stopSlot(slot);return false;}
+    }
+    // Timers/callbacks pendentes do warmup. `cancelWarmup` esvazia esta lista,
+    // então `dispose()` durante o carregamento não deixa worker órfão nascendo
+    // depois que o jogador voltou ao menu.
+    const warmupCancels=[];
+    function cancelWarmup(){
+        while(warmupCancels.length){
+            const cancel=warmupCancels.pop();
+            try{cancel();}catch{/* já disparado */ }
+        }
+    }
+    if(staggered&&capacity>1){
+        // Boot imediato com **um** worker: o spawn precisa de malha já no
+        // primeiro quadro, sem competir com o parse dos módulos de todos os
+        // outros workers ao mesmo tempo.
+        if(!spawnSlot(0)){/* sem workers: o jogo cai no mesher síncrono */}
+        else if(!disposed){
+            for(let i=1;i<capacity;i++){
+                const cancel=scheduleWarmup(()=>{
+                    if(disposed){cancelWarmup();return;}
+                    spawnSlot(i);
+                },warmupGapMs*i);
+                if(typeof cancel==='function')warmupCancels.push(cancel);
+            }
+        }
+    }else{
+        for(let i=0;i<capacity;i++){if(!spawnSlot(i))break;}
     }
     function pump(x,z,deadline=Infinity,frustum=null){
         if(disposed)return 0;
         if(x!==pcx||z!==pcz||frustum!==visible){pcx=x;pcz=z;visible=frustum;wake();}
         for(const slot of slots)if(slot.job&&now()-slot.job.started>timeoutMs)fail(slot);
+        // Orçamento do coordenador: o teto de jobs simultâneos cai de 2 para 1
+        // sob pressão, e o NORMAL pode ser cadência ou bloqueado (save crítico).
+        const perWorker=coordinator?coordinator.maxInFlightPerWorker():2;
+        const cap=perWorker*capacity;
+        const normalBlocked=coordinator?!coordinator.allowsNormal():false;
+        let normalSent=0;
         let sent=0;
         for(const slot of slots){
-            if(now()>=deadline||readyCount()+inFlight.size>=2*capacity)break;
+            if(now()>=deadline||readyCount()+inFlight.size>=cap)break;
             if(!slot.worker||slot.job)continue;
-            const chunk=highSelector.next(pcx,pcz,deadline)??(highSelector.exhausted||!high.size?normalSelector.next(pcx,pcz,deadline):null);
+            let chunk=highSelector.next(pcx,pcz,deadline);
+            // Só recorre ao NORMAL quando não há HIGH pendente e o coordenador
+            // permite. HIGH nunca é retido: quebrar bloco tem que responder.
+            // `high.size` vazio já significa "nada de HIGH esperando slot". Um
+            // HIGH **pronto** (em `highReady`) não é impedimento: ele está
+            // esperando upload, não worker, e sem esta checagem o NORMAL
+            // ficaria parado atrás de uma fila que já foi vazia.
+            if(!chunk&&!normalBlocked&&!high.size){
+                if(coordinator&&normalSent>=coordinator.normalAllowance()){
+                    // Cadência batida: para o pump deste quadro; o próximo
+                    // frame reabre a janela.
+                    break;
+                }
+                chunk=normalSelector.next(pcx,pcz,deadline);
+                if(chunk)normalSent++;
+            }
             if(!chunk||now()>=deadline){if(chunk)wake();break;}
             high.delete(chunk);normal.delete(chunk);wake();
             let packet;
@@ -190,9 +261,20 @@ export function createMesherPool({
         }
         return count;
     }
+    // Registro só depois do warmup: `workerCount()` lê `slots`, que precisa
+    // existir antes. Com warmup escalonado o número real cresce depois, e quem
+    // atualiza é `setPoolActive` — mas o alvo já está correto desde aqui.
+    function syncCoordinator(){
+        coordinator?.setPoolActive?.('mesher',workerCount());
+    }
+    coordinator?.registerPool?.('mesher',{active:workerCount(),target:capacity});
+    syncCoordinator();
     function dispose(){
         if(disposed)return;
         disposed=true;
+        // Antes de tudo: nenhum worker novo pode nascer depois deste ponto.
+        cancelWarmup();
+        coordinator?.unregisterPool?.('mesher');
         for(const slot of slots)stopSlot(slot);
         high.clear();normal.clear();highReady.clear();normalReady.clear();inFlight.clear();wake();
     }
