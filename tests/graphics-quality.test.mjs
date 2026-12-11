@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 
 import { QUALITY_MODES, createWorldGraphicsQuality } from '../world-graphics-quality.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const makeQuality = (overrides = {}) => {
     const notices = [];
@@ -164,7 +164,7 @@ test('modos disponíveis são exatamente os anunciados', () => {
 });
 
 test('o jogo aplica a escala pendente e mede FPS para adaptar', () => {
-    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const source = readCoreSource();
     assert.match(source, /gfx\.consumePending\(\)/);
     assert.match(source, /gfx\.adapt\(perf\.fps, perf\.avg, document\.hidden, perf\.t, adaptFrame\)/);
     // a escala vai para o renderer em applyRenderResolution (renderTarget),

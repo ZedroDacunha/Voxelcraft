@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 import {
     TOUCH_BUTTONS,
@@ -22,7 +23,7 @@ import {
 } from '../world-touch-controls.js';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+const game = readCoreSource();
 const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
 
 // --- detecção -----------------------------------------------------------
@@ -181,7 +182,7 @@ test('playing() substitui o pointer lock sem deixar buracos', () => {
     assert.match(game, /locked: playing\(\)/);
 
     // e morrer desliga o toque, senão a física seguiria rodando na tela de morte
-    assert.match(game, /dead = true;\n    touchActive = false;\n    resetInputFlags\(\);/);
+    assert.match(game, /(?:setDead\(true\)|dead = true);\n    (?:setTouchActive\(false\)|touchActive = false);\n    resetInputFlags\(\);/);
 });
 
 test('o modo toque pode ser forçado pela URL, para testar no desktop', () => {
@@ -249,8 +250,8 @@ test('ponto da tela vira direção de câmera com o y invertido', () => {
 
 test('blocos e criaturas compartilham a direção do modo selecionado', () => {
     assert.match(game, /if \(fingerAimEnabled\(\) && touchAim\.on\) creatureAim\.copy\(touchAim\.dir\)/);
-    assert.match(game, /currentHit = raycastVoxels\(camera\.position, touchAim\.dir, REACH/);
-    assert.match(game, /camera\.getWorldDirection\(tmpDir\);\s*currentHit = raycastVoxels\(camera\.position, tmpDir, REACH/);
+    assert.match(game, /(?:setCurrentHit\(raycastVoxels\(camera\.position, touchAim\.dir, REACH|currentHit = raycastVoxels\(camera\.position, touchAim\.dir, REACH)/);
+    assert.match(game, /camera\.getWorldDirection\(tmpDir\);\s*(?:setCurrentHit\(raycastVoxels\(camera\.position, tmpDir, REACH|currentHit = raycastVoxels\(camera\.position, tmpDir, REACH)/);
 });
 
 test('toque golpeia, segurar minera e arrastar olha sem ativar golpe no retorno', () => {

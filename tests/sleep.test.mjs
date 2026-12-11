@@ -15,6 +15,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 import { ID } from '../world-catalog.js';
 import { BED_COLLISION_HEIGHT, bedCells, bedOtherCell, bedTypeForPart } from '../world-bed.js';
@@ -175,7 +176,7 @@ test('a cama guardada é a dos pés, em cima de um bloco', () => {
 // o véu preto na página — o que some sem dar erro.
 
 const raiz = new URL('..', import.meta.url).pathname;
-const jogo = readFileSync(new URL('src/core/game.js', `file://${raiz}`), 'utf8');
+const jogo = readCoreSource();
 
 test('o jogo usa as regras da dormida', () => {
     assert.match(jogo, /from '\.\.\/\.\.\/world-sleep\.js'/);

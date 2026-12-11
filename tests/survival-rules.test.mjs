@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 import {
     DEATH_CAUSES, HUNGER_LOW, HUNGER_MAX, HUNGER_WARNINGS, STARVE_DAMAGE, STARVE_INTERVAL,
@@ -9,7 +10,7 @@ import {
 } from '../world-survival-rules.js';
 
 const root = path.join(import.meta.dirname, '..');
-const gameSource = readFileSync(path.join(root, 'src/core/game.js'), 'utf8');
+const gameSource = readCoreSource();
 const html = readFileSync(path.join(root, 'index.html'), 'utf8');
 const css = readFileSync(path.join(root, 'styles.css'), 'utf8');
 

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 import { META_PREFIX, getWorlds, markWorldSaved } from '../world-list-store.js';
 import { restoreSaveCopy } from '../world-save-recovery.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const clone = value => (value === undefined ? undefined : structuredClone(value));
 
@@ -270,7 +271,7 @@ test('a data do último save é atualizada no mesmo fluxo do salvamento', () => 
     assert.match(manager, /notifySaved\(data, Boolean\(snapshot && worldId\)\)/, 'save normal avisa a data');
     assert.match(manager, /notifySaved\(raw\)/, 'recuperação no carregamento também avisa');
 
-    const game = source('src/core/game.js');
+    const game = readCoreSource();
     assert.match(game, /onSaved: \(data, metadataWritten\) => metadataWritten \? undefined : markWorldSaved\(ACTIVE_WORLD\.id, data\?\.time\)\s*\.catch\(/);
     assert.match(source('world-save-worker.js'), /metaKey: worldId \? META_PREFIX \+ worldId/);
     assert.match(source('world-save-lock.js'), /lastSavedAt: data\.time/);

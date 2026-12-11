@@ -8,6 +8,7 @@ import {
     AMBIENT_RECIPES,
 } from '../world-audio.js';
 import { createFakeAudio, lastTarget } from './helpers/fake-audio.mjs';
+import { readCoreSource } from './helpers/core-source.mjs';
 import {
     AMBIENT_AVAILABILITY_FLOOR,
     AMBIENT_MODES,
@@ -251,7 +252,7 @@ test('stopAmbient para as fontes e limpa o estado', () => {
 // --- fiação no jogo ------------------------------------------------------
 
 test('o motor cala o ambiente fora do jogo e não reescreve o áudio à toa', () => {
-    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const source = readCoreSource();
     // A ligação com o jogo (que passa dead/hidden/day via getters) fica em game.js.
     assert.match(source, /isDead: \(\) => dead/);
     assert.match(source, /isHidden: \(\) => document\.hidden/);

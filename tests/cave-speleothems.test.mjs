@@ -41,6 +41,7 @@ import { averageCornerLight, voxelOcclusionWeight } from '../src/world/world-lig
 import { isGlowMushroom } from '../src/world/world-cave-features.js';
 import { worldFixture } from './helpers/world-fixture.mjs';
 import { withStubCanvas } from './helpers/texture-canvas.mjs';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const CONFIG = Object.freeze({
     CHUNK_SIZE, WORLD_HEIGHT, WATER_LEVEL, ID, BIOME,
@@ -461,7 +462,7 @@ test('quebrar uma metade do par derruba a outra (o contrato da cama e da porta)'
     assert.equal(speleothemPartnerCell(ID.STONE, 4, 10, 6, ID), null);
 
     // E o jogo usa esse contrato na quebra: as duas metades caem juntas.
-    const source = read('src/core/game.js');
+    const source = readCoreSource();
     assert.match(source, /const speleoHalf = speleothemPartnerCell\(type, x, y, z, ID\);/);
     assert.match(source, /world\.getBlock\(speleoHalf\.x, speleoHalf\.y, speleoHalf\.z\) === speleoHalf\.partner/);
     assert.match(source, /world\.setBlock\(speleoHalf\.x, speleoHalf\.y, speleoHalf\.z, 0\);/);
@@ -1446,7 +1447,7 @@ test('os módulos novos estão no importmap, no service worker e no jogo', () =>
     for (const file of ['src/world/world-cave-speleothems.js', 'src/world/world-cave-speleothems-render.js']) {
         assert.ok(sw.includes(file), `${file} fora do MINIMUM_SHELL do service worker`);
     }
-    const game = read('src/core/game.js');
+    const game = readCoreSource();
     assert.match(game, /speleothemRollFromRun/, 'o jogo não recupera o porte da formação');
     assert.match(game, /refreshDecorationLight/, 'o jogo não reilumina a decoração');
     assert.match(game, /updateSpeleothemLighting/, 'a cintilação não chega nos espeleotemas');
@@ -1533,7 +1534,7 @@ test('o relatório do bug de iluminação existe e segue o padrão do repositór
 test('shader de espeleotema reserva a luz de bloco para matiz RGB local', () => {
     const source = readFileSync(new URL('../src/world/world-cave-speleothems-render.js', import.meta.url), 'utf8');
     assert.match(source, /instanceColor\.g/);
-    const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const game = readCoreSource();
     assert.match(game, /blockLightColor/);
     assert.match(game, /hueStrength/);
 });

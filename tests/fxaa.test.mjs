@@ -6,6 +6,7 @@ import {createWorldFXAA,FXAA_CONFIG,FXAA_FRAGMENT,FXAA_VERTEX} from '../src/worl
 import {createWorldGraphicsQuality} from '../world-graphics-quality.js';
 import {loadGameSettings,saveGameSettings,sanitizeGameSettings,stepSetting,onGameSettingsChange,notifyGameSettingsChange} from '../world-game-settings.js';
 import {GRAPHICS_OPTION_CONTROLS} from '../world-options-view.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 function setup(){
     let w=1280,h=720;const calls=[];
@@ -119,7 +120,7 @@ test('shader examina oito vizinhos, busca limitada e converte a cor apenas ao fi
     assert.ok(FXAA_FRAGMENT.indexOf('tonemapping_fragment')<FXAA_FRAGMENT.indexOf('colorspace_fragment'));
 });
 test('jogo e panorama usam o mesmo pipeline, resolução fixa e mão preservadas',()=>{
-    const game=readFileSync(new URL('../src/core/game.js',import.meta.url),'utf8');
+    const game=readCoreSource();
     const menu=readFileSync(new URL('../src/menu/menu-background.js',import.meta.url),'utf8');
     assert.match(game,/GAME_SETTINGS\.fxaa = settings\.fxaa;/);
     assert.match(game,/GAME_SETTINGS\.fxaa !== 'off' && gfx\.fxaaAllowed/);
@@ -146,7 +147,7 @@ test('shader recebe inverso pré-calculado e renderer não usa MSAA',()=>{
     assert.match(FXAA_FRAGMENT,/uniform vec2 uInvResolution;/);
     assert.match(FXAA_FRAGMENT,/vec2 rcp = uInvResolution;/);
     assert.doesNotMatch(FXAA_FRAGMENT,/\buResolution\b/);
-    const game=readFileSync(new URL('../src/core/game.js',import.meta.url),'utf8');
+    const game=readCoreSource();
     const menu=readFileSync(new URL('../src/menu/menu-background.js',import.meta.url),'utf8');
     assert.match(game,/new THREE\.WebGLRenderer\(\{ antialias: false,/);
     assert.match(menu,/antialias: false/);

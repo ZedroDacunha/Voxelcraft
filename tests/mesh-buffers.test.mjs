@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 import {
     acquireMeshScratch, exactMeshBuffer, meshVertexBufferLength, storeMeshScratch,
 } from '../world-mesh-buffers.js';
 
-const gameSource = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+const gameSource = readCoreSource();
 const mesherSource=readFileSync(new URL('../src/world/world-mesher.js',import.meta.url),'utf8');
 
 const VERTICES = 256;

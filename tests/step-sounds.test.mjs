@@ -14,6 +14,7 @@ import {
     stepSoundFor,
 } from '../world-step-sounds.js';
 import { SOUND_RECIPES } from '../world-audio.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 test('cada material tem receita de som própria', () => {
     assert.deepEqual(STEP_MATERIALS, ['grass', 'dirt', 'stone', 'wood', 'sand', 'gravel', 'wool']);
@@ -99,7 +100,7 @@ test('o tom de cada passo varia dentro de uma faixa curta', () => {
 });
 
 test('o motor toca o passo do bloco sob os pés com o áudio compartilhado', () => {
-    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const source = readCoreSource();
     assert.match(source, /const audio = getSharedAudio\(\)/, 'reaproveita o AudioContext do menu');
     assert.match(source, /const raw = Math\.hypot\(p\.x - footPos\.x, p\.z - footPos\.z\)/);
     assert.match(source, /stepDistanceThisFrame\(\{ moved, dt, onGround: player\.onGround, inWater \}\)/);

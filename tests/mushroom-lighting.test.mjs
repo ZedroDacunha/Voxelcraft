@@ -37,7 +37,7 @@ import { blockLightSource, spectrumColor } from '../world-light-spectrum.js';
 import { collectChunkRegion, propagateBlockLightSpectrum } from '../world-light-region.js';
 import { rebuildSkyLightColumn } from '../src/world/world-lighting.js';
 import { extractChunkMeshSnapshot, buildChunkMeshBuffers } from '../src/world/world-mesher.js';
-import { worldFixture, section } from './helpers/world-fixture.mjs';
+import { worldFixture, worldClassSource } from './helpers/world-fixture.mjs';
 
 const CS = CHUNK_SIZE;
 const PLANE = CS * CS;
@@ -788,7 +788,7 @@ function shippedSources(directory = '.') {
 test('PointLight: continua existindo uma só (a da mão); cogumelo colocado não cria luz dinâmica', async () => {
     const creators = shippedSources().filter(file => /new\s+(THREE\.)?PointLight\s*\(/.test(readFileSync(path.join(ROOT, file), 'utf8')));
     assert.deepEqual(creators, ['world-point-lights.js'], 'surgiu uma segunda fonte de PointLight no jogo');
-    assert.ok(!/PointLight/.test(section('class World {', '// =====')), 'o World passou a gerenciar PointLight');
+    assert.ok(!/PointLight/.test(worldClassSource()), 'o World passou a gerenciar PointLight');
 
     const THREE = await import('../vendor/three/three.module.js');
     const { createHeldPointLight, updateHeldPointLight, HELD_LIGHT_DEFAULT_COLOR } = await import('../world-point-lights.js');

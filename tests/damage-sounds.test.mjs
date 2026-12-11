@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 
 import { SOUND_RECIPES } from '../world-audio.js';
 import { HURT_FULL_GAIN_DAMAGE, damageSoundFor, hurtGain } from '../world-damage-sounds.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 test('dano comum toca o gemido; dano fatal toca a morte', () => {
     const hurt = damageSoundFor({ damage: 2, dead: false });
@@ -49,7 +49,7 @@ test('morte é mais longa e desce mais que o ferimento', () => {
 });
 
 test('o dano toca em takeDamage, depois do dano aplicado e só uma vez', () => {
-    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const source = readCoreSource();
     const fn = source.slice(source.indexOf('function takeDamage('));
     const body = fn.slice(0, fn.indexOf('\n}'));
 

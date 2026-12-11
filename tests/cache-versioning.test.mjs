@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 import {
     ROOT, assetFiles, assetVersion, assetVersions, contentHash, localModules,
@@ -116,7 +117,7 @@ test('trocar um byte do PNG muda a URL pedida (o bug do capim não volta)', () =
 });
 
 test('o jogo não guarda mais versão de imagem escrita à mão', () => {
-    const game = read('src/core/game.js');
+    const game = readCoreSource();
     assert.ok(!/grassTextureVersion/.test(game), 'a versão saiu do game.js');
     assert.ok(!/20261029-5/.test(game), 'e a constante antiga também');
     assert.match(game, /tallGrassTextureUrl\(/, 'a URL da textura vem do módulo do capim');

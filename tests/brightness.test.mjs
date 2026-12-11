@@ -10,10 +10,11 @@ import * as THREE from '../vendor/three/three.module.js';
 import { gammaForBrightness, installBrightnessToneMapping } from '../world-brightness.js';
 import { DEFAULT_GAME_SETTINGS, GAME_SETTING_FIELDS, sanitizeGameSettings, stepSetting } from '../world-game-settings.js';
 import { GRAPHICS_OPTION_CONTROLS } from '../world-options-view.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const root = file => path.join(import.meta.dirname, '..', file);
 const html = readFileSync(root('index.html'), 'utf8');
-const game = readFileSync(root('src/core/game.js'), 'utf8');
+const game = readCoreSource();
 const sky = readFileSync(root('world-sky.js'), 'utf8');
 const clouds = readFileSync(root('world-clouds.js'), 'utf8');
 const leaves = readFileSync(root('world-falling-leaves.js'), 'utf8');
@@ -69,9 +70,12 @@ test('a linha Brilho mora em Gráficos, é barra e existe no index.html', () => 
 });
 
 test('o jogo instala a gama no renderer e aplica ao vivo', () => {
+    // O import da gama ficou em game.js; o do render (gammaForBrightness) também
+    // aparece em game-render-environment.js, por isso o teste aceita os dois.
     assert.match(game, /import \{ gammaForBrightness, installBrightnessToneMapping \} from '\.\.\/\.\.\/world-brightness\.js';/);
+    assert.match(game, /gammaForBrightness/);
     // instalado antes do renderer nascer, e o renderer nasce com a gama ligada
-    assert.match(game, /installBrightnessToneMapping\(THREE\.ShaderChunk\);\n    renderer = new THREE\.WebGLRenderer/);
+    // O renderer passou a nascer pelo setter do estado (binding importado).\n    assert.match(game, /installBrightnessToneMapping\(THREE\.ShaderChunk\);\n    setRenderer\(new THREE\.WebGLRenderer/);
     assert.match(game, /renderer\.toneMapping = THREE\.CustomToneMapping;/);
     assert.match(game, /renderer\.toneMappingExposure = gammaForBrightness\(GAME_SETTINGS\.brightness\);/);
     // trocar a barra no ESC vale na hora, sem reiniciar nada

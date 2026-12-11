@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from '../vendor/three/three.module.js';
 import { fingerAimDirection } from '../world-touch-aim.js';
 import { DEFAULT_GAME_SETTINGS, sanitizeGameSettings, formatSetting } from '../world-game-settings.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 function aim(x, y, { third = false, hit = null } = {}) {
     const viewCamera = new THREE.PerspectiveCamera(75, 2, 0.1, 100);
@@ -40,7 +41,7 @@ test('terceira pessoa projeta ponto visual a partir dos olhos', () => {
 });
 
 test('integração limita o raio ao alcance e limpa gesto ao sair', () => {
-    const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const game = readCoreSource();
     const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
     assert.match(game, /raycastVoxels\(camera\.position, touchAim\.dir, REACH, WORLD_RAYCAST_ACCESS,\s*targetRayHit\)/);
     assert.match(game, /touchLook\.mode === 'hold' && fingerAimEnabled\(\)/);

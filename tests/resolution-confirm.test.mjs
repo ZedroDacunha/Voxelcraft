@@ -4,10 +4,11 @@ import { readFileSync } from 'node:fs';
 
 import { RESOLUTION_CONFIRM_MS } from '../world-options-view.js';
 import { renderTarget } from '../world-render-resolution.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
-const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+const game = readCoreSource();
 const view = readFileSync(new URL('../world-options-view.js', import.meta.url), 'utf8');
 const dialog = html.slice(html.indexOf('<dialog id="options-dialog"'), html.indexOf('id="world-dialog"'));
 

@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { BLOCKS, ID } from '../world-catalog.js';
 import { BLOCK_MATERIALS, blocksWithMaterial, materialSoundName } from '../world-block-materials.js';
 import { SOUND_RECIPES } from '../world-audio.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const TORCH_IDS = [ID.TORCH, ID.TORCH_WALL_XP, ID.TORCH_WALL_XN, ID.TORCH_WALL_ZP, ID.TORCH_WALL_ZN];
 
@@ -76,7 +77,7 @@ test('a batida de cada golpe é mais curta e discreta que a quebra', () => {
 });
 
 test('o motor toca a batida no ritmo do braço e ignora a grama alta', () => {
-    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const source = readCoreSource();
     assert.match(source, /const phaseBefore = handAnim\.phase/);
     // A cadência continua vindo da fase do braço (countStrikes) — agora ela
     // também avisa o pulso da rachadura, com o mesmo número de golpes.
@@ -92,7 +93,7 @@ test('o motor toca a batida no ritmo do braço e ignora a grama alta', () => {
 });
 
 test('game.js toca quebrar e colocar no material certo, uma vez só', () => {
-    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const source = readCoreSource();
 
     const breakBlock = source.slice(source.indexOf('function breakBlock('));
     const breakBody = breakBlock.slice(0, breakBlock.indexOf('\n}'));

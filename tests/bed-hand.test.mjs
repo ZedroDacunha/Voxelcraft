@@ -21,6 +21,7 @@ import { ATLAS_ROWS, TILE, atlasUV, ATLAS_UV_PAD_PX } from '../world-catalog.js'
 import { FACES } from '../world-faces.js';
 import { BED_COLORS, bedModelBoxes } from '../world-bed.js';
 import { HELD_BED, bedHandGeometry } from '../world-bed-hand.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const perto = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 
@@ -147,7 +148,7 @@ test('a tabela de faces é única e usada pelo jogo', () => {
         assert.ok(['side', 'top', 'bottom'].includes(face.kind));
     }
     // E o `game.js` não tem mais uma cópia da tabela.
-    const jogo = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const jogo = readCoreSource();
     assert.equal(/^const FACES = \[/m.test(jogo), false, 'game.js voltou a definir FACES');
     assert.match(jogo, /import \{ FACES \} from '\.\.\/\.\.\/world-faces\.js';/);
     const mesher = readFileSync(new URL('../src/world/world-mesher.js', import.meta.url), 'utf8');
@@ -155,9 +156,12 @@ test('a tabela de faces é única e usada pelo jogo', () => {
 });
 
 test('o jogo usa o modelo 3D na mão, antes do ícone extrudado', () => {
-    const jogo = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const jogo = readCoreSource();
     const mesher = readFileSync(new URL('../src/world/world-mesher-render.js', import.meta.url), 'utf8');
-    assert.match(jogo, /import \{ HELD_BED, bedHandGeometry \} from '\.\.\/\.\.\/world-bed-hand\.js';/);
+    // Na modularização do núcleo os dois nomes ficaram em módulos diferentes:
+    // HELD_BED acompanha o estado compartilhado, bedHandGeometry ficou no mesher.
+    assert.match(jogo, /import \{ HELD_BED \} from '\.\.\/\.\.\/world-bed-hand\.js';/);
+    assert.match(jogo, /import \{ bedHandGeometry \} from '\.\.\/\.\.\/world-bed-hand\.js';/);
     // buildHeldBedGeo vive no mesher de render; game.js o desempenha.
     assert.match(mesher, /function buildHeldBedGeo\(color\)/);
     assert.match(jogo, /buildHeldBedGeo\b/);

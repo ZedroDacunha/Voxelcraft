@@ -7,7 +7,7 @@ import { collidesInWorld, movePlayerAxis, isHeadSuffocating, advanceSuffocation,
 import { createCreatureBaseClass } from '../world-creature-base.js';
 import { damageAfterArmor } from '../world-armor-protection.js';
 import { deathTitle } from '../world-survival-rules.js';
-import { readFileSync } from 'node:fs';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 function makeWorld() {
     const blocks=new Map(),key=(x,y,z)=>[x,y,z].join(',');
@@ -129,7 +129,7 @@ test('escape automático também preserva chão e não atravessa nova parede',()
     assert.equal(collidesInWorld(w,p.x,p.y,p.z,1.8),false);
 });
 test('integração liga pouso a todos os mobs e dano padrão do jogador',()=>{
-    const game=readFileSync(new URL('../src/core/game.js',import.meta.url),'utf8');
+    const game=readCoreSource();
     assert.match(game,/onLanded: \(w, x, y, z\) => this\.pushEntitiesOutOf/);
     assert.match(game,/creatureSystem\?\.resolveFallingBlock\(x,y,z\)/);
     assert.match(game,/sheepSystem\?\.resolveFallingBlock\(x,y,z\)/);

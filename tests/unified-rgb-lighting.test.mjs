@@ -7,7 +7,6 @@
 // remover uma fonte.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 
 import * as THREE from '../vendor/three/three.module.js';
 import { BLOCKS, CAVE_MUSHROOM_LIGHT, ID } from '../world-catalog.js';
@@ -25,6 +24,7 @@ import { updateCreatureVoxelLighting } from '../world-creature-base.js';
 import { createHeldPointLight, updateHeldPointLight } from '../world-point-lights.js';
 import { worldFixture } from './helpers/world-fixture.mjs';
 import { rebuildSkyLightColumn } from '../src/world/world-lighting.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const CS = CHUNK_SIZE, PLANE = CS * CS, VOLUME = PLANE * WORLD_HEIGHT;
 const at = (x, y, z) => x + z * CS + y * PLANE;
@@ -236,7 +236,7 @@ test('partículas e criaturas recebem a mesma amostra RGB do mundo', () => {
 });
 
 test('o jogo usa a API canônica e mantém no máximo uma PointLight', () => {
-    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const source = readCoreSource();
     assert.match(source, /readRgbLightCell\(chunk,i,voxelLightCell\)/);
     assert.match(source, /syncChunkRgbLighting\(part\)/);
     assert.match(source, /getBlockLightEmission\(type/);

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { findFreeTouchRect, overlappingTouchPieces, touchMoveAllowed, touchOverlapArea } from '../world-touch-collision.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const rect = (left, top, width, height) => ({ left, top, right: left + width, bottom: top + height });
 const bounds = { left: 6, top: 6, right: 794, bottom: 394 };
@@ -50,7 +51,7 @@ test('reorganização em sequência evita sobreposição após giro quando há e
 });
 
 test('integração protege posição salva, área segura e mostra aviso ao bloquear', () => {
-    const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const game = readCoreSource();
     const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
     const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
     const solve = game.slice(game.indexOf('function resolveTouchPositions()'), game.indexOf('function applyTouchPositions()'));

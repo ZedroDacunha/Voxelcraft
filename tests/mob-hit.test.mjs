@@ -17,6 +17,7 @@ import {
 import { KNOCK_TIME, knockSpeedFor } from '../world-creature-base.js';
 import { createBreakParticleSystem } from '../world-break-particles.js';
 import { resolveItem } from '../world-chat-commands.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 import {
     SHEEP_BODY_OFFSET,
     SHEEP_HEALTH,
@@ -303,7 +304,7 @@ test('as lascas do golpe usam a cor do bicho e um punhado pequeno', () => {
 // ------------------------------------------------ a ligação no jogo
 
 test('o jogo bate nos dois bichos com som, lascas e o item da morte', () => {
-    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const source = readCoreSource();
     // A morte da ovelha põe os itens no chão; a fiação do onDeath vive na entidade.
     const sheep = readFileSync(new URL('../src/entities/sheep-entity.js', import.meta.url), 'utf8');
 

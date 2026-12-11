@@ -5,6 +5,7 @@ import { createInventoryTouchGesture, INVENTORY_HOLD_MS, INVENTORY_TOUCH_SLOP } 
 import { invLeftClick, invRightClick, invTouchRightClick } from '../src/inventory/inventory-logic.js';
 import { Inventory } from '../src/inventory/inventory-model.js';
 import { ID, ITEMS } from '../world-catalog.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 function fixture(activate = () => {}) {
     let sequence = 0;
@@ -95,7 +96,7 @@ test('segurar sobre item incompatível não troca pilhas; mouse continua trocand
 });
 
 test('fiação protege o mouse, o cursor e os itens ao sair', () => {
-    const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const game = readCoreSource();
     const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
     const css = readFileSync(new URL('../inventory.css', import.meta.url), 'utf8');
     assert.match(game, /event\.pointerType !== 'touch' \|\| !inventoryOpen/);

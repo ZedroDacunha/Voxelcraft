@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createTouchImmersive, isPortraitViewport } from '../world-touch-immersive.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 function setup({ hasFullscreen = true, existing = false, reject = false, standalone = false } = {}) {
     const calls = [];
@@ -84,7 +85,7 @@ test('aviso de orientação só é necessário em retrato', () => {
 });
 
 test('integração preserva mouse, oferece orientação e aplica viewport seguro', () => {
-    const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const game = readCoreSource();
     const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
     assert.match(game, /function beginTouchPlay\(\)[\s\S]*?touchImmersive\.enter\(\)/);
     assert.match(game, /Gire o celular para jogar na horizontal/);

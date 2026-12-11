@@ -8,10 +8,11 @@ import path from 'node:path';
 
 import { DEFAULT_GAME_SETTINGS, GAME_SETTING_FIELDS } from '../world-game-settings.js';
 import { EFFECTS_OPTION_CONTROLS, OPTION_SCREENS } from '../world-options-view.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const root = file => path.join(import.meta.dirname, '..', file);
 const html = readFileSync(root('index.html'), 'utf8');
-const game = readFileSync(root('src/core/game.js'), 'utf8');
+const game = readCoreSource();
 
 const KEYS = ['particles', 'clouds', 'leaves', 'cameraBob', 'hurtFlash'];
 

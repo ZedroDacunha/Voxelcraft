@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { compactTouchHotbar } from '../world-touch-hotbar.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const rect = (left, right) => ({ left, right });
 test('paisagem comum: hotbar reduzida, central e livre dos controles', () => {
@@ -29,7 +30,7 @@ test('sem espaço útil, em retrato ou controles no centro mantém HUD elevado',
 
 test('HUD compacto só muda o modo de toque e conserva área segura', () => {
     const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
-    const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const game = readCoreSource();
     assert.match(css, /body\.touch-mode\.touch-hud-compact #hud-bottom \{[^}]*--hud-slot-size: var\(--touch-hud-slot, 38px\)/);
     assert.match(css, /body\.touch-mode\.touch-hud-compact #hud-bottom \{[^}]*bottom: calc\(10px \+ env\(safe-area-inset-bottom, 0px\)\)/);
     assert.match(css, /body\.touch-mode\.touch-hud-compact #hud-bottom \{[^}]*--stat-size:/);
