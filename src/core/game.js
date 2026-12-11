@@ -57,6 +57,10 @@ import { createWorldSaveIndicator } from '../../world-save-indicator.js';
 
 import { createWorldRain, readRainCeiling } from '../world/world-rain.js';
 import { createStormLightningSystem } from '../world/world-storm.js';
+import {
+    armStormReaction, consumeStormReaction, createStormReaction,
+} from '../world/world-storm-reaction.js';
+import { createThunderQueue, thunderProfileFor } from '../world/world-thunder.js';
 import { createWorldClouds } from '../../world-clouds.js';
 import { createWorldSkySystem } from '../../world-sky.js';
 
@@ -210,6 +214,32 @@ const currentStorm = () => (typeof world !== 'undefined' && world ? world.storm 
 function stormComfort() {
     return GAME_SETTINGS.lightningFlash === 'suave' ? 0.5 : 1;
 }
+
+/**
+ * O jogador está sob teto neste instante?
+ *
+ * Reaproveita o mapa de teto da chuva ([[world-rain.js]] › `ceilings`), que já
+ * acompanha a posição e é invalidado por edições de bloco. Assim "abrigado" tem
+ * um significado só no projeto: o mesmo que abafa a chuva abafa o trovão.
+ */
+function rainShelteredForThunder() {
+    if (!world?.rain || !worldRunning || dead) return false;
+    const eye = camera.position;
+    world.rain.ceilings.center(eye.x, eye.z);
+    // O teto precisa estar **acima** da cabeça; dentro de uma caverna o valor é
+    // +Infinity e o teste responde "abrigado", como na chuva.
+    return world.rain.ceilings.get(Math.floor(eye.x), Math.floor(eye.z)) > eye.y;
+}
+
+// Fila dos trovões agendados ([[world-thunder.js]]). Vive no módulo porque
+// `updateSky` e o laço do jogo leem o mesmo relógio; o `game.js` é quem bombeia.
+let thunderQueue = null;
+function setThunderQueue(queue) { thunderQueue = queue; }
+
+// Relógio do trovão: segundos acumulados de jogo. Não usa `performance.now()`
+// porque o trovão é agendado em tempo de **jogo** — pausar não pode adiantar o
+// som, e um quadro longo não pode fazê-lo pular.
+let thunderClock = 0;
 // O `game-state.js` monta a geometria dos drops (`getItemGeometry`) e dos itens
 // na mão (`refreshHeldItem`) com estes dois construtores. Eles moram no estado
 // — que é importado pelos outros módulos — por isso entram por setter, e não
@@ -1005,6 +1035,11 @@ async function init() {
     const stormSystem = createStormLightningSystem({ seed: SEED, comfort: stormComfort() });
     setStormLightning(stormSystem);
     world.storm = stormSystem;
+    // Fila do trovão ([[world-thunder.js]]) e a reação da fauna. O relâmpago
+    // cai **agora** e o som chega depois; a fauna reage ao impacto, não ao som
+    // — é o que dá a sensação de que o raio caiu "ali".
+    setThunderQueue(createThunderQueue());
+    world.stormReaction = createStormReaction();
     setFallingLeaves(createFallingLeaves({
         THREE, scene,
         // getBlock trata chunk ausente como ar; partículas não podem atravessá-lo.
@@ -1819,6 +1854,7 @@ function animate() {
         // aparece ao anoitecer / vai embora ao amanhecer.
         mobFramePlayer.pos=player.pos;mobFramePlayer.vel=player.vel;mobFramePlayer.crouching=isCrouching;
         mofimFrame.night=1-worldSky.day;
+        mofimFrame.storm=world.stormReaction;
         creatureSystem.update(dt,mobFramePlayer,true,mofimFrame);
         // A ovelha é o contrário: de dia ela está no pasto (`worldSky.day` perto
         // de 1). Mansa, mas desconfiada: o jogador chegando rápido (e não
@@ -1827,7 +1863,16 @@ function animate() {
         beginAiSensorFrame(Math.floor(now));
         sheepFrame.rainIntensity=world.rain?.weather.intensity??0;
         sheepFrame.zombies=zombiePopulation?.entities??null;
+        sheepFrame.storm=world.stormReaction;
         sheepSystem.update(dt,mobFramePlayer,true,sheepFrame);
+        // Zumbi: não foge, investiga. O trovão entra como um som mais longo que
+        // os outros (`storm` na tabela de raios), então alcança mais longe — e
+        // o `alertZombieBySound` já respeita sol, alvo visto e recarga, que é o
+        // "protegido do sol / sem alvo prioritário" do pedido.
+        if (world.stormReaction?.active) {
+            alertZombieBySound(zombiePopulation, world.stormReaction.boltX, player.pos.y,
+                world.stormReaction.boltZ, 'storm');
+        }
         if (zombiePopulation) {
             // A visão, a mira e o passo de cada zumbi concentram-se em
             // src/entities/zombie-entity.js (updateZombiePopulation).
@@ -1842,6 +1887,9 @@ function animate() {
             zombieFrame.sheep=sheepSystem.entities;
             updateZombiePopulation(zombieFrame,dt,worldSky.day,spawnZombies);
         }
+        // Os três já viram o impacto neste quadro: reação consumida, e o
+        // próximo relâmpago arma uma nova.
+        if (world.stormReaction) consumeStormReaction(world.stormReaction);
         updateCreatureLightsFromVoxels();
         updateContactShadows();
         updateSurvival(dt);
@@ -1870,6 +1918,22 @@ function animate() {
     }
     world.water.update(world, dt, now);
 
+    // Trovões que venceram neste quadro. O relógio do trovão anda mesmo com o
+    // jogo rodando (não com o menu aberto): um trovão agendado antes da pausa
+    // toca quando o jogador volta, não três segundos depois de ele voltar.
+    if (thunderQueue && worldRunning && !dead && !document.hidden) {
+        const due = thunderQueue.advance(thunderClock);
+        for (let i = 0; i < due; i++) {
+            const entry = thunderQueue.ready(i);
+            audio.playThunder({
+                distance: entry.distance,
+                intensity: entry.intensity,
+                sheltered: entry.sheltered,
+                seed: Math.round(entry.at * 1000) + entry.distance,
+            });
+        }
+        thunderQueue.consume(due);
+    }
     if (worldRunning || inventoryOpen) {
         updateWorldClock(dt);
         if (!document.hidden) {
@@ -1878,6 +1942,38 @@ function animate() {
             // de jogo e o clarão dura um quarto de segundo — um quadro perdido
             // apareceria como um pisca cortado.
             currentStorm()?.update(dt, world.rain.weather.stormIntensity);
+            // Relâmpago novo -> agenda o trovão e arma a reação da fauna. O
+            // `sheltered` é resolvido **agora**, no instante do clarão: é o
+            // abrigo de quem ouve quando o som chega ao mundo, não o de três
+            // segundos depois.
+            thunderClock += dt;
+            const storm = currentStorm();
+            // Céu limpo zera a fila: um trovão agendado para daqui a 3 s não
+            // pode tocar depois de `/clima limpo` (pareceria bug, e é).
+            if (thunderQueue && world.rain.weather.stormIntensity === 0) thunderQueue.clear();
+            // `pendingTriggers` antes do `consume`: o quadro sem relâmpago não
+            // cria nem o array vazio da fila.
+            if (storm && storm.pendingTriggers > 0) {
+                const novos = storm.consumeTriggeredLightnings();
+                for (let i = 0; i < novos.length; i++) {
+                    const trigger = novos[i];
+                    const profile = thunderProfileFor(trigger.distance, {
+                        sheltered: rainShelteredForThunder(),
+                        intensity: trigger.intensity,
+                    });
+                    thunderQueue?.schedule(thunderClock, trigger.distance, trigger.intensity, profile);
+                    // A fauna reage ao impacto. O azimute é o do céu, então o
+                    // ponto no chão é o do raio projetado na direção dele.
+                    const reaction = world.stormReaction;
+                    if (reaction) {
+                        armStormReaction(reaction, {
+                            boltX: player.pos.x + Math.cos(trigger.azimuth) * trigger.distance,
+                            boltZ: player.pos.z + Math.sin(trigger.azimuth) * trigger.distance,
+                            at: now,
+                        });
+                    }
+                }
+            }
         }
         updateFurnaces(dt);
         world.furnaceSmoke.update(dt, GAME_SETTINGS.particles === 'off' ? NO_FURNACES : furnaces, world, player.pos);

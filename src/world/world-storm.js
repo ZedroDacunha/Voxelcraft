@@ -277,14 +277,26 @@ export function createStormLightningSystem({ seed = 1, comfort = 1 } = {}) {
         return flash;
     }
 
+    // Array devolvido quando não há raio nenhum. Sem isto, `splice(0, 0)` cria um
+    // `[]` novo a **cada quadro** do laço de render — e são ~8 relâmpagos por
+    // tempestade contra 60 quadros por segundo. Um raio de verdade (raro) pode
+    // alocar o seu array; o quadro silencioso, não.
+    const NENHUM_DISPARO = Object.freeze([]);
+
     /** Tira da fila os raios novos; a 1.2 usa a distância para o atraso do som. */
     function consumeTriggeredLightnings() {
+        if (triggers.length === 0) return NENHUM_DISPARO;
         return triggers.splice(0, triggers.length);
     }
 
     return {
         update,
         consumeTriggeredLightnings,
+        /**
+         * Quantos raios estão na fila. O laço do jogo consulta isto antes de
+         * drenar, para o quadro sem relâmpago não chamar nem o `splice`.
+         */
+        get pendingTriggers() { return triggers.length; },
         /** Conforto visual (0..1): 1 normal, menor suaviza o pico. */
         setComfort(value) { comfortScale = clamp01(value); },
         /** Fim de tempestade à força (comando `/clima limpo`, por exemplo). */

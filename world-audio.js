@@ -12,6 +12,20 @@
 import {
     CAVE_ECHO_DELAY_SECONDS, caveEchoDelay, caveEchoGain,
 } from './world-ambient-sounds.js';
+import { mulberry32 } from './world-math.js';
+import { thunderProfileFor } from './src/world/world-thunder.js';
+
+// Trovão: pico base e as janelas de tempo das camadas. Ficam exportados porque
+// o teste do áudio os usa para conferir a forma do envelope sem ouvir.
+export const THUNDER_PEAK = 0.62;
+/** Duração do buffer de ruído reaproveitado (segundos). */
+export const NOISE_BUFFER_SECONDS = 0.5;
+// Estrondo: ataque rápido (o trovão não "entra" devagar) e cauda longa.
+export const THUNDER_RUMBLE = Object.freeze({
+    delay: 0.01, attack: 0.06, min: 1.8, max: 4.2, q: 0.8,
+});
+// Atrasos das reflexões: 180–680 ms, cada uma mais grave que a anterior.
+export const THUNDER_ECHO_DELAYS = Object.freeze([0.18, 0.39, 0.68]);
 
 export const SOUND_RECIPES = Object.freeze({
     // clique seco, curto, um pouco mais grave no fim
@@ -462,7 +476,7 @@ export function createAudioSystem({
         let buffer = noiseCache.get(context);
         if (buffer && buffer.length) return buffer;
         const sampleRate = context.sampleRate ?? 44100;
-        const length = Math.max(1, Math.floor(sampleRate * 0.5));
+        const length = Math.max(1, Math.floor(sampleRate * NOISE_BUFFER_SECONDS));
         buffer = context.createBuffer(1, length, sampleRate);
         const data = buffer.getChannelData(0);
         for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
@@ -909,6 +923,174 @@ export function createAudioSystem({
         return true;
     }
 
+    // --- Trovão procedural -------------------------------------------------
+    //
+    // Três camadas, como o ouvido as separa:
+    //
+    // 1. **Estalo** — transiente seco de 60–110 ms, ruído em faixa média-alta
+    //    com ataque quase instantâneo. Só existe em raio próximo
+    //    (`THUNDER_CRACK_RANGE`); longe, o agudo se perde antes de chegar.
+    // 2. **Estrondo** — ruído marrom (grave, integrado) por *lowpass* que cai
+    //    de frequência ao longo de 1,8–4,2 s, com ataque rápido e decaimento
+    //    longo. A queda de corte é o que faz soar como "descarga rolando" em
+    //    vez de um sopro estático.
+    // 3. **Ecos** — 2–3 reflexões mais graves e mais fracas, escalonadas de
+    //    180 a 680 ms, cada uma com corte próprio. É o relevo devolvendo o som.
+    //
+    // Variação orgânica: cada trovão sorteia duração, corte e tom, então dois
+    // raios seguidos nunca soam iguais. A semente entra por parâmetro para o
+    // teste reproduzir o mesmo trovão.
+    //
+    // Ganho: o pico é escalado por `THUNDER_PEAK` (0,62 — quase 4 dB de folga)
+    // e o barramento tem um compressor leve, para a soma das três camadas de dois
+    // raios em sequência não clipar o master.
+    function playThunder({ distance = 100, intensity = 1, sheltered = false, seed = 1, gainScale = 1 } = {}) {
+        const context = ensureContext();
+        if (!context || !state.master) return false;
+        if (effectiveVolume() <= 0) return false;
+        const profile = thunderProfileFor(distance, { sheltered, intensity });
+        if (profile.gain <= 0) return false;
+        const random = mulberry32((seed | 0) ^ 0x7a1d);
+        const when = (context.currentTime ?? 0) + 0.01;
+        const bus = state.thunderBus ?? (state.thunderBus = createThunderBus(context));
+        const output = bus ?? state.master;
+        const volume = effectiveVolume();
+        const peak = Math.max(0.0001, profile.gain * THUNDER_PEAK * gainScale * volume);
+
+        // 1. Estalo: só perto. Filtro em banda (passa-alta + passa-baixa) para
+        //    não competir com o corpo grave do estrondo.
+        if (profile.crack > 0.001) {
+            playThunderLayer(context, output, noiseBufferFor(context), {
+                when: when + 0.004,
+                duration: 0.055 + random() * 0.055,
+                attack: 0.004,
+                peak: peak * profile.crack,
+                cut: Math.min(12000, 2600 + profile.cutoff * 1.4),
+                cutTo: Math.max(700, profile.cutoff * 0.5),
+                highpass: 320,
+                q: 0.7,
+            });
+        }
+
+        // 2. Estrondo: o corpo. Duração e tom variam por trovão; a queda do
+        //    corte segue a distância (longe já chega abafado).
+        const rumble = THUNDER_RUMBLE;
+        const duration = rumble.min + random() * (rumble.max - rumble.min);
+        const start = when + rumble.delay + random() * 0.02;
+        playThunderLayer(context, output, noiseBufferFor(context), {
+            when: start,
+            duration,
+            attack: rumble.attack,
+            peak,
+            // O corte inicial é o da distância (o que a atmosfera deixou passar)
+            // e o final desce mais: o estrondo "afunda" enquanto rola.
+            cut: Math.max(90, profile.cutoff * (0.9 + random() * 0.2)),
+            cutTo: Math.max(60, profile.cutoff * (0.28 + random() * 0.12)),
+            highpass: 22,
+            q: rumble.q,
+            // Modulação lenta de amplitude: um LFO de ~3 Hz dá a irregularidade
+            // do ribombar sem precisar de segunda fonte de ruído.
+            wobble: 0.10 + random() * 0.10,
+        });
+
+        // 3. Ecos: 2–3 reflexões escalonadas, cada uma mais fraca e mais grave.
+        const echoes = 2 + (random() < 0.45 ? 1 : 0);
+        for (let i = 0; i < echoes; i++) {
+            const delay = THUNDER_ECHO_DELAYS[i] + random() * 0.06;
+            playThunderLayer(context, output, noiseBufferFor(context), {
+                when: start + delay,
+                duration: Math.min(1.9, duration * (0.52 - i * 0.09)),
+                attack: 0.05 + random() * 0.03,
+                peak: peak * (0.30 - i * 0.075) * (0.85 + random() * 0.3),
+                cut: Math.max(80, profile.cutoff * (0.42 - i * 0.08)),
+                cutTo: Math.max(55, profile.cutoff * (0.16 - i * 0.03)),
+                highpass: 30,
+                q: 0.5,
+                wobble: 0.06,
+            });
+        }
+        state.thunderCount = (state.thunderCount ?? 0) + 1;
+        return profile;
+    }
+
+    /**
+     * Barramento do trovão: um compressor leve antes do master.
+     *
+     * Dois raios seguidos somam pico; o compressor comprime ~6 dB no total em
+     * vez de deixar clipar. Criado uma vez e reaproveitado — nada de nó por
+     * trovão.
+     */
+    function createThunderBus(context) {
+        if (typeof context.createDynamicsCompressor !== 'function') return null;
+        const compressor = context.createDynamicsCompressor();
+        compressor.threshold.value = -14;
+        compressor.knee.value = 12;
+        compressor.ratio.value = 3.5;
+        compressor.attack.value = 0.006;
+        compressor.release.value = 0.28;
+        compressor.connect(state.master);
+        state.thunderCompressor = compressor;
+        return compressor;
+    }
+
+    /**
+     * Uma camada de ruído filtrado do trovão.
+     *
+     * O envelope é ataque linear + decaimento exponencial. A "modulação
+     * orgânica" é um LFO de amplitude aplicado no mesmo ganho (sem nó extra):
+     * a cada 1/6 s o envelope é reescrito com ±wobble, o que quebra a
+     * monotonia do decaimento puro sem custar outro oscilador.
+     */
+    function playThunderLayer(context, output, buffer, {
+        when, duration, attack, peak, cut, cutTo, highpass = 30, q = 0.7, wobble = 0,
+    }) {
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        // O buffer de ruído tem NOISE_BUFFER_SECONDS: o estrondo é mais longo
+        // que isso, então ele toca em laço. A duração vem da constante (e não de
+        // `buffer.duration`) porque o buffer pode ser um stub de teste; quem
+        // manda no laço é o tempo que a camada precisa durar.
+        source.loop = duration > NOISE_BUFFER_SECONDS * 0.95;
+        const filter = context.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(Math.max(60, cut), when);
+        if (cutTo) {
+            filter.frequency.exponentialRampToValueAtTime(Math.max(40, cutTo), when + duration);
+        }
+        filter.Q?.setValueAtTime?.(q, when);
+        // O passa-alta tira o "vento" grave demais que só rouba headroom.
+        let node = source;
+        if (highpass > 30) {
+            const high = context.createBiquadFilter();
+            high.type = 'highpass';
+            high.frequency.setValueAtTime(highpass, when);
+            source.connect(high);
+            node = high;
+        }
+        node.connect(filter);
+        const gain = context.createGain();
+        gain.gain.setValueAtTime(0.0001, when);
+        gain.gain.linearRampToValueAtTime(peak, when + attack);
+        if (wobble > 0) {
+            // Envelope com ondulação: pontos a cada ~1/6 s, cada um um pouco
+            // acima ou abaixo da curva ideal.
+            const steps = Math.max(3, Math.floor(duration / 0.16));
+            for (let i = 1; i <= steps; i++) {
+                const t = when + attack + (duration - attack) * (i / steps);
+                const base = peak * Math.exp(-3.1 * (i / steps));
+                const value = Math.max(0.0001, base * (1 + (Math.random() * 2 - 1) * wobble));
+                gain.gain.linearRampToValueAtTime(value, t);
+            }
+            gain.gain.setValueAtTime(0.0001, when + duration);
+        } else {
+            gain.gain.exponentialRampToValueAtTime(0.0001, when + duration);
+        }
+        filter.connect(gain);
+        gain.connect(output);
+        source.start(when);
+        source.stop(when + duration + 0.05);
+    }
+
     function clampPanorama(value) {
         const p = Number(value);
         return Number.isFinite(p) ? Math.min(1, Math.max(-1, p)) : 0;
@@ -953,6 +1135,9 @@ export function createAudioSystem({
         // evita que elas sobrevivam ao próximo `ensureContext`.
         state.echoSend=state.echoDelay=state.echoFilter=state.echoGain=null;
         state.echoLevel=0;
+        // O barramento do trovão morre junto com o contexto; soltar a
+        // referência evita que ele sobreviva ao próximo `ensureContext`.
+        state.thunderBus=null;state.thunderCompressor=null;
         assets.clear();
         pending.clear();
     }
@@ -970,6 +1155,9 @@ export function createAudioSystem({
         setCaveEcho,
         playDrip,
         setRainLevel,
+        playThunder,
+        /** Quantos trovões já tocaram (só inspeção/teste). */
+        get thunderCount() { return state.thunderCount ?? 0; },
         setSuffocating,
         stopAmbient,
         setMuted,

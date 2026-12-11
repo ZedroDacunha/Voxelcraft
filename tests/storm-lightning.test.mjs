@@ -353,6 +353,25 @@ test('o raio é determinístico e cabe no buffer do céu', () => {
     );
 });
 
+test('o quadro sem raio não aloca a fila de disparos', () => {
+    // O laço de render chama isto 60 vezes por segundo, mas há ~8 relâmpagos
+    // por tempestade: se `consume` criasse um `[]` novo a cada chamada, seriam
+    // milhares de arrays por tempestade para nada. O teste exige a **mesma**
+    // instância vazia enquanto não há raio.
+    const system = createStormLightningSystem({ seed: 21 });
+    assert.equal(system.pendingTriggers, 0);
+    const vazio1 = system.consumeTriggeredLightnings();
+    const vazio2 = system.consumeTriggeredLightnings();
+    assert.equal(vazio1, vazio2, 'o vazio é reaproveitado, não um array novo por quadro');
+    assert.equal(vazio1.length, 0);
+    // Quando há raio, a drenagem devolve o conteúdo e a fila conta zero.
+    for (let i = 0; i < 60 * 25 && system.pendingTriggers === 0; i++) system.update(FRAME, 1);
+    assert.ok(system.pendingTriggers > 0, 'houve relâmpago na janela');
+    const disparos = system.consumeTriggeredLightnings();
+    assert.ok(disparos.length > 0);
+    assert.equal(system.pendingTriggers, 0, 'depois de drenar, a fila está vazia');
+});
+
 test('a fila de disparos é drenada uma vez por relâmpago', () => {
     const system = createStormLightningSystem({ seed: 15 });
     for (let i = 0; i < 60 * 25; i++) system.update(FRAME, 1);
