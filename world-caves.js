@@ -3,6 +3,12 @@ import { hash2, hash3, Noise3D } from './world-math.js';
 
 export const CHAMBER_CELL_XZ = 24;
 export const CHAMBER_CELL_Y = 16;
+// Camada de pedra preservada entre o topo do terreno e o teto escavável.
+// Cinco voxels mantêm a superfície intacta mesmo onde a caverna é larga e
+// impedem que a escavação apareça como buraco na relva. A entrada natural
+// afrouxa para um voxel porque é justamente ali que a caverna encontra o ar.
+export const CAVE_ROOF_DEPTH = 5;
+export const CAVE_ENTRANCE_ROOF_DEPTH = 1;
 // Halo real através das fronteiras de chunk: o BFS avalia um volume estendido
 // de (CHUNK_SIZE + 2*HALO) em X/Z, preenchido com a mesma função determinística
 // pura da escavação. A divisa 0/15 do chunk nunca ancora por si só — só a borda
@@ -70,6 +76,21 @@ export class CaveGenerator {
 }
 
 /**
+ * Decisão pura de "aqui nasce uma boca de caverna".
+ *
+ * Entrada só em encosta seca: acima do nível do mar, fora do leito de rio ou
+ * lago e com queda real no relevo em pelo menos um lado. O hash de célula de
+ * 12 × 12 voxels mantém as bocas esparsas em vez de picotar a encosta inteira.
+ * Vive em função única porque o carve e a poda precisam concordar sobre onde
+ * o teto pode abrir — duas cópias divergiriam com o tempo.
+ */
+export function isCaveEntrance({ wx, wz, surface, waterTop, river, surfaceDrop, seed, WATER_LEVEL }) {
+    return surface > WATER_LEVEL + 1 && waterTop <= surface
+        && river < 0.42 && surfaceDrop >= 4
+        && hash2(Math.floor(wx / 12), Math.floor(wz / 12), seed + 19001) < 0.18;
+}
+
+/**
  * Escava depois do terreno/minérios e antes da vegetação.
  *
  * Ordem do pipeline: terreno + veios de minério -> escavação (com a proteção de
@@ -95,11 +116,11 @@ export function carveCavesForChunk(chunk, terrain, heights = null, waterTops = n
             const north = terrain.heightAt(wx, wz - 1);
             const south = terrain.heightAt(wx, wz + 1);
             const surfaceDrop = Math.max(surface - west, surface - east, surface - north, surface - south);
-            // A entrada fica em encosta seca, nunca no leito de rios ou lagos.
-            const entrance = surface > WATER_LEVEL + 1 && waterTop <= surface
-                && river < 0.42 && surfaceDrop >= 4
-                && hash2(Math.floor(wx / 12), Math.floor(wz / 12), caves.seed + 19001) < 0.18;
-            const maxY = Math.min(WORLD_HEIGHT - 1, surface - (entrance ? 1 : 4));
+            const entrance = isCaveEntrance({
+                wx, wz, surface, waterTop, river, surfaceDrop,
+                seed: caves.seed, WATER_LEVEL,
+            });
+            const maxY = Math.min(WORLD_HEIGHT - 1, surface - (entrance ? CAVE_ENTRANCE_ROOF_DEPTH : CAVE_ROOF_DEPTH));
             for (let y = 3; y <= maxY; y++) {
                 const i = lx + lz * CHUNK_SIZE + y * CHUNK_SIZE * CHUNK_SIZE;
                 if (chunk.data[i] !== ID.STONE) continue;
@@ -215,11 +236,12 @@ export function fillCaveHaloColumn(ex, ez, chunk, terrain) {
         if (hasBase && river > 0.72) {
             waterTop = Math.max(WATER_LEVEL, Math.floor(terrain.baseHeightAt(wx, wz)) - 2);
         }
-        entrance = surface > WATER_LEVEL + 1 && waterTop <= surface
-            && river < 0.42 && surfaceDrop >= 4
-            && hash2(Math.floor(wx / 12), Math.floor(wz / 12), caves.seed + 19001) < 0.18;
+        entrance = isCaveEntrance({
+            wx, wz, surface, waterTop, river, surfaceDrop,
+            seed: caves.seed, WATER_LEVEL,
+        });
     }
-    const maxY = Math.min(WORLD_HEIGHT - 1, surface - (entrance ? 1 : 4));
+    const maxY = Math.min(WORLD_HEIGHT - 1, surface - (entrance ? CAVE_ENTRANCE_ROOF_DEPTH : CAVE_ROOF_DEPTH));
     // Margens e desertos têm areia/cascalho no topo: a camada de pedra logo
     // abaixo fica protegida, exatamente como no chunk real.
     let protectedCeiling = surface <= WATER_LEVEL + 1;
@@ -232,7 +254,7 @@ export function fillCaveHaloColumn(ex, ez, chunk, terrain) {
         if (y > surface) { halo[index] = 0; continue; }
         // Grama/terra/areia/cascalho do topo são material estrutural.
         if (y > maxY) { halo[index] = 1; continue; }
-        if (protectedCeiling && y >= surface - 4) { halo[index] = 1; continue; }
+        if (protectedCeiling && y >= surface - CAVE_ROOF_DEPTH) { halo[index] = 1; continue; }
         const depth = surface - y;
         const nearMouth = entrance && depth <= surfaceDrop + 2;
         halo[index] = caves.shouldCarve(wx, y, wz, nearMouth, depth) ? 0 : 1;

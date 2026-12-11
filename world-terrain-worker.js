@@ -19,7 +19,7 @@ import {
     CAVE_CELL_ROCK,
     CAVE_CELL_STRUCTURAL,
 } from './world-caves.js';
-import { CHAMBER_CELL_XZ, CHAMBER_CELL_Y } from './world-caves.js';
+import { CAVE_ENTRANCE_ROOF_DEPTH, CAVE_ROOF_DEPTH, CHAMBER_CELL_XZ, CHAMBER_CELL_Y, isCaveEntrance } from './world-caves.js';
 import {
     CAVE_FEATURE_RULES,
     GLOW_MUSHROOM_VARIANTS,
@@ -60,6 +60,8 @@ export function createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CO
         `const COAL_VEIN_CONFIG = ${JSON.stringify(COAL_VEIN_CONFIG)};`,
         `const CHAMBER_CELL_XZ = ${CHAMBER_CELL_XZ};`,
         `const CHAMBER_CELL_Y = ${CHAMBER_CELL_Y};`,
+        `const CAVE_ROOF_DEPTH = ${CAVE_ROOF_DEPTH};`,
+        `const CAVE_ENTRANCE_ROOF_DEPTH = ${CAVE_ENTRANCE_ROOF_DEPTH};`,
         `const HALO = ${HALO};`,
         `const MIN_ANCHORED_COMPONENT_SIZE = ${MIN_ANCHORED_COMPONENT_SIZE};`,
         `const MAX_PRUNE_PASSES = ${MAX_PRUNE_PASSES};`,
@@ -83,6 +85,7 @@ export function createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CO
         Noise3D.toString(),
         CaveGenerator.toString(),
         pruneUnsupportedCaveOres.toString(),
+        isCaveEntrance.toString(),
         isCavePruneRock.toString(),
         isCavePruneWater.toString(),
         fillCaveHaloColumn.toString(),
