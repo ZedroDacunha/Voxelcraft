@@ -61,6 +61,9 @@ import {
     armStormReaction, consumeStormReaction, createStormReaction,
 } from '../world/world-storm-reaction.js';
 import { createThunderQueue, thunderProfileFor } from '../world/world-thunder.js';
+import {
+    advanceThunderShake, armThunderShake, createThunderShake, resetThunderShake, thunderShakeVisible,
+} from '../world/world-thunder-shake.js';
 import { createWorldClouds } from '../../world-clouds.js';
 import { createWorldSkySystem } from '../../world-sky.js';
 
@@ -240,6 +243,29 @@ function setThunderQueue(queue) { thunderQueue = queue; }
 // porque o trovão é agendado em tempo de **jogo** — pausar não pode adiantar o
 // som, e um quadro longo não pode fazê-lo pular.
 let thunderClock = 0;
+
+// Micro-tremor de câmera do trovão ([[world-thunder-shake.js]]). Uma instância
+// pré-alocada, como o jolt de dano: o laço de render só lê `pitch`/`roll` e
+// nunca cria nada. Puramente visual — a posição do jogador, a mira do raycast e
+// o olhar por mouse/toque não sabem que ele existe.
+const thunderShake = createThunderShake();
+// Distância do último raio que ainda não armaram o tremor (ver o laço abaixo).
+let thunderShakePending = -1;
+
+/**
+ * Cancela tudo que o trovão deixou agendado: a fila de som e o tremor.
+ *
+ * Chamado ao sair do mundo, trocar de save, morrer e ao respawnar. Sair do mundo
+ * recarrega a página hoje, mas limpar aqui é o que garante o contrato se esse
+ * caminho mudar — e o respawn **não** recarrega, então é ele que importa no dia
+ * a dia: um trovão agendado não pode ribombar depois de o jogador já ter voltado
+ * à vida, e a câmera não pode continuar tremendo.
+ */
+function clearThunderSchedule() {
+    thunderQueue?.clear();
+    thunderShakePending = -1;
+    resetThunderShake(thunderShake);
+}
 // O `game-state.js` monta a geometria dos drops (`getItemGeometry`) e dos itens
 // na mão (`refreshHeldItem`) com estes dois construtores. Eles moram no estado
 // — que é importado pelos outros módulos — por isso entram por setter, e não
@@ -1245,7 +1271,7 @@ async function init() {
     const btnWorlds = document.getElementById('btn-worlds');
     if (onlineGuest) btnWorlds.textContent = 'Sair da partida online';
     btnWorlds.addEventListener('click', async () => {
-        if (onlineGuest) { clearSuffocationFeedback();online.leave(); location.reload(); return; }
+        if (onlineGuest) { clearSuffocationFeedback();clearThunderSchedule();online.leave(); location.reload(); return; }
         btnWorlds.disabled = true;
         btnWorlds.textContent = 'Salvando mundo...';
         const saved = await saveManager.flushAndRelease(false);
@@ -1255,6 +1281,11 @@ async function init() {
             );
             if (leaveWithoutSaving) {
                 await saveManager.release();
+                // Cancela som e tremor antes de soltar o controle de toque: a
+                // sequência `release() -> clearSuffocationFeedback() -> reload()`
+                // é um invariante que o teste de imersão garante (soltar a tela
+                // cheia antes de recarregar), e nada deve entrar no meio dela.
+                clearThunderSchedule();
                 await touchImmersive.release();
                 clearSuffocationFeedback();
                 location.reload();
@@ -1264,6 +1295,7 @@ async function init() {
             btnWorlds.textContent = 'Voltar à seleção de mundos';
             return;
         }
+        clearThunderSchedule();
         await touchImmersive.release();
         clearSuffocationFeedback();
         location.reload();
@@ -1331,6 +1363,7 @@ async function init() {
     });
     document.getElementById('btn-respawn').addEventListener('click', () => {
         clearSuffocationFeedback();
+        clearThunderSchedule();
         setDead(false);
         deathEl.style.display = 'none';
         syncPauseMenu();
@@ -1972,6 +2005,12 @@ function animate() {
                             at: now,
                         });
                     }
+                    // Tremor: o chão sacode **no clarão**, não quando o som chega
+                    // (que é o que o trovão já faz sozinho). Fica pendente para o
+                    // quadro seguinte, onde `document.hidden` e as configurações já
+                    // foram consultadas — armar aqui, no meio do agendamento, poderia
+                    // gastar o tremor num quadro invisível.
+                    thunderShakePending = trigger.distance;
                 }
             }
         }
@@ -2054,6 +2093,35 @@ function animate() {
         if(visualCamera!==swimCamera)swimCamera.copy(visualCamera,false);
         swimCamera.rotateX(jolt.pitch);swimCamera.rotateZ(jolt.roll);
         swimCamera.updateMatrixWorld();visualCamera=swimCamera;
+    }
+    // Micro-tremor do trovão: o mesmo caminho do jolt de dano — gira a **câmera
+    // visual** (pitch e roll), então a posição do jogador, a mira do raycast e o
+    // olhar por mouse/toque ficam intactos. Só roda com o mundo jogando: em pausa,
+    // morte ou carregamento o tremor é zerado na hora, sem esperar o envelope.
+    const shakeOn = GAME_SETTINGS.cameraBob !== 'off' && !reducedMotion.matches
+        && !pauseMenuShown && !dead && playing() && !sleep.active;
+    if (!shakeOn) {
+        // O raio que caiu com o balanço desligado não fica "na manga": quando o
+        // jogador religar a opção, o tremor não pode aparecer do nada.
+        thunderShakePending = -1;
+        // Zerar é barato (seis escritas) e garante que ao despausar não reapareça
+        // um resíduo do último quadro antes da pausa.
+        if (thunderShake.active) resetThunderShake(thunderShake);
+    } else {
+        // Raio que caiu neste quadro (agendado no bloco da tempestade, acima):
+        // arma agora, com o abrigo lido aqui — o mesmo que abafa o trovão.
+        if (thunderShakePending >= 0) {
+            armThunderShake(thunderShake, thunderShakePending, {
+                sheltered: rainShelteredForThunder(),
+            });
+            thunderShakePending = -1;
+        }
+        advanceThunderShake(thunderShake, dt);
+        if (thunderShakeVisible(thunderShake)) {
+            if(visualCamera!==swimCamera)swimCamera.copy(visualCamera,false);
+            swimCamera.rotateX(thunderShake.pitch);swimCamera.rotateZ(thunderShake.roll);
+            swimCamera.updateMatrixWorld();visualCamera=swimCamera;
+        }
     }
     if (worldRunning && !dead && !document.hidden) {
         const quality = typeof gfx.mode === 'number' ? gfx.mode : gfx.scale;

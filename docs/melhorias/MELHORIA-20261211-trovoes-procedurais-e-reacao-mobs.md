@@ -10,6 +10,8 @@ tags:
   - webaudio
   - mobs
   - ia
+  - camera
+  - acessibilidade
   - pwa
 ---
 
@@ -155,7 +157,62 @@ Nada de `new Vector3`, array ou closure dentro do `update(dt)`:
 - O `game.js` pergunta `storm.pendingTriggers > 0` antes de drenar: o quadro
   sem relâmpago não chega a chamar o `consume` (ver a lição, abaixo).
 
-### 7. PWA
+### 7. Micro-tremor de câmera em raios próximos
+
+Um raio a menos de 22 blocos sacode o chão, e a câmera sente — mas o tremor é
+**só imagem**. [[world-thunder-shake.js]] é puro: recebe distância e tempo,
+devolve dois ângulos. Não conhece `THREE`, câmera nem configurações, então a
+curva inteira é testável sem navegador.
+
+**Onde ele existe.** Curva quadrática inversa, com platô em ≤ 6 blocos e zero
+exato em 22:
+
+```text
+amount(d) = 1                              d ≤ 6
+          = (1 − (d−6)/16)²                6 < d < 22
+          = 0                              d ≥ 22
+peak(d)   = 0,25° + (0,9° − 0,25°) · amount(d)
+```
+
+O zero tem de ser **exato**: um resíduo de 0,0001° a 22 blocos seria um arrepio
+que o jogador sente sem ouvir nada que o justifique. Sob abrigo, o pico cai para
+65% (os ~35% do pedido), reaproveitando `rainShelteredForThunder()` — o mesmo
+teto que decide o abafamento do som.
+
+**A forma.** Dois regimes somados, para não haver degrau na emenda:
+
+| Regime | Duração | Forma |
+| --- | --- | --- |
+| **Tranco** | 0 – 60 ms | `cos` de 0 a π/2, positivo, apaga até zero |
+| **Vibração grave** | 60 – 400 ms | senoides lentas (5,5 e 3,7 Hz) × `exp(−9·t)` |
+
+O tranco vale 1 no instante zero — isso garante **pico no primeiro quadro**. As
+senoides começam em zero; sem o tranco, a primeira amostra seria `peak · 0` e o
+jogador veria um arrepio fraco antes do forte, que é o oposto de uma pancada.
+O `roll` alterna de sinal **por raio** (contador de módulo, não por instância):
+dois raios seguidos não sacodem para o mesmo lado.
+
+**O que ele não toca.** A rotação entra na `swimCamera` — a *câmera visual* —,
+pelo mesmo caminho que o jolt de dano: `rotateX(pitch)` e `rotateZ(roll)` antes
+de `updateMatrixWorld`. A `camera` (olhos, raycast, mira) fica intacta, a
+posição do jogador não muda um milímetro e o olhar por mouse/toque não sabe que
+o tremor existe. É a diferença entre sacudir a **imagem** e sacudir o **jogador**.
+
+**Quando não há tremor.** A condição de ligar é
+`cameraBob !== 'off' && !reducedMotion && !pauseMenuShown && !dead && playing() && !sleep.active`.
+Com a opção *Balanço da câmera* desligada o tremor **não arma** — nem residual:
+o raio que caiu com a opção desligada é descartado (`thunderShakePending = -1`),
+senão o tremor apareceria do nada quando o jogador religasse a opção. Em pausa,
+morte, carregamento ou `prefers-reduced-motion`, `resetThunderShake` zera os seis
+campos na hora, sem esperar o envelope.
+
+**Limpeza.** `clearThunderSchedule()` zera a fila de som, o raio pendente e o
+tremor de uma vez. É chamado na saída do mundo, na troca de save, na saída da
+partida online e no respawn — este último é o que importa no dia a dia: sair do
+mundo recarrega a página hoje, mas o respawn **não**, e um trovão agendado não
+pode ribombar sobre um jogador que já voltou à vida.
+
+### 8. PWA
 
 `service-worker.js` ganhou os dois módulos na casca offline e
 `CACHE_VERSION` subiu para **v71**, para um cliente com a casca v70 não ficar
@@ -177,8 +234,11 @@ importmap.
 - `src/core/game.js` — a fila, o relógio do trovão, `rainShelteredForThunder`,
   o agendamento no `consumeTriggeredLightnings`, o bombeamento no laço, o
   `clear` no clima limpo e o encaminhamento da reação aos três mobs.
-- `service-worker.js` — os dois módulos na casca, `CACHE_VERSION` v71.
+- `src/world/world-thunder-shake.js` — **novo**: a curva, o envelope de dois
+  regimes e o estado pré-alocado do tremor.
+- `service-worker.js` — os três módulos na casca, `CACHE_VERSION` v72.
 - `tests/thunder-and-mob-reaction.test.mjs` — **20 testes novos**.
+- `tests/thunder-camera-shake.test.mjs` — **17 testes novos** do tremor.
 - `src/world/world-storm.js` — `pendingTriggers` e o array vazio
   reaproveitado em `consumeTriggeredLightnings` (o `splice` por quadro).
 - `tests/storm-lightning.test.mjs` — **21º teste**: o quadro sem raio não
@@ -188,7 +248,11 @@ importmap.
 
 - `npm run stamp` → `carimbado: index.html.`
 - `npm run check` → `sintaxe: 486/486 arquivos ok`, importmap e caches em dia.
-- `npm test` → **2102/2102**, sem falhas (eram 2081).
+- `npm test` → **2119/2119**, sem falhas (eram 2081: +20 trovão/fauna,
+  +1 alocação, +17 tremor de câmera).
+- Simulação do tremor a 60 Hz: pico de 0,794° a 4 blocos, 0,516° sob abrigo,
+  0,256° a 18, **0,000° a 22 e a 40**, 24 quadros de tremor (0,4 s) e zero com
+  *Balanço da câmera* desligado.
 - Simulação de 120 s quadro a quadro: 8 relâmpagos → 8 trovoes tocados, fila
   zerada no fim, 31 fontes de áudio; atrasos de 1,04 s (65 blocos) a 3,71 s
   (232 blocos), acompanhando a distância.
@@ -222,6 +286,23 @@ nem entrar no `consume`, e um teste que exige **identidade** entre duas
 leituras vazias (`assert.equal(vazio1, vazio2)`) — verificado contra o código
 antigo, que falha como deve. Um teste que só checasse `length === 0` passaria
 com o bug.
+
+O quinto foi um **bug de design que o teste pegou antes do jogador**: a
+alternância do sentido do tranco era `shake.sign = -shake.sign`, por instância.
+Duas instâncias criadas juntas nascem com `sign: 1`, então alternam para `-1`
+juntas — e sacodem para o mesmo lado. O jogador percebe a repetição porque
+compara um trovão com o anterior, e a instância é recriada ao entrar no mundo.
+A correção é um contador de módulo (`thunderShakeStrikes`): o sentido alterna
+entre **raios**, não entre objetos. O teste usa duas instâncias novas justamente
+para não passar por acidente.
+
+Há também uma lição de sequência: ao inserir `clearThunderSchedule()` logo
+depois de `clearSuffocationFeedback()`, quebrei o invariante
+`release() → clearSuffocationFeedback() → reload()` que o teste de imersão
+garante (`tests/touch-immersive.test.mjs`). O caminho certo **não era afrouxar
+a regex do teste**, e sim mover a chamada para antes do `release()` — a ordem
+importa de verdade (soltar a tela cheia antes de recarregar), e o teste estava
+certo em exigi-la.
 
 O caso do `source.loop` vale guardar também: ele era decidido por
 `duration > buffer.duration * 0,95`, e o buffer falso de teste não tem
