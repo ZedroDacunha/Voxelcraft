@@ -24,6 +24,7 @@ import { touchMoveAllowed } from '../../world-touch-collision.js';
 import { touchLookSensitivity } from '../../world-touch-controls.js';
 import { touchLayoutState } from '../../world-touch-layout.js';
 import { clampOffsetPx, offsetPercent, saveTouchPositions } from '../../world-touch-positions.js';
+import { getWorkerCoordinator } from './worker-coordinator.js';
 import { createSoundEngine } from '../audio/sound-engine.js';
 import { materialHardnessFor } from '../../world-block-materials.js';
 import { keyToSlotAction, nextSlotIndex, slotLabel, statusLabels } from '../inventory/inventory-a11y.js';
@@ -1431,6 +1432,10 @@ function updateSurvival(dt) {
 
 const debugEl = document.getElementById('debug');
 
+// Telemetria do coordenador no F3. O import é tardio de propósito: o painel só
+// precisa do módulo quando está aberto, e assim ele não entra no caminho de
+// carregamento do menu.
+
 const debugFrameSamples = createFrameSamples();
 
 let debugVisible = false, fpsFrames = 0, fpsTime = 0, fps = 0;
@@ -1458,13 +1463,20 @@ function updateDebug(rawDt) {
     const meshStats=world.meshQueue?.stats;
     const meshText=meshStats?`Mesher workers: ${meshStats.busy}/${meshStats.workers} ocupados | HIGH ${meshStats.high} (+${meshStats.highReady} prontas) | NORMAL ${meshStats.normal} (+${meshStats.normalReady} prontas) | obsoletas ${meshStats.stale} | média ${meshStats.averageMs.toFixed(1)} ms`:'Mesher síncrono';
     const sampleText = frameSample ? `${frameSample.frames} quadros / ${frameSample.seconds.toFixed(1)} s | FPS médio ${frameSample.fps.toFixed(1)} | p95 ${frameSample.p95.toFixed(1)} ms | >50 ms: ${frameSample.slow}` : 'aguardando quadros';
+    // Linha do coordenador: núcleos, workers ativos/alvo, modo de vazão e
+    // quantos jobs NORMAL foram adiados. Compacta para caber no F3.
+    let workerLine = '';
+    try {
+        workerLine = getWorkerCoordinator().formatTelemetry();
+    } catch { workerLine = 'Workers: indisponível'; }
     if (document.body.classList.contains('touch-mode')) {
         debugEl.textContent = `Diagnóstico | FPS: ${fps}
 ${sampleText}
 Filas: geração ${world.genQueue.length} | malha ${world.meshPending??world.dirty.size} | GLSL ${renderer.info.programs?.length??0}
 ${meshText}
 CPU ${perf.avg.toFixed(1)} ms | malha ${world.lastMeshMs.toFixed(1)} ms | luz ${world.lastLightMs.toFixed(1)} ms
-Escala ${gfx.scale.toFixed(2)} (${gfx.auto ? 'auto' : 'manual'})`;
+Escala ${gfx.scale.toFixed(2)} (${gfx.auto ? 'auto' : 'manual'})
+${workerLine}`;
         return;
     }
     const p = player.pos;
@@ -1490,6 +1502,7 @@ Item na mão: ${selectedItemText()}
 Vida ${health} | Fome ${hunger} | Fôlego ${breath} | Saturação ${saturation.toFixed(1)} | Exaustão ${exhaustion.toFixed(2)}
 CPU/quadro: média ${perf.avg.toFixed(1)} ms | pior ${perf.worstShown.toFixed(1)} ms | mesherMs ${world.lastMeshMs.toFixed(1)} ms | luz ${world.lastLightMs.toFixed(1)} ms | último save: ${perf.buildMs.toFixed(1)} ms
 Última pausa >60 ms: ${perf.lastLong}
+${workerLine}
 Desenho: ${renderer.info.render.calls} chamadas | ${(renderer.info.render.triangles / 1000).toFixed(0)}k triângulos | escala de render ${gfx.scale.toFixed(2)} (${gfx.auto ? 'auto' : 'manual'}) · resolução ${resolutionLabel(resolutionMode)} · F4 muda`;
 }
 

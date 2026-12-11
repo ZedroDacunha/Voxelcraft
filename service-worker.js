@@ -54,6 +54,7 @@ const MINIMUM_SHELL = [
     './src/core/game-render-environment.js',
     './src/core/game-world-session.js',
     './src/core/game-suffocation-feedback.js',
+    './src/core/worker-coordinator.js',
     './src/world/world-fxaa.js',
     './src/world/world-mesher-worker.js',
     './src/world/world-mesher-pool.js',

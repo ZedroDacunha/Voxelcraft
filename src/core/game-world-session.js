@@ -36,6 +36,7 @@ import { averageSpeleothemLight, isSpeleothemExtension, packInstanceLight, spele
 import { ACTIVE_FURNACE_LIGHT, BLOCK_LIGHT_GAIN, BLOCK_LIGHT_MAX, CROUCH_SPEED, EYE_CROUCH, EYE_STAND, FRAME_BUDGET_MS, GRAVITY, H_CROUCH, H_STAND, JUMP_SPEED, PLAYER_RADIUS, SPRINT_MIN_HUNGER, SPRINT_SPEED, WALK_SPEED } from '../world/world-constants.js';
 import { createFallingBlocksSystem, LANDING_CLEAR, LANDING_STEP, resolveFallingBlockEntityOverlap } from '../world/world-falling-blocks.js';
 import { getBlockLightEmission, readRgbLightCell, rebuildSkyLightColumn, syncChunkRgbLighting, voxelOcclusionWeight } from '../world/world-lighting.js';
+import { getWorkerCoordinator } from './worker-coordinator.js';
 import { createMesherPool } from '../world/world-mesher-pool.js';
 import { configureSandConnection } from '../world/world-mesher-render.js';
 import { buildChunkMeshBuffers, createDirtyMeshSelector, createMeshFrameBudget, extractChunkMeshSnapshot, markChunkDirty, MAX_MESH_UPLOADS_PER_FRAME, MESH_UPLOAD_BUDGET_MS, sandConnectionMaskAt } from '../world/world-mesher.js';
@@ -106,8 +107,19 @@ class World {
         this.meshVisible = chunkVisibleForMeshing;
         this.meshSelector = createDirtyMeshSelector(this.dirty,(c,x,z)=>this.meshEligible(c,x,z),this.meshVisible);
         this.granularMeshHandoffs=new Map();
+        // O coordenador decide o orçamento (e aceita `?workers=N`); o pool só
+        // obedece. Sem `worker-coordinator`, `mesherPoolSize` faria a mesma
+        // conta — por isso as duas funções são comparadas em teste.
+        const workers = getWorkerCoordinator({
+            cores: globalThis.navigator?.hardwareConcurrency,
+            override: urlParams.get('workers') ?? urlParams.get('mesherWorkers'),
+        });
         this.meshQueue=createMesherPool({
-            size:Number(urlParams.get('mesherWorkers'))||undefined,
+            // `size` fica de fora de propósito: quem manda é o orçamento do
+            // coordenador, que já absorveu o `?workers=`.
+            cores:workers.budget.cores,
+            coordinator:workers,
+            staggered:true,
             eligible:(c,x,z)=>this.meshEligible(c,x,z),
             snapshot:(c,scratch)=>{this.refreshChunkDecorations(c);return this.snapshotChunk(c,scratch);},
             current:c=>this.chunks.get(chunkKey(c.cx,c.cz))===c,

@@ -178,6 +178,7 @@ import { setFxaa, setPrevTime, setThirdPersonCrumbs, setWindDirection, fxaa, pre
 import {
     addExhaustion, beginPieceDrag, bindingCode, buildInventoryUI, buildRecipeList, chatCompleter, chatUnlockPending, clearSuffocationFeedback, closeChat, completeChat, deathEl, debugFrameSamples, debugOption, debugVisible, endPieceDrag, handleInventoryKey, hurtEl, movePieceDrag, openChat, openInventory, pickChatSuggestion, reducedMotion, renderChat, renderChatSuggest, renderInventory, restoreTouchFullscreen, setDebugVisible, setFingerAim, setTouchEditing, submitChat, suffocationFeedback, syncSuffocationFeedback, takeDamage, touchLookScale, touchScale, updateAmbient, updateBreathUI, updateDebug, updateEating, updateHotbarUI, updateSurvival, updateSurvivalUI,
 } from './game-hud-input.js';
+import { getWorkerCoordinator } from './worker-coordinator.js';
 import { setHurtFlash, setInputBindings, setInventoryUnlockPending, setInvuln, setLastPointerKind,
     hurtFlash, inventoryUnlockPending, lastPointerKind } from './game-hud-input.js';
 import {
@@ -1778,6 +1779,10 @@ function animate() {
     // Tempo do mundo, jogador, drops e fornalhas também mudam sem editar voxel.
     if (worldRunning || inventoryOpen || sleep.active) saveManager.markDirty();
     debugFrameSamples.record(rawDt * 1000, debugVisible && worldRunning && !document.hidden);
+    // O coordenador usa o tempo real do quadro (sem o corte de 0,05 s): um
+    // engasgo de 40 ms é exatamente o que precisa reduzir a vazão, e o corte
+    // esconderia o problema. A chamada é uma média móvel de duas multiplicações.
+    getWorkerCoordinator().notifyFrameTime(rawDt * 1000);
     if (worldRunning) {
         // Dormindo, o corpo fica parado: quem manda na câmera é `updateSleep`,
         // e o jogador não anda, não cava e não come.

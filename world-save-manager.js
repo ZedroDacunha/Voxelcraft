@@ -1,3 +1,4 @@
+import { getWorkerCoordinator } from './src/core/worker-coordinator.js';
 import { createWorldSaveLock, isQuotaExceededError } from './world-save-lock.js';
 import { encodeSaveSnapshot } from './world-save-codec.js';
 import { createSaveWorkerClient } from './world-save-worker-client.js';
@@ -57,6 +58,15 @@ export function createWorldSaveManager({
     let lastSaveResult = false;
     let saveFailureActive = false;
     let criticalSave = false, pageLeaving = false, saveSequence = 0;
+
+    // O coordenador precisa saber que um flush crítico está em andamento para
+    // segurar a malha de exploração (NORMAL) sem travar a resposta ao jogador
+    // (HIGH). Ele mesmo solta sozinho em `CRITICAL_SAVE_TIMEOUT_MS`, então uma
+    // transação que falhe em silêncio não deixa o mundo em modo SAVE eterno.
+    function publishCriticalSave() {
+        try { getWorkerCoordinator().setCriticalSaveActive(criticalSave); }
+        catch { /* áudio/render podem não existir em teste; nunca derrubar o save */ }
+    }
     let dirtyRevision = 0, savedRevision = 0, activeRevision = 0;
     let unbindLifecycle = () => {};
 
@@ -211,7 +221,7 @@ export function createWorldSaveManager({
         markDirty();
         clearSaveTimer();
         clearSaveRetry(true);
-        if (critical) { criticalSave = true; worker?.expedite(); }
+        if (critical) { criticalSave = true; publishCriticalSave(); worker?.expedite(); }
         if (!immediate && quiet) {
             onSaveState('pending', 'Alterações aguardando salvamento');
             saveTimer = setTimeout(() => {
@@ -308,7 +318,7 @@ export function createWorldSaveManager({
                 worker?.close();
                 void lock.release();
             } else {
-                criticalSave = false;
+                criticalSave = false; publishCriticalSave();
                 if (retryError) scheduleSaveRetry(retryError);
             }
         }
@@ -321,6 +331,7 @@ export function createWorldSaveManager({
         clearSaveTimer();
         clearSaveRetry();
         criticalSave = true;
+        publishCriticalSave();
         worker?.expedite();
         if (saving) {
             // hidden e pagehide podem chegar para a mesma revisão.
@@ -334,11 +345,12 @@ export function createWorldSaveManager({
         clearSaveTimer();
         clearSaveRetry();
         criticalSave = true;
+        publishCriticalSave();
         worker?.expedite();
         if (saving) {
             savePending = true;
             while (saving || savePending) await new Promise(resolve => setTimeout(resolve, 25));
-            criticalSave = false;
+            criticalSave = false; publishCriticalSave();
             if (!lastSaveResult) return false;
             await lock.release();
             worker?.close();
@@ -346,7 +358,7 @@ export function createWorldSaveManager({
             return true;
         }
         const saved = await performSave(quiet);
-        criticalSave = false;
+        criticalSave = false; publishCriticalSave();
         if (saved) { await lock.release(); worker?.close(); unbindLifecycle(); }
         return saved;
     }
