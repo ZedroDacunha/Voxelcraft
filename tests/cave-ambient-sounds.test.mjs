@@ -11,9 +11,14 @@ import { ID } from '../world-catalog.js';
 import {
     BUILT_BLOCK_IDS, CAVE_ENTER_LEVEL, CAVE_EXIT_LEVEL, CAVE_FALL_SECONDS, CAVE_RISE_SECONDS,
     CAVE_SILENT_BELOW, NATURAL_CAVE_IDS, SPELEOTHEM_CAVE_IDS,
-    caveFactor, createCaveFactorState, sampleCaveSurroundings, stepCaveFactor,
+    CAVE_ECHO_MAX_GAIN, CAVE_ECHO_MIN_FACTOR, caveEchoDelay, caveEchoGain,
+    caveFactor, createCaveFactorState, createDripState, DRIP_MIN_CAVE_FACTOR,
+    DRIP_NEAR_FACTOR, dripRateFor, nextDripInterval, sampleCaveSurroundings,
+    stepCaveFactor, stepDrips,
 } from '../world-ambient-sounds.js';
-import { CAVE_RECIPE } from '../world-audio.js';
+import { CAVE_RECIPE, createAudioSystem, DRIP, DRIP_PARTS } from '../world-audio.js';
+import { makeParam, withConnect } from './helpers/fake-audio.mjs';
+import { materialHardnessFor } from '../world-block-materials.js';
 
 // Um "chunk" de mentira: só uma função que responde a coordenada local.
 const SAMPLE = { radius: 2, height: 2 };
@@ -239,7 +244,7 @@ test('o loop de ambiente passa dt e usa a detecção nova', () => {
     const env = readFileSync(new URL('../src/core/game-render-environment.js', import.meta.url), 'utf8');
     // Import numa linha só: a catraca de `game-core-load` reescreve `../../`
     // apenas quando o `import ... from '...';` cabe inteiro numa linha.
-    assert.match(env, /^import \{ caveFactor, createCaveFactorState, sampleCaveSurroundings, stepCaveFactor \} from '\.\.\/\.\.\/world-ambient-sounds\.js';$/m);
+    assert.match(env, /^import \{[^\n]*\} from '\.\.\/\.\.\/world-ambient-sounds\.js';$/m);
     assert.match(env, /function updateCaveAmbience\(dt\)/, 'a função recebe dt para amortecer');
     assert.match(env, /stepCaveFactor\(caveFactorState, target, dt\)/, 'o fator avança por quadro');
     assert.match(env, /sampleCaveSurroundings\(/, 'a sonda espacial é usada de verdade');
@@ -258,4 +263,204 @@ test('silencio fora do jogo continua valendo e não aloca no quadro', () => {
 
     // O estado do fator é criado uma vez, fora do quadro.
     assert.match(env, /^const caveFactorState = createCaveFactorState\(\);$/m);
+});
+
+// ── Parte 1.2: pingos e eco ──────────────────────────────────────────────────
+
+test('pingos só existem dentro da caverna, e nunca repetem o mesmo ritmo', () => {
+    // Ao ar livre, zero: nem estado nem sorteio adiantam.
+    assert.equal(dripRateFor({ caveFactor: 0 }), 0);
+    assert.equal(dripRateFor({ caveFactor: DRIP_MIN_CAVE_FACTOR }), 0, 'no limiar ainda não pinga');
+    assert.equal(nextDripInterval({ caveFactor: 0, random: () => 0.5 }), Infinity);
+
+    const state = createDripState();
+    let total = 0;
+    for (let i = 0; i < 600; i++) total += stepDrips(state, 0.05, { caveFactor: 0 });
+    assert.equal(total, 0, '600 quadros ao ar livre não produzem nenhum pingo');
+});
+
+test('o agendador é determinístico pela semente', () => {
+    const corrida = (seed) => {
+        const state = createDripState(seed);
+        const marcas = [];
+        for (let i = 0; i < 4000; i++) {
+            const n = stepDrips(state, 1 / 60, { caveFactor: 1, nearby: 2 });
+            if (n) marcas.push(i);
+        }
+        return marcas;
+    };
+    assert.deepEqual(corrida(1234), corrida(1234), 'mesma semente, mesmos pingos');
+    assert.notDeepEqual(corrida(1234), corrida(9876), 'sementes diferentes, redes de gotas diferentes');
+});
+
+test('estalactite por perto encurta o intervalo entre gotas', () => {
+    const longe = nextDripInterval({ caveFactor: 1, nearby: 0, random: () => 0.5 });
+    const perto = nextDripInterval({ caveFactor: 1, nearby: 4, random: () => 0.5 });
+    assert.ok(perto < longe, `perto de estalactite pinga mais (${perto.toFixed(2)}s < ${longe.toFixed(2)}s)`);
+
+    // A curva é suave: uma estalactite já muda, mas não dobra sozinha.
+    const uma = dripRateFor({ caveFactor: 1, nearby: 1 });
+    const zero = dripRateFor({ caveFactor: 1, nearby: 0 });
+    assert.ok(uma > zero && uma < zero * 1.7, 'uma estalactite acelera sem exagero');
+    assert.ok(dripRateFor({ caveFactor: 1, nearby: 40 }) <= 1 / DRIP_NEAR_FACTOR + 1e-9, 'satura');
+});
+
+test('o pingo entra suave acima do limiar, não em degrau', () => {
+    const noLimiar = dripRateFor({ caveFactor: DRIP_MIN_CAVE_FACTOR + 0.001 });
+    const fundo = dripRateFor({ caveFactor: 1 });
+    // A rampa é 0,55..1 do ritmo: logo acima do limiar o pingo já existe, mas
+    // espaçado — o que importa é não saltar de 0 para o valor cheio.
+    assert.ok(noLimiar > 0 && noLimiar < fundo, 'mal acima do limiar o ritmo ainda é menor');
+    assert.ok(noLimiar < fundo * 0.6, 'e entra pela metade, não direto no cheio');
+});
+
+test('o eco dos impactos cresce com caveFactor e com a dureza do material', () => {
+    assert.equal(caveEchoGain({ caveFactor: 0 }), 0);
+    assert.equal(caveEchoGain({ caveFactor: CAVE_ECHO_MIN_FACTOR }), 0, 'no limiar ainda não ecoa');
+
+    const pedra = caveEchoGain({ caveFactor: 1, hardness: 1 });
+    const terra = caveEchoGain({ caveFactor: 1, hardness: 0 });
+    assert.ok(pedra > 0 && pedra <= CAVE_ECHO_MAX_GAIN, 'pedra ecoa dentro do teto');
+    assert.ok(terra < pedra, 'terra absorve mais que pedra');
+
+    // Monotônico no caveFactor.
+    let anterior = 0;
+    for (const level of [0.5, 0.6, 0.7, 0.8, 0.9, 1]) {
+        const atual = caveEchoGain({ caveFactor: level, hardness: 1 });
+        assert.ok(atual >= anterior, 'o eco só cresce com a profundidade');
+        anterior = atual;
+    }
+    // Atraso dentro da faixa pedida (55–85 ms) e estável.
+    for (const level of [0.5, 0.75, 1]) {
+        const d = caveEchoDelay(level);
+        assert.ok(d >= 0.055 - 1e-9 && d <= 0.085 + 1e-9, `atraso ${d} fora da faixa`);
+    }
+    assert.equal(caveEchoDelay(0.7), caveEchoDelay(0.7), 'estável para o mesmo nível');
+});
+
+test('a dureza acústica separa pedra de grama', () => {
+    assert.equal(materialHardnessFor(ID.STONE), 1, 'pedra reflete tudo');
+    assert.ok(materialHardnessFor(ID.GRASS) < 0.2, 'grama absorve');
+    assert.ok(materialHardnessFor(ID.WOOL_BLOCK_WHITE) <= 0.1, 'lã absorve quase tudo');
+    assert.equal(materialHardnessFor(0), 0, 'ar não tem impacto para ecoar');
+    for (const id of [ID.COAL_ORE, ID.IRON_ORE, ID.DIAMOND_ORE, ID.GOLD_ORE, ID.COPPER_ORE]) {
+        assert.equal(materialHardnessFor(id), 1, 'minério ecoa como pedra');
+    }
+});
+
+test('a gota é sintetizada com reflexões e panorama, sem arquivo', () => {
+    assert.ok(DRIP.gain > 0 && DRIP.gain <= 0.08, 'atmosférico, abaixo dos efeitos');
+    assert.equal(DRIP_PARTS.length, 3, 'impacto + duas reflexões');
+    assert.equal(DRIP_PARTS[0].delay, 0, 'o impacto vem primeiro');
+    assert.ok(DRIP_PARTS[1].delay > 0 && DRIP_PARTS[2].delay > DRIP_PARTS[1].delay, 'reflexões em atraso crescente');
+    assert.ok(DRIP_PARTS[1].amp < 1 && DRIP_PARTS[2].amp < DRIP_PARTS[1].amp, 'cada reflexão mais fraca');
+    assert.ok(DRIP_PARTS[1].pan < 0 && DRIP_PARTS[2].pan > 0, 'panoramas opostos: pontos diferentes da gruta');
+    assert.ok(DRIP_PARTS[1].frequency < DRIP_PARTS[0].frequency, 'a reflexão perde agudo');
+
+    const audio = readFileSync(new URL('../world-audio.js', import.meta.url), 'utf8');
+    const trecho = audio.slice(audio.indexOf('function playDrip('));
+    const corpo = trecho.slice(0, trecho.indexOf('\n    function clampPanorama'));
+    assert.match(corpo, /createOscillator/, 'oscilador por parcela');
+    assert.match(corpo, /createStereoPanner/, 'panorama estéreo quando disponível');
+    assert.match(corpo, /createBiquadFilter/, 'reflexão filtrada');
+    assert.doesNotMatch(corpo, /\.mp3|\.wav|\.ogg|fetch\(/, 'nenhum arquivo externo');
+});
+
+test('o eco é um envio único, não um nó por som', () => {
+    const audio = readFileSync(new URL('../world-audio.js', import.meta.url), 'utf8');
+    const trecho = audio.slice(audio.indexOf('function ensureCaveEcho('));
+    const corpo = trecho.slice(0, trecho.indexOf('\n    /**'));
+    assert.match(corpo, /if \(state\.echoGain \|\| !context\) return;/, 'cria uma vez só');
+    assert.match(corpo, /state\.master\.connect\(send\)/, 'o envio sai do master');
+    assert.match(corpo, /typeof context\.createDelay !== 'function'/, 'sem suporte, o grafo fica intocado');
+});
+
+test('volume 0% cala o pingo e o eco', () => {
+    const audio = readFileSync(new URL('../world-audio.js', import.meta.url), 'utf8');
+    const drip = audio.slice(audio.indexOf('function playDrip('));
+    assert.match(drip.slice(0, 400), /effectiveVolume\(\) <= 0\) return false/, 'gota respeita o volume');
+    const echo = audio.slice(audio.indexOf('function setCaveEcho('));
+    assert.match(echo.slice(0, 600), /caveEchoGain\(\{ caveFactor: level, hardness \}\)/, 'o ganho vem da função pura');
+});
+
+test('todo import de ../../ cabe numa linha (catraca de game-core-load)', () => {
+    const env = readFileSync(new URL('../src/core/game-render-environment.js', import.meta.url), 'utf8');
+    // `tests/game-core-load.test.mjs` copia o módulo para um diretório
+    // temporário e só reescreve `^import ... from '...';$` quando o comando
+    // inteiro está numa linha. Um `../../` quebrado em várias linhas escapa do
+    // rewrite e o módulo passa a apontar para fora do repositório — bug que já
+    // aconteceu duas vezes aqui. A verificação abaixo é a mesma regra.
+    const decls = env.match(/^import[\s\S]*?from '[^']+';$/gm) ?? [];
+    assert.ok(decls.length > 0, 'o arquivo tem imports');
+    for (const decl of decls) {
+        if (!decl.includes("from '../../")) continue;
+        assert.ok(!decl.includes('\n'),
+            `import de ../../ precisa caber numa linha: ${decl.split('\n')[0]}`);
+    }
+});
+
+test('no grafo real, a gota cria impacto + duas reflexões e o eco vira envio', () => {
+    // O helper de `tests/helpers/fake-audio.mjs` não tem `createDelay` nem
+    // `createStereoPanner`; aqui o contexto falso é completo, porque o que se
+    // quer provar é justamente o caminho que o jogo usa no navegador.
+    const created = [];
+    function FullContext() {
+        const ctx = withConnect({
+            state: 'running', currentTime: 0, sampleRate: 48000,
+            destination: { name: 'destination' },
+            gains: [], delays: [], panners: [], filters: [], oscs: [], sources: [],
+        });
+        ctx.createGain = () => { const n = withConnect({ gain: makeParam(1) }); ctx.gains.push(n); return n; };
+        ctx.createOscillator = () => {
+            const n = withConnect({ type: 'sine', frequency: makeParam(440), start() {}, stop() {} });
+            ctx.oscs.push(n);
+            return n;
+        };
+        ctx.createDelay = () => { const n = withConnect({ delayTime: makeParam(0) }); ctx.delays.push(n); return n; };
+        ctx.createStereoPanner = () => { const n = withConnect({ pan: makeParam(0) }); ctx.panners.push(n); return n; };
+        ctx.createBiquadFilter = () => {
+            const n = withConnect({ type: 'lowpass', frequency: makeParam(350), Q: makeParam(1) });
+            ctx.filters.push(n);
+            return n;
+        };
+        ctx.createBuffer = (channels, length, sampleRate) => ({
+            length, sampleRate, numberOfChannels: channels, duration: length / sampleRate,
+            getChannelData: () => new Float32Array(length),
+        });
+        ctx.createBufferSource = () => {
+            const n = withConnect({ buffer: null, loop: false, started: [], start() { this.started.push(1); }, stop() {} });
+            ctx.sources.push(n);
+            return n;
+        };
+        created.push(ctx);
+        return ctx;
+    }
+    const warnings = [];
+    const audio = createAudioSystem({
+        AudioContextClass: FullContext, fetchImpl: null, warn: (...a) => warnings.push(a.join(' ')),
+    });
+
+    audio.setVolume(0.7);
+    audio.play('ui-click');
+    assert.equal(warnings.length, 0, `o contexto subiu sem erro: ${warnings.join(' | ')}`);
+    const ctx = created[0];
+    assert.ok(ctx, 'contexto criado');
+    assert.equal(ctx.delays.length, 1, 'um delay de eco, criado no máximo uma vez');
+
+    assert.equal(audio.setCaveEcho(1, 1), true, 'o eco aceita subir');
+    const envio = ctx.gains.find(g => Math.abs(g.gain.value - 0.26) < 1e-6);
+    assert.ok(envio, 'o ganho do envio recebe o valor calculado (0,26 na pedra)');
+    assert.ok(Math.abs(ctx.delays[0].delayTime.value - 0.085) < 1e-6, 'atraso no topo da faixa');
+
+    const antes = ctx.oscs.length;
+    assert.equal(audio.playDrip({ gain: 1, panorama: -0.4 }), true, 'a gota toca');
+    assert.equal(ctx.oscs.length - antes, 3, 'impacto + duas reflexões');
+    const pans = ctx.panners.map(p => p.pan.value);
+    assert.ok(pans.some(p => p < 0) && pans.some(p => p > 0), 'a cauda abre em panoramas opostos');
+
+    // Volume 0 não cria um único oscilador.
+    audio.setVolume(0);
+    const mudo = ctx.oscs.length;
+    assert.equal(audio.playDrip(), false, 'sem volume, sem gota');
+    assert.equal(ctx.oscs.length, mudo, 'nenhum nó alocado no volume 0');
 });

@@ -3,7 +3,7 @@
 // Reúne câmera em 1ª/3ª pessoa (gait bobbing, FOV dinâmico, sufocamento), céu,
 // ciclo do dia/noite, luzes, nuvens e chuva, áudio de ambiente/cachoeira, a
 // qualidade/resolução automática e o render com FXAA (world-fxaa.js).
-import { caveFactor, createCaveFactorState, sampleCaveSurroundings, stepCaveFactor } from '../../world-ambient-sounds.js';
+import { caveFactor, createCaveFactorState, createDripState, DRIP_SPELEOTHEM_RADIUS, sampleCaveSurroundings, stepCaveFactor, stepDrips } from '../../world-ambient-sounds.js';
 import { setAppleBiteStage } from '../../world-apple-model.js';
 import { itemRenderMode } from '../../world-block-icons.js';
 import { gammaForBrightness } from '../../world-brightness.js';
@@ -29,10 +29,10 @@ import { applyGroundPose, groundPose } from '../player/player-locomotion.js';
 import { swimFirstPersonPose, swimPose } from '../player/player-swim-animation.js';
 import { applyFirstPersonSwordPose, applyThirdPersonSwordPose, swordPose } from '../player/player-sword-animation.js';
 import { nextCameraView } from '../player/player-third-person.js';
-import { ITEMS } from '../world/world-catalog.js';
+import { ID as BLOCK_ID, ITEMS } from '../world/world-catalog.js';
 import { H_STAND, PLAYER_RADIUS } from '../world/world-constants.js';
 import { samplePlayerLightingAt, smoothPlayerLighting } from '../world/world-lighting.js';
-import { applyTouchLayout, playMiningHits, soundEngine, setLOOK_SENSITIVITY } from './game-hud-input.js';
+import { applyTouchLayout, playMiningHits, setCaveFactorReader, soundEngine, setLOOK_SENSITIVITY } from './game-hud-input.js';
 import { gait, locomotion, locomotionRig, swimState } from './game-world-session.js';
 import {
     blockCrack, cameraView, clearTouchAim, currentHit, dead, deviceDpr, deviceScreenWidth, eat, emitMiningChips,
@@ -197,6 +197,35 @@ const windState = { time: 0, level: 0 };
 // dois campos, então o quadro não aloca nada.
 const caveFactorState = createCaveFactorState();
 
+// Último nível calculado, compartilhado com os disparos de passo/mineração.
+let caveSoundLevelShared = 0;
+// O motor de som lê o nível por este gancho; o render é o dono do valor.
+setCaveFactorReader(() => caveSoundLevelShared);
+
+// Agendador de pingos: PRNG semeado, avança junto com o quadro.
+const dripState = createDripState();
+
+// Estalactites num raio fixo da cabeça. A varredura é barata (7 × 7 colunas ×
+// 5 alturas = 245 leituras) e recalculada no máximo a cada 0,25 s: a posição do
+// jogador não muda o suficiente num quadro para justificar mais que isso.
+let speleothemNearby = 0;
+let speleothemScanAt = 0;
+
+function countNearbyStalactites(x, y, z) {
+    let found = 0;
+    const r = DRIP_SPELEOTHEM_RADIUS;
+    for (let dz = -r; dz <= r; dz += 2) {
+        for (let dx = -r; dx <= r; dx += 2) {
+            for (let dy = -2; dy <= 4; dy += 1) {
+                const type = world.getBlock(x + dx, y + dy, z + dz);
+                // Só estalactite (base e ponta): estalagmite é chão, não pinga.
+                if (type === BLOCK_ID.STALACTITE || type === BLOCK_ID.STALACTITE_TIP) found++;
+            }
+        }
+    }
+    return found;
+}
+
 let caveSoundLevel = -1;
 
 let caveSampleChunk = null;
@@ -240,6 +269,31 @@ function updateCaveAmbience(dt) {
         }
     }
     const level = stepCaveFactor(caveFactorState, target, dt);
+    // O motor de som lê este valor para decidir o eco de passos e picareta.
+    caveSoundLevelShared = level;
+
+    // Pingos: só dentro da caverna, com estalactites por perto acelerando.
+    if (level > 0) {
+        const now = performance.now() * 0.001;
+        if (now >= speleothemScanAt) {
+            speleothemScanAt = now + 0.25;
+            const p = player.pos;
+            speleothemNearby = world && playing() && !dead && !document.hidden
+                ? countNearbyStalactites(Math.floor(p.x), Math.floor(p.y + player.eye), Math.floor(p.z))
+                : 0;
+        }
+    } else {
+        speleothemNearby = 0;
+    }
+    const drops = stepDrips(dripState, dt, { caveFactor: level, nearby: speleothemNearby });
+    for (let i = 0; i < drops; i++) {
+        // Panorama alterna pelo próprio PRNG: gotas seguidas não empilham.
+        audio.playDrip({
+            gain: 0.55 + 0.45 * level,
+            panorama: dripState.random() * 2 - 1,
+            rate: 0.92 + dripState.random() * 0.16,
+        });
+    }
     // Quantização reduz agendamentos WebAudio sem tornar o fade perceptível.
     const quantized = Math.round(level * 8) / 8;
     if (Math.abs(quantized - caveSoundLevel) < 0.12) return;
