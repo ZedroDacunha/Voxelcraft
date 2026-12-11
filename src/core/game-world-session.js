@@ -52,7 +52,7 @@ import {
     setIsCrouching, setSwimStrokeLocked, setCameraGaitRoll, setTouchActive, setOnlineDropSequence, ACTIVE_WORLD,
     GAME_SETTINGS, RENDER_DISTANCE, SEED, WaterSystem, audio, buildCubeGeo, camera, controls, creatureSystem,
     isCreative, online, onlineGuest, openChests, sheepSystem, worldSky, TERRAIN_CONFIG, world, creativeFlight,
-    zombiePopulation, THREE, createAtlasTexture
+    zombiePopulation, THREE, createAtlasTexture, scene, look
 } from './game-state.js';
 
 class Chunk {
@@ -1131,15 +1131,15 @@ class World {
             // Aparência por coordenada (deslocamento, giro, escala e broto):
             // hash puro de `(x, y, z)` e da seed, para o aglomerado não parecer
             // carimbo. O broto é um lote próprio (a mesma cor, outra geometria).
-            const look = glowMushroomPlacement(wx, y, wz, seed, variant);
-            const budGeometry = look.bud ? assets.geometries.mushroomBud?.[variant] : null;
+            const aparencia = glowMushroomPlacement(wx, y, wz, seed, variant);
+            const budGeometry = aparencia.bud ? assets.geometries.mushroomBud?.[variant] : null;
             const batch = `cave-mushroom-${variant}${budGeometry ? 'b' : ''}@${batchX},${batchZ}`;
             if (!this.decorations.hasType(batch)) {
                 this.decorations.registerType(batch, budGeometry ?? assets.geometries.mushroom[variant],
                     assets.materials.mushroom[variant], { maxCapacity: 256 });
             }
-            const id = this.decorations.addInstance(batch, [wx + 0.5 + look.dx, y, wz + 0.5 + look.dz],
-                [0, look.rotation, 0], look.scale, lightOf([cell]));
+            const id = this.decorations.addInstance(batch, [wx + 0.5 + aparencia.dx, y, wz + 0.5 + aparencia.dz],
+                [0, aparencia.rotation, 0], aparencia.scale, lightOf([cell]));
             return { type: batch, id, lightCells: [cell] };
         }
 
