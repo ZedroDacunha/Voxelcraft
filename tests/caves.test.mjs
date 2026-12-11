@@ -6,7 +6,7 @@ import { BLOCKS, ID } from '../world-catalog.js';
 import { CHUNK_SIZE, WORLD_HEIGHT } from '../world-save-settings.js';
 import { BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS, WATER_LEVEL } from '../src/world/world-constants.js';
 import { TerrainGenerator, findSpawn } from '../world-terrain.js';
-import { CaveGenerator, carveCavesForChunk, pruneUnsupportedCaveOres, pruneFloatingCaveRocks } from '../world-caves.js';
+import { CAVE_ENTRANCE_ROOF_DEPTH, CAVE_ROOF_DEPTH, CaveGenerator, carveCavesForChunk, isCaveEntrance, pruneUnsupportedCaveOres, pruneFloatingCaveRocks } from '../world-caves.js';
 import { caveAmbienceLevel } from '../world-ambient-sounds.js';
 import { createTerrainWorkerSource } from '../world-terrain-worker.js';
 
@@ -407,4 +407,64 @@ test('múltiplas seeds e chunks não geram pedras unitárias isoladas no interio
             }
         }
     }
+});
+
+
+test('caverna não escava os cinco voxels de teto, exceto na boca', () => {
+    assert.equal(CAVE_ROOF_DEPTH, 5, 'a profundidade do teto é o contrato da Parte 1.1');
+    assert.ok(CAVE_ENTRANCE_ROOF_DEPTH < CAVE_ROOF_DEPTH, 'a entrada abre mais que o teto comum');
+
+    let colunasFechadas = 0;
+    let bocas = 0;
+    for (const seed of [18473, 991, 4242]) {
+        for (const [cx, cz] of [[0, 0], [-2, 3], [4, -1], [-5, -4], [-4, -2]]) {
+            const terrain = new TerrainGenerator(seed, CONFIG);
+            const chunk = { cx, cz, maxY: WORLD_HEIGHT - 1, data: new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT) };
+            terrain.fill(chunk);
+            // O que o terreno já entregava como ar não é responsabilidade da
+            // caverna: só a remoção de sólido conta como violação de teto.
+            const antesDoCarve = Uint8Array.from(chunk.data);
+            carveCavesForChunk(chunk, terrain);
+            for (let z = 0; z < CHUNK_SIZE; z++) {
+                for (let x = 0; x < CHUNK_SIZE; x++) {
+                    const wx = cx * CHUNK_SIZE + x;
+                    const wz = cz * CHUNK_SIZE + z;
+                    const surface = terrain.heightAt(wx, wz);
+                    const surfaceDrop = Math.max(
+                        surface - terrain.heightAt(wx - 1, wz),
+                        surface - terrain.heightAt(wx + 1, wz),
+                        surface - terrain.heightAt(wx, wz - 1),
+                        surface - terrain.heightAt(wx, wz + 1),
+                    );
+                    // O pipeline real passa `waterTops` por coluna, com rio fundo
+                    // acima do nível do mar. Reproduzir o mesmo valor é o que faz
+                    // a exceção da boca coincidir com a decisão do carve.
+                    const riverStrength = terrain.riverStrengthAt(wx, wz);
+                    const baseHeight = Math.floor(terrain.baseHeightAt(wx, wz));
+                    const waterTop = riverStrength > 0.72
+                        ? Math.max(WATER_LEVEL, baseHeight - 2) : WATER_LEVEL;
+                    const boca = isCaveEntrance({
+                        wx, wz, surface, waterTop,
+                        river: riverStrength, surfaceDrop,
+                        seed, WATER_LEVEL,
+                    });
+                    if (boca) { bocas++; continue; }
+                    colunasFechadas++;
+                    // O topo escavável é `surface - CAVE_ROOF_DEPTH`; logo os
+                    // voxels protegidos são as profundidades 1..CAVE_ROOF_DEPTH-1,
+                    // que somam exatamente CAVE_ROOF_DEPTH camadas de teto.
+                    for (let depth = 1; depth < CAVE_ROOF_DEPTH; depth++) {
+                        const y = surface - depth;
+                        if (y < 0 || y >= WORLD_HEIGHT) continue;
+                        const i = x + z * CHUNK_SIZE + y * CHUNK_SIZE * CHUNK_SIZE;
+                        if (antesDoCarve[i] === 0) continue;
+                        assert.notEqual(chunk.data[i], 0,
+                            `seed ${seed} chunk ${cx},${cz}: caverna abriu o teto a ${depth} voxels da superfície`);
+                    }
+                }
+            }
+        }
+    }
+    assert.ok(colunasFechadas > 0, 'o teste precisa exercitar colunas fechadas');
+    assert.ok(bocas > 0, 'alguma coluna do recorte é boca de caverna (senão a exceção não é testada)');
 });
