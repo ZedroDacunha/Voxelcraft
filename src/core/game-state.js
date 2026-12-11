@@ -607,12 +607,24 @@ const worldClock = createWorldClock({ dayLength: DAY_LENGTH, initialTime: START_
 
 let hemiLight, sunLight;
 
-const skyFrame={scene:null,camera:null,hemiLight:null,sunLight:null,handAmbient:null,worldTime:0,underwater:false,rainIntensity:0};
+const skyFrame={scene:null,camera:null,hemiLight:null,sunLight:null,handAmbient:null,worldTime:0,underwater:false,rainIntensity:0,stormIntensity:0,flash:0,lightning:null};
+
+// O relâmpago da tempestade ([[world-storm.js]]). Fica aqui, e não no game.js,
+// porque `updateSky` precisa do clarão **e** do raio no mesmo quadro em que a
+// luz é escrita — e o game.js é quem bombeia o tempo para ele.
+let stormLightning = null;
+// Exportado pelo bloco do fim do arquivo (como os outros setters do estado).
+function setStormLightning(system) { stormLightning = system; }
 
 function updateSky() {
     skyFrame.scene=scene;skyFrame.camera=camera;skyFrame.hemiLight=hemiLight;
     skyFrame.sunLight=sunLight;skyFrame.handAmbient=handAmbient;skyFrame.worldTime=worldClock.time;
     skyFrame.underwater=world?.water.headInWater;skyFrame.rainIntensity=world?.rain?.weather.intensity??0;
+    skyFrame.stormIntensity=world?.rain?.weather.stormIntensity??0;
+    // O clarão já sai do sistema com o conforto aplicado; o raio vai junto para
+    // o céu poder trocar o buffer quando um relâmpago novo começa.
+    skyFrame.flash=stormLightning?.flash??0;
+    skyFrame.lightning=stormLightning?.current??null;
     worldSky.update(skyFrame);
     if (world) {
         const water = world.water.surfaceMaterial.uniforms;
@@ -1266,6 +1278,6 @@ export {
     touchActive, touchAim, touchAimMode, touchBreakPointerId, touchCollisionNotice, touchEditing,
     touchFullscreenHinted, touchImmersive, touchLook, touchMode, touchNoRoom, touchPieceElement,
     touchPortraitHinted, touchPositions, touchSafeBounds, touchStandalone, touchStick, updateFurnaceBars,
-    updateSky, updateThirdPerson, updateTouchHotbar, urlParams, viewportSize, visibleTouchPieces,
+    setStormLightning, updateSky, updateThirdPerson, updateTouchHotbar, urlParams, viewportSize, visibleTouchPieces,
     voxelLightCell, waitForWorldRegion, wantToCrouch, worldClock, worldSaveReady,
 };

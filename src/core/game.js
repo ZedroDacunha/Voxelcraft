@@ -56,6 +56,7 @@ import { createWorldSaveIndicator } from '../../world-save-indicator.js';
 
 
 import { createWorldRain, readRainCeiling } from '../world/world-rain.js';
+import { createStormLightningSystem } from '../world/world-storm.js';
 import { createWorldClouds } from '../../world-clouds.js';
 import { createWorldSkySystem } from '../../world-sky.js';
 
@@ -170,7 +171,7 @@ import {
     dead, hunger, wantToCrouch, isSprinting, touchPositions, furnaceDirty,
     setFurnaceDirty
 } from './game-state.js';
-import { setBreath, setBuildCubeGeo, setBuildHeldBedGeo, setBuildSpriteGeo, setDead, setHealth, setHemiLight, setHunger, setIsSprinting, setJumpHeld, setMoveBackward, setMoveForward, setMoveLeft, setMoveRight, setPlayerLighting, setResolutionFullscreen, setSaturation, setSelectedSlot, setSunLight, setSwimStrokeLocked, setTouchPositions, setWantToCrouch, setWorldSaveReady } from './game-state.js';
+import { setBreath, setBuildCubeGeo, setBuildHeldBedGeo, setBuildSpriteGeo, setDead, setHealth, setHemiLight, setStormLightning, setHunger, setIsSprinting, setJumpHeld, setMoveBackward, setMoveForward, setMoveLeft, setMoveRight, setPlayerLighting, setResolutionFullscreen, setSaturation, setSelectedSlot, setSunLight, setSwimStrokeLocked, setTouchPositions, setWantToCrouch, setWorldSaveReady } from './game-state.js';
 import {
     adaptFrame, applyGameSettings, applyRenderResolution, createHand, currentEatPose, cycleQuality, leavesFrame, mobFramePlayer, mofimFrame, refreshDprLimit, sheepFrame, spawnZombies, swimFrame, syncFXAA, toggleThirdPerson, updateCaveAmbience, updateGrassWind, updateHand, updateHeldTorchLight, updatePlayerBody, updatePlayerVoxelLight, updateWaterfall, updateWorldClock, windState, zombieFrame,
 } from './game-render-environment.js';
@@ -197,6 +198,18 @@ const mesher = createMesher(THREE, {
     BLOCKS, FACES, atlasUV, ATLAS_UV_PAD_PX, tileForBlockFace, DEFAULT_BLOCK_FACING, bedHandGeometry,
 });
 const { buildCubeGeo, buildSpriteGeo, buildHeldBedGeo } = mesher;
+
+// O relâmpago é lido em dois lugares (o passo do tempo aqui e o desenho no
+// `updateSky`, via estado). `currentStorm()` devolve o sistema criado ao entrar
+// no mundo, ou `null` antes disso — quem chama trata os dois casos.
+const currentStorm = () => (typeof world !== 'undefined' && world ? world.storm ?? null : null);
+
+// Conforto visual: `suave` corta o pico do clarão pela metade. O relógio do
+// relâmpago não muda — só o brilho —, então o trovão da Parte 1.2 continua
+// sincronizado com o raio para todo mundo.
+function stormComfort() {
+    return GAME_SETTINGS.lightningFlash === 'suave' ? 0.5 : 1;
+}
 // O `game-state.js` monta a geometria dos drops (`getItemGeometry`) e dos itens
 // na mão (`refreshHeldItem`) com estes dois construtores. Eles moram no estado
 // — que é importado pelos outros módulos — por isso entram por setter, e não
@@ -986,6 +999,12 @@ async function init() {
 
     setWorld(new World(scene, SEED, decorations, grassGeometries, tallGrassMaterials));
     world.rain = createWorldRain({ scene, seed: SEED, readCeiling: (x, z, kinds, slot) => readRainCeiling(world, x, z, kinds, slot) });
+    // Relâmpagos: sistema puro, alimentado por quadro e lido pelo céu via
+    // `updateSky` ([[game-state.js]]). A semente é a do mundo, então dois mundos
+    // iguais têm os mesmos relâmpagos — e o teste sabe o que esperar.
+    const stormSystem = createStormLightningSystem({ seed: SEED, comfort: stormComfort() });
+    setStormLightning(stormSystem);
+    world.storm = stormSystem;
     setFallingLeaves(createFallingLeaves({
         THREE, scene,
         // getBlock trata chunk ausente como ar; partículas não podem atravessá-lo.
@@ -1853,7 +1872,13 @@ function animate() {
 
     if (worldRunning || inventoryOpen) {
         updateWorldClock(dt);
-        if (!document.hidden) world.rain.weather.step(dt);
+        if (!document.hidden) {
+            world.rain.weather.step(dt);
+            // O relâmpago precisa do mesmo dt do clima: ele agenda em segundos
+            // de jogo e o clarão dura um quarto de segundo — um quadro perdido
+            // apareceria como um pisca cortado.
+            currentStorm()?.update(dt, world.rain.weather.stormIntensity);
+        }
         updateFurnaces(dt);
         world.furnaceSmoke.update(dt, GAME_SETTINGS.particles === 'off' ? NO_FURNACES : furnaces, world, player.pos);
         if (inventoryOpen && station && station.type === 'furnace') {
@@ -1950,7 +1975,8 @@ function animate() {
         : gfx.mode === 'max' ? Infinity : typeof gfx.mode === 'number' ? gfx.mode : gfx.scale;
     if ((worldRunning || inventoryOpen || !rainQuality) && !document.hidden) {
         const slope = 0.035 + 0.19 * windState.level;
-        rain.update(dt, eye, rainQuality, intensity, worldSky.day, slope * windDirection.x, slope * windDirection.z);
+        rain.update(dt, eye, rainQuality, intensity, worldSky.day, slope * windDirection.x, slope * windDirection.z,
+            rain.weather.stormIntensity);
     }
     let sheltered = false;
     if (intensity > 0 && worldRunning) {

@@ -94,29 +94,115 @@ export function createCeilingMap(read) {
     };
 }
 
+// --- Tempestade --------------------------------------------------------------
+//
+// Três estados de clima: `clear`, `rain` e `storm`. A chuva continua sendo a
+// intensidade (0..1); a tempestade é a **intensidade com outro temperamento** e
+// ganha um segundo número, `stormIntensity`, que sobe devagar e é ele que
+// manda no vento, nas nuvens e nos relâmpagos.
+//
+// Por que dois números: a chuva começa e para com transições de cinco segundos
+// (o jogador vê a cortina de água abrir e fechar). A tempestade é lenta em tudo
+// — crescer de nublado a tempestade leva [[STORM_RISE_SECONDS]], e o que muda
+// no céu acompanha a mesma rampa, então não há um "estalo" de nuvem preta.
+
+/** Tempo de rampa da tempestade (segundos) para subir e para dissipar. */
+export const STORM_RISE_SECONDS = 12;
+export const STORM_FALL_SECONDS = 20;
+
+/** Chance de uma frente de chuva evoluir para tempestade no ciclo natural. */
+const STORM_GROWTH_CHANCE = 0.08;
+
+/** Quanto tempo uma tempestade natural dura antes de dissipar para chuva. */
+const STORM_DURATION_MIN = 45;
+const STORM_DURATION_MAX = 95;
+
+/**
+ * Modos aceitos pelos comandos e pela rede. `thunder` é o nome do Minecraft
+ * para tempestade; a tabela de chat também aceita `storm`.
+ */
+export const WEATHER_MODES = Object.freeze(['rain', 'storm', 'clear', 'auto']);
+
+/** O estado do clima para um modo — é o que o `/clima` escreve. */
+export function weatherModeOf(mode) {
+    return mode === 'storm' || mode === 'thunder' ? 'storm'
+        : mode === 'rain' ? 'rain'
+            : mode === 'clear' ? 'clear'
+                : mode === 'auto' ? 'auto' : null;
+}
+
 export function createRainWeather(seed) {
     const random = mulberry32(seed ^ 0xa17e);
     let automatic = true, target = 0, intensity = 0;
+    let storm = 0, stormTarget = 0, stormHold = 0;
     const duration = () => target ? 40 + random() * 80 : 150 + random() * 210;
     let remaining = duration();
     return {
         get intensity() { return intensity; },
-        set(mode) {
-            automatic = mode === 'auto';
-            if (!automatic) target = mode === 'rain' ? 1 : 0;
-            remaining = duration();
+        /** 0..1 — quanto de tempestade há por cima da chuva. */
+        get stormIntensity() { return storm; },
+        /** O estado que o jogador escolheu (ou o natural): `clear`/`rain`/`storm`. */
+        get mode() {
+            if (!automatic) return stormTarget > 0 ? 'storm' : target === 1 ? 'rain' : 'clear';
+            return storm > 0.02 ? 'storm' : intensity > 0.02 ? 'rain' : 'clear';
         },
-        follow(value) {
+        set(mode) {
+            const state = weatherModeOf(mode);
+            if (!state) return false;
+            automatic = state === 'auto';
+            if (!automatic) {
+                // `storm` implica chuva: a tempestade sem a cortina de água não
+                // existe — e a rampa da intensidade já dá o tempo do trovão.
+                target = state === 'clear' ? 0 : 1;
+                stormTarget = state === 'storm' ? 1 : 0;
+                stormHold = state === 'storm' ? STORM_DURATION_MAX : 0;
+            } else {
+                // Voltar ao automático não zera o que está no céu: a nuvem
+                // dissipa pela rampa, como qualquer outra mudança.
+                stormHold = 0;
+            }
+            remaining = duration();
+            return true;
+        },
+        /**
+         * Segue o anfitrião: a chuva recebida manda na intensidade e a
+         * tempestade recebida (`storm`, opcional) manda no segundo número.
+         * Sem `storm` no pacote — um anfitrião antigo — o convidado não inventa
+         * relâmpago sozinho: a tempestade fica em zero.
+         */
+        follow(value, stormValue) {
             automatic = false;
             target = value;
+            stormTarget = stormValue >= 0.01 ? Math.min(1, stormValue) : 0;
         },
         step(dt) {
-            if (automatic && (remaining -= dt) <= 0) {
-                target = 1 - target;
-                remaining = duration();
+            if (!(dt > 0)) return;
+            if (automatic) {
+                if (stormTarget > 0) {
+                    stormHold -= dt;
+                    // A tempestade natural dura um tempo e volta a ser chuva
+                    // comum — ela não fica presa no máximo para sempre.
+                    if (stormHold <= 0) stormTarget = 0;
+                }
+                if ((remaining -= dt) <= 0) {
+                    target = 1 - target;
+                    remaining = duration();
+                    // A chuva que começa pode evoluir: é o "ocasionalmente" do
+                    // ciclo natural, decidido uma vez por frente de chuva.
+                    if (target === 1 && random() < STORM_GROWTH_CHANCE) {
+                        stormTarget = 1;
+                        stormHold = STORM_DURATION_MIN + random() * (STORM_DURATION_MAX - STORM_DURATION_MIN);
+                    }
+                }
             }
             const delta = dt / 5;
             intensity += Math.max(-delta, Math.min(delta, target - intensity));
+            // A rampa da tempestade é assimétrica: subir é mais rápido do que
+            // dissipar (o tempo fecha depressa e abre devagar).
+            const rise = dt / (stormTarget > storm ? STORM_RISE_SECONDS : STORM_FALL_SECONDS);
+            storm += Math.max(-rise, Math.min(rise, stormTarget - storm));
+            if (storm < 1e-4) storm = 0;
+            if (storm > 1 - 1e-4) storm = 1;
         },
     };
 }
@@ -282,11 +368,17 @@ export function createWorldRain({ scene, seed, readCeiling, texture = getRainDro
     scene.add(mesh);
     let lastX = Infinity, lastY = Infinity, lastZ = Infinity, previousCount = 0;
 
-    function update(dt, eye, quality, intensity, day, windX, windZ) {
+    function update(dt, eye, quality, intensity, day, windX, windZ, stormIntensity = 0) {
         const count = Math.round(rainDropLimit(quality) * intensity);
         geometry.instanceCount = count;
         mesh.visible = false;
         if (!count) { previousCount = 0; splashes.clear(); return; }
+        // Tempestade: a cortina inclina e acelera. O vento entra **aqui**, e não
+        // em quem chama, porque é a gota que responde a ele — o mesmo vetor
+        // serve para a inclinação visual e para o deslocamento real da gota.
+        const gust = 1 + 1.6 * stormIntensity;
+        windX *= gust; windZ *= gust;
+        const fallScale = 1 + 0.35 * stormIntensity;
         ceilings.center(eye.x, eye.z);
         const reset = Math.hypot(eye.x - lastX, eye.z - lastZ) >= RADIUS || Math.abs(eye.y - lastY) >= HEIGHT;
         const top = eye.y + 16, bottom = top - HEIGHT;
@@ -304,7 +396,7 @@ export function createWorldRain({ scene, seed, readCeiling, texture = getRainDro
                 x = eye.x + Math.cos(angle) * radius; z = eye.z + Math.sin(angle) * radius;
                 y = top;
             } else {
-                const fall = speeds[i] * dt, drift = fall * styles[k + 3];
+                const fall = speeds[i] * fallScale * dt, drift = fall * styles[k + 3];
                 x = positions[k] + windX * drift; z = positions[k + 2] + windZ * drift;
                 y = positions[k + 1] - fall;
                 const dx = x - eye.x, dz = z - eye.z, r2 = dx * dx + dz * dz;

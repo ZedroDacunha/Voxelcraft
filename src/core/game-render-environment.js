@@ -467,6 +467,9 @@ function applyGameSettings(settings, { quiet = false } = {}) {
     GAME_SETTINGS.leaves = settings.leaves;
     GAME_SETTINGS.cameraBob = settings.cameraBob;
     GAME_SETTINGS.hurtFlash = settings.hurtFlash;
+    // Conforto visual do relâmpago: vale na hora, no raio que já está no ar.
+    GAME_SETTINGS.lightningFlash = settings.lightningFlash;
+    world?.storm?.setComfort?.(settings.lightningFlash === 'suave' ? 0.5 : 1);
     worldClouds.setVisible(settings.clouds !== 'off');
     applyUiScale(settings);
     // Toque: lado e tamanho dos controles valem na hora, inclusive com o dedo

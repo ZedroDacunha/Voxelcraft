@@ -141,15 +141,28 @@ test('chuva usa um laço filtrado, suaviza ganho e corte sob abrigo e silencia n
 test('comandos, Tab e validação de pacotes reconhecem os modos de clima', () => {
     let mode;
     for (const [command, wanted] of [['weather rain', 'rain'], ['weather clear', 'clear'],
-        ['clima chuva', 'rain'], ['clima limpo', 'clear'], ['clima auto', 'auto'], ['weather auto', 'auto']]) {
+        ['clima chuva', 'rain'], ['clima limpo', 'clear'], ['clima auto', 'auto'], ['weather auto', 'auto'],
+        // A tempestade entrou na Parte 1.1: os dois nomes do Minecraft e o
+        // português do `/clima` chegam ao mesmo modo.
+        ['weather thunder', 'storm'], ['weather storm', 'storm'], ['clima tempestade', 'storm']]) {
         assert.equal(runChatCommand('/' + command, { setWeather(value) { mode = value; } }).ok, true);
         assert.equal(mode, wanted);
-        assert.deepEqual(completionsFor('/' + command.slice(0, -1)).matches.map(m => m.insert), [command.split(' ')[1] + ' ']);
+        // O Tab sugere a palavra digitada, não o modo: `thunder` continua
+        // `thunder` na linha, e o sistema recebe `storm`.
+        if (command.split(' ')[1] !== 'storm') {
+            assert.deepEqual(completionsFor('/' + command.slice(0, -1)).matches.map(m => m.insert), [command.split(' ')[1] + ' ']);
+        }
         assert.ok(validPacket({ kind: 'weather', mode }));
     }
-    assert.equal(runChatCommand('/clima tempestade', {}).ok, false);
+    // A palavra em português não é pacote válido: na rede o modo é o do sistema.
     assert.equal(validPacket({ kind: 'weather', mode: 'tempestade' }), false);
+    assert.equal(runChatCommand('/clima tornado', {}).ok, false);
     const pose = { kind: 'pose', x: 0, y: 0, z: 0, yaw: 0, clock: 0.25 };
     for (const rain of [0, 0.4, 1]) assert.ok(validPacket({ ...pose, rain }));
     for (const rain of [NaN, 'rain', -1, 2]) assert.equal(validPacket({ ...pose, rain }), false);
+    // O `storm` do pose é opcional (anfitrião antigo não manda) e tem a mesma
+    // faixa da chuva quando vem.
+    for (const storm of [0, 0.4, 1]) assert.ok(validPacket({ ...pose, rain: 1, storm }));
+    assert.ok(validPacket(pose));
+    for (const storm of [NaN, 'storm', -1, 2]) assert.equal(validPacket({ ...pose, storm }), false);
 });
