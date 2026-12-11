@@ -100,6 +100,16 @@ export const GAME_SETTING_FIELDS = Object.freeze({
         default: 'on',
         format: value => GAME_SETTING_FIELDS.hurtFlash.labels[value] ?? 'Ligado',
     }),
+    // Clarão do relâmpago: o pisca da tempestade pode incomodar quem tem
+    // fotossensibilidade. Em `suave` o raio continua desenhado e o trovão
+    // continua chegando na hora certa — só o pico de brilho é atenuado, então
+    // ninguém perde informação do jogo, só intensidade.
+    lightningFlash: Object.freeze({
+        choices: Object.freeze(['on', 'suave']),
+        labels: Object.freeze({ on: 'Normal', suave: 'Suave' }),
+        default: 'on',
+        format: value => GAME_SETTING_FIELDS.lightningFlash.labels[value] ?? 'Normal',
+    }),
     // Toque: de que lado ficam joystick e botões (canhoto troca tudo de lado) e
     // o tamanho dos controles. Valem só no modo toque; no desktop não há o que
     // mudar, mas a preferência fica guardada para o celular.

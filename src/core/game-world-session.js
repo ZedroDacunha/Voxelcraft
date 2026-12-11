@@ -1965,7 +1965,7 @@ function startOnlinePlay() {
             peerAvatar.root.visible = true;
             if (onlineGuest) {
                 worldClock.time = packet.clock;
-                if (packet.rain !== undefined) world.rain.weather.follow(packet.rain);
+                if (packet.rain !== undefined) world.rain.weather.follow(packet.rain, packet.storm);
             }
         }
     });
@@ -1975,7 +1975,11 @@ function updateOnlinePlay(now, dt) {
     if (!online.connected) return;
     if (now >= nextPoseAt) {
         nextPoseAt = now + 100;
-        online.send({ kind: 'pose', x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: look.yaw, clock: worldClock.time, rain: world.rain.weather.intensity });
+        // `storm` vai junto da chuva: o convidado precisa saber que a frente é
+        // tempestade, não só que está chovendo forte. Anfitrião antigo não manda
+        // o campo e o convidado cai na chuva comum (`follow` trata isso).
+        online.send({ kind: 'pose', x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: look.yaw,
+            clock: worldClock.time, rain: world.rain.weather.intensity, storm: world.rain.weather.stormIntensity });
     }
     if (!peerPose) return;
     const body = peerAvatar.root;

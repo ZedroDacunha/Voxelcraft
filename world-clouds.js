@@ -22,6 +22,9 @@ export function createWorldClouds({ THREE, Noise2D, faces, config = WORLD_CLOUD_
     const night = new THREE.Color(0x303952);
     const dayColor = new THREE.Color(0xfafcff);
     const duskShade = new THREE.Color(0xa69db2);
+    // A cor do clarão vista da nuvem: o mesmo azul-violeta do céu, um pouco
+    // dessaturado porque a nuvem o difunde.
+    const flashTint = new THREE.Color(0xc9d8f2);
     const uniforms = {
         ambientTint: { value: dayColor.clone() },
         rimTint: { value: new THREE.Color(0xffc38f) },
@@ -155,9 +158,14 @@ export function createWorldClouds({ THREE, Noise2D, faces, config = WORLD_CLOUD_
         cloudMesh.position.set((cellX + state.scroll) * config.cellSize, config.height, cellZ * config.cellSize);
     }
 
-    function updateTint(day, warm, sunDirection, rainIntensity = 0) {
+    function updateTint(day, warm, sunDirection, rainIntensity = 0, stormIntensity = 0, flash = 0) {
         uniforms.ambientTint.value.copy(night).lerp(dayColor, day).lerp(duskShade, warm * 0.85);
         if (rainIntensity) uniforms.ambientTint.value.multiplyScalar(1 - 0.52 * rainIntensity);
+        // A nuvem de trovoada desce mais um degrau de luz que a da chuva. O
+        // clarão, por outro lado, acende a base da nuvem por dentro — é o que
+        // faz o relâmpago "aparecer" no céu mesmo sem o raio desenhado.
+        if (stormIntensity) uniforms.ambientTint.value.multiplyScalar(1 - 0.30 * stormIntensity);
+        if (flash > 0) uniforms.ambientTint.value.lerp(flashTint, Math.min(0.75, flash * 0.75));
         uniforms.warmth.value = warm * (1 - rainIntensity);
         uniforms.sunDirection.value.copy(sunDirection);
     }

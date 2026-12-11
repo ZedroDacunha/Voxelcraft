@@ -186,12 +186,35 @@ function usageOf(command) {
  * `ok: false` (o chat pinta de vermelho, como no Minecraft). `usage` é o texto
  * que o `/help` mostra e o que a pré-seleção vai sugerir.
  */
+// `thunder` é o nome do Minecraft para a tempestade; `storm` entra como sinônimo
+// e o `/clima` fala português. A ordem é a da lista do Tab — tempestade primeiro
+// porque é o que o jogador está procurando quando digita `/weather t`.
 export const WEATHER_WORDS = Object.freeze({
-    weather: Object.freeze(['rain', 'clear', 'auto']),
-    clima: Object.freeze(['chuva', 'limpo', 'auto']),
+    weather: Object.freeze(['thunder', 'storm', 'rain', 'clear', 'auto']),
+    clima: Object.freeze(['tempestade', 'chuva', 'limpo', 'auto']),
 });
-const weatherModes = ['rain', 'clear', 'auto'];
-const weatherReplies = ['A chuva vai começar.', 'O tempo vai abrir.', 'Ciclo natural do clima ativado.'];
+// Uma linha por palavra de cada comando, na mesma ordem: o modo que o
+// `setWeather` recebe e o que o chat responde. Índice em `WEATHER_WORDS[comando]`.
+const WEATHER_REPLIES = Object.freeze({
+    weather: Object.freeze([
+        'A tempestade chegou.',
+        'A tempestade chegou.',
+        'A chuva vai começar.',
+        'O tempo vai abrir.',
+        'Ciclo natural do clima ativado.',
+    ]),
+    clima: Object.freeze([
+        'A tempestade chegou.',
+        'A chuva vai começar.',
+        'O tempo vai abrir.',
+        'Ciclo natural do clima ativado.',
+    ]),
+});
+// As palavras de cada comando, na mesma ordem, viram o modo do sistema.
+const WEATHER_MODES = Object.freeze({
+    weather: Object.freeze(['storm', 'storm', 'rain', 'clear', 'auto']),
+    clima: Object.freeze(['storm', 'rain', 'clear', 'auto']),
+});
 
 export const CHAT_COMMANDS = Object.freeze([
     {
@@ -310,13 +333,13 @@ export const CHAT_COMMANDS = Object.freeze([
         },
     },
     ...Object.entries(WEATHER_WORDS).map(([name, words]) => ({
-        name, usage: `/${name} <${words.join('|')}>`, summary: 'controla a chuva e o ciclo natural',
+        name, usage: `/${name} <${words.join('|')}>`, summary: 'controla a chuva, a tempestade e o ciclo natural',
         run(ctx, args) {
             const index = args.length === 1 ? words.indexOf(args[0].toLowerCase()) : -1;
             if (index < 0) return usageOf(this);
             if (!ctx.setWeather) return fail('Clima indisponível nesta partida.');
-            ctx.setWeather(weatherModes[index]);
-            return succeed(weatherReplies[index]);
+            ctx.setWeather(WEATHER_MODES[name][index]);
+            return succeed(WEATHER_REPLIES[name][index]);
         },
     })),
     {

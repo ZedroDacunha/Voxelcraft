@@ -1,6 +1,8 @@
-// Efeitos: a sub-tela dentro de Gráficos com os cinco on/off — partículas,
-// nuvens, folhas, balanço da câmera e flash de dano — e o jogo obedecendo na
-// hora. Cada toggle tem um portão próprio no game.js; aqui ficam os portões.
+// Efeitos: a sub-tela dentro de Gráficos com os seis controles — os cinco
+// on/off (partículas, nuvens, folhas, balanço da câmera e flash de dano) e o
+// conforto visual do relâmpago, que escolhe entre `Normal` e `Suave` — e o jogo
+// obedecendo na hora. Cada toggle tem um portão próprio no game.js; aqui ficam
+// os portões.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -14,17 +16,22 @@ const root = file => path.join(import.meta.dirname, '..', file);
 const html = readFileSync(root('index.html'), 'utf8');
 const game = readCoreSource();
 
-const KEYS = ['particles', 'clouds', 'leaves', 'cameraBob', 'hurtFlash'];
+const KEYS = ['particles', 'clouds', 'leaves', 'cameraBob', 'hurtFlash', 'lightningFlash'];
 
-test('os cinco efeitos são campos on/off, ligados por padrão, sem barra', () => {
+test('os efeitos são campos de lista, padrão ligado, sem barra', () => {
     assert.deepEqual(EFFECTS_OPTION_CONTROLS.map(row => row.key), KEYS);
     for (const key of KEYS) {
         const field = GAME_SETTING_FIELDS[key];
-        assert.deepEqual([...field.choices], ['on', 'off'], key);
+        // Os cinco de sempre são on/off; o clarão do relâmpago troca entre
+        // normal e suave (conforto visual), e não desliga o relâmpago — quem
+        // quer tempestade quer o raio, só não quer o pisca forte.
+        const esperado = key === 'lightningFlash' ? ['on', 'suave'] : ['on', 'off'];
+        assert.deepEqual([...field.choices], esperado, key);
         assert.equal(field.default, 'on', key);
         assert.equal(DEFAULT_GAME_SETTINGS[key], 'on', key);
         assert.notEqual(field.slider, true, `${key} é botão de clique, não barra`);
     }
+    assert.equal(GAME_SETTING_FIELDS.lightningFlash.format('suave'), 'Suave');
     // o formato devolve o rótulo da linha; o jogo lê on/off
     assert.equal(GAME_SETTING_FIELDS.particles.format('off'), 'Desligadas');
     assert.equal(GAME_SETTING_FIELDS.clouds.format('on'), 'Ligadas');
@@ -48,7 +55,7 @@ test('Efeitos é sub-tela de Gráficos, aberta por botão na grade de Gráficos'
     assert.match(html, /<div class="options-grid" id="options-effects-grid" hidden>/);
 });
 
-test('as cinco linhas existem na grade de Efeitos com nome e valor', () => {
+test('as seis linhas existem na grade de Efeitos com nome e valor', () => {
     const gridAt = html.indexOf('id="options-effects-grid"');
     for (const { button, output, label } of EFFECTS_OPTION_CONTROLS) {
         const at = html.indexOf(`id="${button}"`);
@@ -59,7 +66,7 @@ test('as cinco linhas existem na grade de Efeitos com nome e valor', () => {
     }
 });
 
-test('applyGameSettings espelha os cinco campos e avisa as nuvens na hora', () => {
+test('applyGameSettings espelha os campos e avisa as nuvens na hora', () => {
     for (const key of KEYS) {
         assert.ok(game.includes(`GAME_SETTINGS.${key} = settings.${key};`), `snapshot de ${key} ausente`);
     }
