@@ -1,6 +1,8 @@
 // IA tática do zumbi. Coordenadas, caches e filas pertencem à entidade;
 // nenhum Vector3, array ou closure é criado nas sondagens por quadro.
-export const ZOMBIE_SOUND_RADIUS=Object.freeze({run:7,break:10,place:10,door:9});
+// `storm` é o trovão: mais longo que os outros, então alcança mais longe. O
+// zumbi não foge — ele investiga, e é o mesmo caminho do barulho de porta.
+export const ZOMBIE_SOUND_RADIUS=Object.freeze({run:7,break:10,place:10,door:9,storm:24});
 export const ZOMBIE_HORDE_RADIUS=9;
 const ANGLES=Object.freeze([0,Math.PI/6,-Math.PI/6,Math.PI/3,-Math.PI/3,Math.PI/2,-Math.PI/2,2*Math.PI/3,-2*Math.PI/3,Math.PI]);
 const SIDE=41, CELLS=SIDE*SIDE, HALF=20;

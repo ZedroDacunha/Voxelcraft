@@ -21,6 +21,13 @@ import { creatureInReach, hurtFlashFor, hurtScaleFor } from './world-mob-hit.js'
 import { floorDiv as defaultFloorDiv } from './world-grid.js';
 import { hash2 as defaultHash2 } from './world-math.js';
 import { DUST_LANDING_PUFF, createCreatureDust, dustStep } from './world-creature-dust.js';
+import {
+    MOFIM_STORM_RADIUS, MOFIM_STORM_SCARE_TIME, stormThreatFor, withinStormRange,
+} from './src/world/world-storm-reaction.js';
+
+// Origem do susto por trovão: o ponto do impacto. Um objeto do módulo, nunca um
+// por criatura — o laço de update não aloca.
+const STORM_ORIGIN = { x: 0, z: 0 };
 
 /** Linhas de spawn por vez (o resto do mundo continua vazio: é bicho, não enxame). */
 export const CREATURE_LIMIT = 3;
@@ -761,7 +768,7 @@ export function createCreatureSystemClass({
             return false;
         }
 
-        update(dt, player, active, { night = 1 } = {}) {
+        update(dt, player, active, { night = 1, storm = null } = {}) {
             if (!active) return;
             const at = now();
             const nightNow = Number.isFinite(Number(night)) ? Number(night) : 1;
@@ -831,6 +838,18 @@ export function createCreatureSystemClass({
                 }
                 if (shouldFlee({ distance: distanceToPlayer, playerSpeed, crouching })) {
                     this.scare(e, at, playerPos);
+                }
+                // Trovão: o Mofim não é corajoso. Perto do impacto ele dá um
+                // grito curto e uma esquiva no ar para longe do clarão — o
+                // mesmo `scare` da chegada do jogador, com o impacto como
+                // origem. Só reage uma vez por raio e se ainda não estiver
+                // fugindo (senão cada relâmpago reiniciaria o susto).
+                if (storm && storm.active && !(at < e.scaredUntil) &&
+                    withinStormRange(e.x, e.z, storm.boltX, storm.boltZ, MOFIM_STORM_RADIUS)) {
+                    stormThreatFor(STORM_ORIGIN, storm.boltX, storm.boltZ);
+                    this.scare(e, at, STORM_ORIGIN);
+                    e.scaredUntil = at + MOFIM_STORM_SCARE_TIME;
+                    storm.mofim++;
                 }
                 const fleeing = at < e.scaredUntil;
 

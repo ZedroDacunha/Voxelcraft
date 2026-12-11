@@ -41,6 +41,13 @@ import { createSheepAI, rememberGrazed, localFootY, safeDirection, safeHeading,
     coveredAt, findResource, nearestPredator, predatorAlert, advancePredator,
     nearestAdult, electLeader, shareHerdGoal, separatedHeading, AI_SCAN_MIN, AI_SCAN_MAX,
     AI_NIGHT, AI_RAIN, AI_PREDATOR_SCAN_MIN, AI_PREDATOR_SCAN_MAX } from './src/entities/sheep-ai.js';
+import {
+    SHEEP_STORM_RADIUS, stormThreatFor, withinStormRange,
+} from './src/world/world-storm-reaction.js';
+
+// O "predador" do trovão é o ponto do impacto. Objeto único do módulo: o
+// susto passa por `predatorAlert` a cada ovelha e não pode alocar um por ovelha.
+const STORM_THREAT = { x: 0, z: 0 };
 
 /** Quantas ovelhas cabem no mundo ao mesmo tempo. */
 export const SHEEP_LIMIT = 6;
@@ -1604,10 +1611,25 @@ export function createSheepSystemClass({
             e.x=nx;e.z=nz;e.y=ny;return true;
         }
 
-        scanSheep(e,at,day,rainIntensity,zombies,skyLight,distanceToPlayer) {
+        scanSheep(e,at,day,rainIntensity,zombies,skyLight,distanceToPlayer,storm=null) {
             const ai=e.ai;
             if(!ai)return;
             advancePredator(e,at,SHEEP_FLEE_TIME);
+            // Trovão: o rebanho perto do impacto para tudo e corre para longe
+            // dele. Passa pela **mesma** `predatorAlert` do zumbi, então o
+            // contágio continua sendo um só por rebanho, com atraso — e não um
+            // efeito dominó a cada relâmpago.
+            if(storm&&storm.active&&!e.dying&&at>=e.fleeUntil&&
+                withinStormRange(e.x,e.z,storm.boltX,storm.boltZ,SHEEP_STORM_RADIUS)) {
+                stormThreatFor(STORM_THREAT,storm.boltX,storm.boltZ);
+                if(predatorAlert(this,e,at,STORM_THREAT,SHEEP_SCARE_SPREAD,
+                    SHEEP_CONTAGION_DELAY_MIN,SHEEP_CONTAGION_DELAY_MAX,hash2)) {
+                    cancelSheepInterest(e);
+                    e.lastBleatAt=at;
+                    onBleat?.({reason:'alert',distance:distanceToPlayer,entity:e});
+                    storm.sheep++;
+                }
+            }
             if(at>=e.fleeUntil)ai.panic=false;
             if(at>=ai.nextPredatorScan&&tryConsumeSensorBudget('normal','volume')) {
                 ai.nextPredatorScan=at+AI_PREDATOR_SCAN_MIN+hash2(e.id,Math.floor(at*10),917)*(AI_PREDATOR_SCAN_MAX-AI_PREDATOR_SCAN_MIN);
@@ -1831,7 +1853,7 @@ export function createSheepSystemClass({
             return { entity: golpe.entity, herd: target.herd, killed: golpe.killed, drops: golpe.drops };
         }
 
-        update(dt, player, active, { day = 1, heldItemId = player?.heldItemId, rainIntensity=0, zombies=null, skyLight=null } = {}) {
+        update(dt, player, active, { day = 1, heldItemId = player?.heldItemId, rainIntensity=0, zombies=null, skyLight=null, storm=null } = {}) {
             if (!active) return;
             const at = now();
             const stepDustQuality=onFootstep?Math.max(0,Number(dustQuality())||0):0;
@@ -1878,7 +1900,7 @@ export function createSheepSystemClass({
                     applySheepFacePose(e,at,dt,0,true,-1,flash,1);
                     continue;
                 }
-                this.scanSheep(e,at,dayNow,rainIntensity,zombies,skyLight,distanceToPlayer);
+                this.scanSheep(e,at,dayNow,rainIntensity,zombies,skyLight,distanceToPlayer,storm);
                 const mother=e.isBaby?this.adultFor(e):null;
                 // Susto: chegou perto correndo (ou andando rápido) e não está
                 // agachado → ela para, ergue a cabeça e encara. O bando encara

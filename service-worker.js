@@ -25,7 +25,7 @@
 // versões antigas do cache.
 
 const CACHE_PREFIX = 'voxel-sandbox';
-const CACHE_VERSION = 'v70';
+const CACHE_VERSION = 'v71';
 const CACHE_NAME = `${CACHE_PREFIX}-${CACHE_VERSION}`;
 const OFFLINE_DOCUMENT = './index.html';
 const TOOLS_PATH = new URL('./tools/', self.location).pathname;
@@ -62,6 +62,10 @@ const MINIMUM_SHELL = [
     // Tempestade: o módulo puro dos relâmpagos entra no grafo do game.js e é
     // lido pelo céu; sem ele a casca offline perde o raio e o clarão.
     './src/world/world-storm.js',
+    // Trovão (Parte 1.2): o módulo puro do atraso/atenuação/fila entra no grafo
+    // do game.js e do world-audio.js; sem ele a casca offline fica muda.
+    './src/world/world-thunder.js',
+    './src/world/world-storm-reaction.js',
     './src/world/world-mesher-render.js',
     './src/world/world-sand-bits.js',
     // Decoração das cavernas: o módulo puro entra no grafo do worker de
