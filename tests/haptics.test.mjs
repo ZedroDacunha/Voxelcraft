@@ -8,9 +8,10 @@ import {
 } from '../world-haptics.js';
 import { DEFAULT_GAME_SETTINGS, formatSetting, sanitizeGameSettings } from '../world-game-settings.js';
 import { TOUCH_OPTION_CONTROLS } from '../world-options-view.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+const game = readCoreSource();
 const hapticsModule = readFileSync(new URL('../src/audio/haptics.js', import.meta.url), 'utf8');
 const dialog = html.slice(html.indexOf('<dialog id="options-dialog"'), html.indexOf('id="world-dialog"'));
 

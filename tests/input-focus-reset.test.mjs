@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { resetInputState, bindInputFocusReset } from '../src/core/game-pointer-lock.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const flags = ['moveForward', 'moveBackward', 'moveLeft', 'moveRight', 'jumpHeld',
     'swimStrokeLocked', 'isSprinting', 'wantToCrouch', 'leftHeld', 'mouseLeftHeld'];
@@ -39,7 +39,7 @@ test('blur, aba oculta e perda do elemento real do lock limpam todos os inputs',
     assert.equal(state.moveForward, true, 'listener removido');
 });
 test('chat, inventário, pausa, opções e encerramento online usam reset antes da UI', () => {
-    const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const game = readCoreSource();
     assert.match(game, /function openChat\(text = ''\) \{[\s\S]*?resetInputFlags\(\);\s*const draft/);
     assert.match(game, /function openInventory\(st = null,[\s\S]*?resetInputFlags\(\);\s*setRecipeBookOpen/);
     assert.match(game, /if \(pauseMenuShown\) resetInputFlags\(\)/);

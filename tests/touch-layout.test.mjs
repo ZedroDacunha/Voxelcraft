@@ -10,10 +10,11 @@ import {
     clampTouchScale, touchLayoutState, touchStickRadius,
 } from '../world-touch-layout.js';
 import { OPTION_CONTROLS, TOUCH_OPTION_CONTROLS } from '../world-options-view.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
-const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+const game = readCoreSource();
 const view = readFileSync(new URL('../world-options-view.js', import.meta.url), 'utf8');
 
 const dialog = html.slice(html.indexOf('<dialog id="options-dialog"'), html.indexOf('id="world-dialog"'));
@@ -150,7 +151,10 @@ test('o resumo do botão não é confundido com o valor de uma barra', () => {
 // --- jogo e CSS ---------------------------------------------------------
 
 test('o jogo aplica lado e tamanho, inclusive ao vivo no ESC', () => {
-    assert.match(game, /import \{ touchLayoutState, touchStickRadius \} from '\.\.\/\.\.\/world-touch-layout\.js';/);
+    // Depois da modularização os dois nomes entraram por módulos diferentes:
+    // touchLayoutState acompanha o HUD e touchStickRadius o desenho dos controles.
+    assert.match(game, /import \{ touchLayoutState \} from '\.\.\/\.\.\/world-touch-layout\.js';/);
+    assert.match(game, /import \{ touchStickRadius \} from '\.\.\/\.\.\/world-touch-layout\.js';/);
     assert.match(game, /document\.body\.classList\.toggle\('touch-left', state\.lefty\);/);
     assert.match(game, /document\.body\.style\.setProperty\('--touch-scale', String\(state\.size\)\);/);
     // applyGameSettings roda no começo e a cada mudança de opção

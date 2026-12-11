@@ -6,9 +6,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 
 import { STEP_STRIDE } from '../world-step-sounds.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 import {
     GAIT_BOB_X,
     GAIT_BOB_Y,
@@ -191,7 +191,7 @@ test('quanto balança em cada situação: chão, corrida, água e agachado', () 
 // ------------------------------------------------ a ligação no jogo
 
 test('game.js lê a passada para o balanço, o braço e o som', () => {
-    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const source = readCoreSource();
     assert.match(source, /import \{ advanceGait, createGait, gaitPose \} from '\.\.\/\.\.\/world-gait\.js'/);
     assert.match(source, /const gait = createGait\(\)/);
     assert.doesNotMatch(source, /bobTimer/, 'o cronômetro paralelo do braço saiu de cena');

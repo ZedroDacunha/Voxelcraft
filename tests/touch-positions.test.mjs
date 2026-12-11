@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 import {
     TOUCH_EDIT_EVENT, TOUCH_EDIT_MARGIN, TOUCH_OFFSET_LIMIT, TOUCH_PIECES,
@@ -11,7 +12,7 @@ import {
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
-const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+const game = readCoreSource();
 const view = readFileSync(new URL('../world-options-view.js', import.meta.url), 'utf8');
 const dialog = html.slice(html.indexOf('<dialog id="options-dialog"'), html.indexOf('id="world-dialog"'));
 
@@ -26,7 +27,17 @@ function fakeStorage(initial = {}) {
 }
 
 function sliceFn(source, name) {
-    const start = source.indexOf(`function ${name}(`);
+    // Na modularização o game-state.js ganhou setters `setX` de uma linha antes
+    // de a função de verdade aparecer: acha a definição com corpo, não o setter.
+    let start = -1, from = 0;
+    for (;;) {
+        const i = source.indexOf(`function ${name}(`, from);
+        if (i < 0) break;
+        const head = source.slice(i, source.indexOf('\n', i));
+        const isSetter = head.includes('{ ') && head.trim().endsWith('}');
+        if (!isSetter) { start = i; break; }
+        from = i + 1;
+    }
     assert.ok(start > 0, `função ${name} não encontrada`);
     const next = source.indexOf('\nfunction ', start + 1);
     return source.slice(start, next > 0 ? next : undefined);
@@ -169,7 +180,13 @@ test('Restaurar padrões também devolve os controles ao lugar', () => {
 });
 
 test('o jogo aplica o deslocamento como variável, somada ao layout', () => {
-    assert.match(game, /import \{\n {4}TOUCH_EDIT_EVENT, TOUCH_EDIT_MARGIN, TOUCH_PIECES, TOUCH_RESET_EVENT,\n {4}clampOffsetPx, emptyTouchPositions, loadTouchPositions, offsetPercent, offsetPixels,\n {4}saveTouchPositions,\n\} from '\.\.\/\.\.\/world-touch-positions\.js';/);
+    // A modularização quebrou o import em dois (game.js e game-hud-input.js) e
+    // reordenou os nomes; o que importa é cada símbolo vir do módulo certo.
+    for (const nome of ['TOUCH_EDIT_EVENT', 'TOUCH_EDIT_MARGIN', 'TOUCH_PIECES', 'TOUCH_RESET_EVENT',
+        'clampOffsetPx', 'emptyTouchPositions', 'loadTouchPositions', 'offsetPercent', 'offsetPixels',
+        'saveTouchPositions']) {
+        assert.match(game, new RegExp(`import \\{[^}]*\\b${nome}\\b[^}]*\\} from '\\.\\.\\/\\.\\.\\/world-touch-positions\\.js';`), nome);
+    }
     const apply = sliceFn(game, 'applyTouchPositions');
     assert.match(apply, /el\.style\.setProperty\('--touch-dx', `\$\{offset\.x\.toFixed\(1\)\}px`\);/);
     assert.match(apply, /el\.style\.setProperty\('--touch-dy', `\$\{offset\.y\.toFixed\(1\)\}px`\);/);
@@ -190,7 +207,7 @@ test('o arrasto é preso na tela e grava em % a cada solta', () => {
     assert.match(move, /touchPositions\[touchDrag\.piece\] = offsetPercent\(next, viewport\);/);
 
     const end = sliceFn(game, 'endPieceDrag');
-    assert.match(end, /touchPositions = saveTouchPositions\(touchPositions\);/);
+    assert.match(end, /(?:setTouchPositions\(saveTouchPositions\(touchPositions\)\)|touchPositions = saveTouchPositions\(touchPositions\));/);
 });
 
 test('o modo de edição pausa o jogo, mostra a barra e não deixa jogar', () => {
@@ -214,7 +231,7 @@ test('o modo de edição pausa o jogo, mostra a barra e não deixa jogar', () =>
 
 test('entrar e sair da edição passa por evento, com Pronto e Restaurar', () => {
     assert.match(game, /document\.addEventListener\(TOUCH_EDIT_EVENT, \(\) => setTouchEditing\(true\)\);/);
-    assert.match(game, /document\.addEventListener\(TOUCH_RESET_EVENT, \(\) => \{\n {4}touchPositions = loadTouchPositions\(\);/);
+    assert.match(game, /document\.addEventListener\(TOUCH_RESET_EVENT, \(\) => \{\n {4}(?:setTouchPositions\(loadTouchPositions\(\)\)|touchPositions = loadTouchPositions\(\));/);
     // barra da edição no HTML, escondida fora do modo
     assert.match(html, /<div id="touch-edit-bar" hidden>/);
     assert.match(html, /<button class="classic-btn touch-edit-btn" type="button" id="btn-touch-positions-reset">Restaurar<\/button>/);
@@ -222,7 +239,7 @@ test('entrar e sair da edição passa por evento, com Pronto e Restaurar', () =>
     assert.match(game, /getElementById\('btn-touch-positions-done'\)\?\.addEventListener\('click', \(\) => setTouchEditing\(false\)\);/);
     const reset = game.slice(game.indexOf("getElementById('btn-touch-positions-reset')"),
         game.indexOf("// Hotbar: no toque não existe roda do mouse"));
-    assert.match(reset, /touchPositions = emptyTouchPositions\(\);/);
+    assert.match(reset, /(?:setTouchPositions\(emptyTouchPositions\(\)\)|touchPositions = emptyTouchPositions\(\));/);
     assert.match(reset, /applyTouchPositions\(\);/);
     // o mesmo nome de evento nas duas pontas: quem pede e quem atende
     assert.ok(game.includes('document.addEventListener(TOUCH_EDIT_EVENT'));

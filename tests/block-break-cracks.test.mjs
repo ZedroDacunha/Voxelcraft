@@ -23,6 +23,7 @@ import {
     crackShapeMode, crackStageFor, createBlockCrack,
 } from '../src/world/world-block-crack.js';
 import { BLOCKS, ID } from '../world-catalog.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const ler = caminho => readFileSync(new URL(`../${caminho}`, import.meta.url), 'utf8');
 
@@ -452,7 +453,7 @@ test('módulos novos no importmap, no service worker e no jogo', () => {
         assert.ok(sw.includes(arquivo), `${arquivo} fora do MINIMUM_SHELL`);
     }
     assert.match(sw, /const CACHE_VERSION = 'v\d+';/);
-    const jogo = ler('src/core/game.js');
+    const jogo = readCoreSource();
     assert.match(jogo, /createBlockCrack\(/, 'o jogo monta o decalque pelo módulo novo');
     assert.match(jogo, /blockCrack\?\.strike\(strikes\)/, 'o golpe do braço avisa a rachadura');
     assert.match(jogo, /updateCrackVisual\(dt\)/, 'o quadro avança pulso, luz e opacidade');

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from '../vendor/three/three.module.js';
 import { renderInventoryPlayer } from '../src/inventory/inventory-player-preview.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 test('prévia reutiliza renderer, inverte pixels e restaura destino anterior', () => {
     const previous = {};
@@ -43,7 +44,7 @@ test('destino anterior é restaurado mesmo se a renderização falhar', () => {
 });
 
 test('personagem aparece só no inventário pessoal, com rótulo acessível', () => {
-    const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const game = readCoreSource();
     const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
     const css = readFileSync(new URL('../inventory.css', import.meta.url), 'utf8');
     assert.match(html, /<canvas id="inv-player" role="img" tabindex="0" aria-label="Personagem aventureiro: arraste ou use as setas esquerda e direita para girar" hidden><\/canvas>/);

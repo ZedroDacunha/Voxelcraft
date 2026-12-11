@@ -13,13 +13,19 @@ import { CHUNK_SIZE, WORLD_HEIGHT } from '../../world-save-settings.js';
 import { chunkKey, idx } from '../../world-grid.js';
 import { NO_SHAPES, doorPartShape, variantTile } from '../../src/world/world-geometry.js';
 import { ACTIVE_FURNACE_LIGHT, BLOCK_LIGHT_GAIN, BLOCK_LIGHT_MAX, BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS } from '../../src/world/world-constants.js';
-import { section, worldFixture } from './world-fixture.mjs';
+import { section, sectionIn, worldFixture } from './world-fixture.mjs';
 import { sandConnectionMaskAt } from '../../src/world/world-mesher.js';
 
 const { BLOCKS, ID } = catalog;
 const WaterSystem = createWaterSystemClass({ THREE, BLOCKS, ID, WORLD_HEIGHT });
+// TERRAIN_CONFIG mora em game.js; `class Chunk` foi para game-world-session.js
+// na modularização do núcleo. O fixture compila exatamente esses dois trechos
+// (nada de imports, que o `new Function` não aceita).
 const declarations = [
-    section('const TERRAIN_CONFIG', 'const worldClouds'),
+    // TERRAIN_CONFIG agora vive no game-state.js (raiz do grafo).
+    sectionIn('src/core/game-state.js', 'export const TERRAIN_CONFIG', '\nexport const HAND_BASE')
+        .replace(/^export /gm, ''),
+    sectionIn('src/core/game-world-session.js', 'class Chunk {', 'class World {'),
 ].join('\n');
 
 export function meshBytes(seed, { inspectGeometry = null } = {}) {
@@ -33,7 +39,7 @@ export function meshBytes(seed, { inspectGeometry = null } = {}) {
     Object.assign(world, { scene: new THREE.Scene(), meshScratch: {}, water: new WaterSystem(null),
         blockFacings: new orientation.BlockFacingStore(), sandConnectionMaskAt });
     const { Chunk, generator } = new Function('TerrainGenerator', 'CHUNK_SIZE', 'WORLD_HEIGHT', 'WATER_LEVEL', 'ID', 'seed', 'BIOME', 'TREE_CHANCE_FOREST', 'TREE_CHANCE_PLAINS',
-        section('const TERRAIN_CONFIG', 'const worldClouds') + '\nreturn { Chunk, generator: new TerrainGenerator(seed, TERRAIN_CONFIG) };'
+        declarations + '\nreturn { Chunk, generator: new TerrainGenerator(seed, TERRAIN_CONFIG) };'
     )(TerrainGenerator, CHUNK_SIZE, WORLD_HEIGHT, 26, ID, seed, BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS);
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
         const c = new Chunk(cx + dx, cz + dz);

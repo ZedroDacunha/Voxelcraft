@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 import * as THREE from '../vendor/three/three.module.js';
 import { BLOCKS, ID } from '../world-catalog.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 import {
     SHEEP_COATS,
     SHEEP_GRAZE_BITE,
@@ -1388,7 +1389,7 @@ test('o rebanho não passa de seis no mundo, com o tempo passando', () => {
 });
 
 test('game.js dá velocidade e agachamento à ovelha e liga o golpe nela', () => {
-    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const source = readCoreSource();
     assert.match(source, /mobFramePlayer\.pos\s*=\s*player\.pos;\s*mobFramePlayer\.vel\s*=\s*player\.vel;\s*mobFramePlayer\.crouching\s*=\s*isCrouching;[\s\S]*?sheepSystem\.update\(dt,\s*mobFramePlayer,\s*true,\s*sheepFrame\)/,
         'o susto precisa saber a velocidade e se o jogador está agachado');
     assert.match(source, /const golpe = sheepSystem\.hitAt\(camera\.position, creatureAim, \{ \.\.\.aim, damage: hitDamage \}\)/,

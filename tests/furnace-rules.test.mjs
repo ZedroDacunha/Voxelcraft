@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { stepFurnace, furnaceChunk } from '../world-furnace-rules.js';
 import { CHUNK_SIZE } from '../world-save-settings.js';
 import { ID, ITEMS, SMELT, FUEL } from '../world-catalog.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const furnace = (slots = []) => ({
     inv: { slots: [slots[0] ?? null, slots[1] ?? null, slots[2] ?? null] },
@@ -172,7 +173,7 @@ test('chave inválida devolve null em vez de chunk errado', () => {
     assert.equal(furnaceChunk({}, '1,2,3', 0), null);
 });
 
-const gameSource = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+const gameSource = readCoreSource();
 
 test('o jogo só simula fornos em chunks carregados', () => {
     assert.match(gameSource, /furnaceChunk\(f, key, CHUNK_SIZE\)/);

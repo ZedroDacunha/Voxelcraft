@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 
 import { SOUND_RECIPES } from '../world-audio.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 import {
     FURNACE_AUDIBLE_DISTANCE,
     FURNACE_NEAR_DISTANCE,
@@ -81,7 +81,7 @@ test('receitas do forno: crepitar longo, sopro curto, "pronto" quase metálico',
 });
 
 test('o jogo só pede som quando o passo trouxe evento', () => {
-    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const source = readCoreSource();
     const fn = source.slice(source.indexOf('function updateFurnaces('));
     const body = fn.slice(0, fn.indexOf('\n}'));
 

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 import {
     WIND_ATTACK,
@@ -160,7 +161,7 @@ test('um passo por quadro entrega tempo e amplitude para todos os capins', () =>
 // ------------------------------------------------ ligação com o jogo
 
 test('o jogo liga o vento ao capim e o atualiza com o ambiente', () => {
-    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const source = readCoreSource();
     assert.match(source, /configureWindSway\(material, \{ direction: windDirection \}\)/,
         'o capim precisa receber o shader do vento');
     assert.match(source, /windStep\(windState\.level, windTargetFor\(soundEngine\.getAmbientLevels\(\)\), dt\)/,
@@ -221,7 +222,7 @@ test('o mesmo vento chega ao pó do Mofim', () => {
     assert.match(dust, /windDustSpeed\(wind\.level\)/, 'e usa a velocidade do módulo do vento');
     assert.match(dust, /windGust\(windTime, slot\.phase\)/, 'com a rajada, por partícula');
 
-    const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const game = readCoreSource();
     assert.match(game, /getWind: \(\) => \(\{[\s\S]{0,160}?windState\.level,[\s\S]{0,80}?windState\.time,/,
         'o jogo entrega direção, intensidade e tempo do vento');
 });

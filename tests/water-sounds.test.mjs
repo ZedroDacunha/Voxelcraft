@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 
 import { SOUND_RECIPES } from '../world-audio.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 import {
     SPLASH_MAX_FALL_SPEED,
     createWaterAudioState,
@@ -72,13 +72,13 @@ test('as receitas de água existem e soam como água', () => {
 });
 
 test('game.js usa a transição na física e a braçada ao empurrar a água', () => {
-    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const source = readCoreSource();
     assert.match(source, /const waterSound = waterSoundFor\(waterAudio, \{/);
     assert.match(source, /fallSpeed: player\.vel\.y/);
     assert.match(source, /if \(waterSound\) audio\.play\(waterSound\.name, \{ gainScale: waterSound\.gainScale/);
 
     // as duas saídas de natação (superfície e submerso) tocam a braçada
-    const strokes = [...source.matchAll(/swimStrokeLocked = true;\n\s*(?:if \(player\.vel\.y > 4\.0\)[^\n]*\n\s*)?audio\.play\('swim-stroke'/g)];
+    const strokes = [...source.matchAll(/(?:setSwimStrokeLocked\(true\)|swimStrokeLocked = true);\n\s*(?:if \(player\.vel\.y > 4\.0\)[^\n]*\n\s*)?audio\.play\('swim-stroke'/g)];
     assert.equal(strokes.length, 1, 'braçada na superfície');
     assert.match(source, /Velocidade terminal subindo[\s\S]{0,120}?audio\.play\('swim-stroke'/,
         'braçada também submerso');

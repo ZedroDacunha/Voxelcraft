@@ -5,9 +5,10 @@ import { readFileSync } from 'node:fs';
 import { keyToSlotAction, nextSlotIndex, slotLabel, statusLabels } from '../src/inventory/inventory-a11y.js';
 import { HUNGER_LOW } from '../world-survival-rules.js';
 import { ID, ITEMS } from '../world-catalog.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const read = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
-const gameSource = read('src/core/game.js');
+const gameSource = readCoreSource();
 const htmlSource = read('index.html');
 const inventoryCss = read('inventory.css');
 const styles = read('styles.css');

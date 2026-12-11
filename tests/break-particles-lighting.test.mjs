@@ -38,6 +38,7 @@ import { heldLightFor, heldLightIntensity } from '../world-point-lights.js';
 import { sampleVoxelLight } from '../src/world/world-lighting.js';
 import { clamp01, mulberry32, smoothstep } from '../world-math.js';
 import { ID } from '../world-catalog.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const ler = arquivo => readFileSync(new URL(`../${arquivo}`, import.meta.url), 'utf8');
 const luminancia = cor => 0.2126 * cor.r + 0.7152 * cor.g + 0.0722 * cor.b;
@@ -781,7 +782,7 @@ test('sem `readLight` o pool pinta a cor base pura — o contrato das ferramenta
 test('módulo no importmap, na casca offline e os quatro canais no jogo', () => {
     const index = ler('index.html');
     const sw = ler('service-worker.js');
-    const jogo = ler('src/core/game.js');
+    const jogo = readCoreSource();
     for (const modulo of ['./world-particle-lighting.js', './world-break-particles.js']) {
         assert.ok(index.includes(`"${modulo}": "${modulo}?v=`), `importmap sem ${modulo}`);
         assert.ok(sw.includes(`'${modulo}'`), `casca offline sem ${modulo}`);

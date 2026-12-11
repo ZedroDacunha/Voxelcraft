@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { BLOCKS, ID, ITEMS } from '../world-catalog.js';
 import { CHAT_COMMANDS, TIME_PRESETS, resolveItem } from '../world-chat-commands.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 import {
     CHAT_SUGGESTION_LIMIT,
     completionsFor,
@@ -213,7 +214,7 @@ test('lista vazia não desenha nada e lista curta aparece inteira', () => {
 // ------------------------------------------------ fiação no jogo
 
 test('o Tab do input do chat completa; Shift+Tab volta', () => {
-    const game = read('src/core/game.js');
+    const game = readCoreSource();
     assert.match(game, /if \(event\.key === 'Tab'\) \{\s*event\.preventDefault\(\);\s*completeChat\(event\.shiftKey\);/);
     assert.match(game, /const chatCompleter = createChatCompleter\(\{ catalog: \{ ITEMS, BLOCKS, ID \} \}\);/);
     // digitar reinicia a volta
@@ -230,5 +231,5 @@ test('a lista de sugestões tem caixa no HTML e destaque no CSS', () => {
     assert.match(css, /#chat-suggest \{ list-style: none;/);
     assert.match(css, /\.chat-suggestion\.active \{ background: rgba\(90, 90, 90, \.78\); color: #fff; \}/);
     // e dá para tocar num nome no celular
-    assert.match(read('src/core/game.js'), /pickChatSuggestion\(Number\(item\.dataset\.index\)\)/);
+    assert.match(readCoreSource(), /pickChatSuggestion\(Number\(item\.dataset\.index\)\)/);
 });

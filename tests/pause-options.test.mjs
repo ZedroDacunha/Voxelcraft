@@ -8,10 +8,11 @@ import { OPTION_CONTROLS } from '../world-options-view.js';
 // todas as linhas de valor do diálogo (a lista de categorias só tem navegação)
 const ALL_CONTROLS = OPTION_CONTROLS;
 import { GAME_SETTING_FIELDS } from '../world-game-settings.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const styles = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
-const gameSource = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+const gameSource = readCoreSource();
 const viewSource = readFileSync(new URL('../world-options-view.js', import.meta.url), 'utf8');
 
 // Recorta um bloco do HTML pelo id, para não confundir com o resto da página.
@@ -136,7 +137,11 @@ test('abrir as opções esconde o cartão de pausa', () => {
 
 test('mudar a distância de render avisa na hora, em vez de explicar sempre', () => {
     const start = gameSource.indexOf('function applyGameSettings');
-    const body = gameSource.slice(start, gameSource.indexOf('onGameSettingsChange(settings =>', start));
+    // Na modularização do núcleo `applyGameSettings` ficou num arquivo e a
+    // inscrição em `onGameSettingsChange` noutro; o trecho vai só até o fim da
+    // própria função (linha `}` na coluna zero), senão engole código alheio.
+    const end = gameSource.indexOf('\n}\n', start) + 1;
+    const body = gameSource.slice(start, end);
     assert.match(body, /settings\.renderDistance !== appliedRenderDistance/);
     assert.match(body, /showToast\('Distância de render vale ao entrar no próximo mundo'\)/);
     assert.match(body, /if \(!quiet\)/, 'o aviso do boot não aparece');
@@ -145,9 +150,13 @@ test('mudar a distância de render avisa na hora, em vez de explicar sempre', ()
 test('o jogo aplica as opções ao vivo, menos a distância de render', () => {
     const start = gameSource.indexOf('function applyGameSettings');
     assert.ok(start > 0, 'falta a aplicação das opções');
-    const body = gameSource.slice(start, gameSource.indexOf('onGameSettingsChange(settings =>', start));
+    // Na modularização do núcleo `applyGameSettings` ficou num arquivo e a
+    // inscrição em `onGameSettingsChange` noutro; o trecho vai só até o fim da
+    // própria função (linha `}` na coluna zero), senão engole código alheio.
+    const end = gameSource.indexOf('\n}\n', start) + 1;
+    const body = gameSource.slice(start, end);
 
-    assert.match(body, /LOOK_SENSITIVITY = settings\.sensitivity/);
+    assert.match(body, /(?:setLOOK_SENSITIVITY\(settings\.sensitivity\)|LOOK_SENSITIVITY = settings\.sensitivity)/);
     assert.match(body, /GAME_SETTINGS\.fov = settings\.fov/);
     assert.match(body, /audio\.setVolume\?\.\(settings\.volume\)/);
     assert.match(body, /gfx\.setMode\(mode, \{ quiet \}\)/);

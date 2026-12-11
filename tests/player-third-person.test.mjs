@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { thirdPersonDistance, thirdPersonLimbSwing, THIRD_PERSON_DISTANCE } from '../src/player/player-third-person.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 test('câmera recua sem atravessar a parede e volta ao máximo ao sair', () => {
     assert.equal(thirdPersonDistance(undefined), THIRD_PERSON_DISTANCE);
@@ -38,7 +39,7 @@ test('câmera frontal olha para o personagem em qualquer direção', async () =>
 
 test('as duas entradas alternam a vista e a câmera frontal mantém a mira oculta', async () => {
     const { readFileSync } = await import('node:fs');
-    const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const game = readCoreSource();
     const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
     assert.match(game, /if \(code === bindingCode\('toggleThirdPerson'\)\) \{ if \(!event\.repeat\) toggleThirdPerson\(\); return; \}/);
     assert.match(game, /id === 'camera'\) toggleThirdPerson\(\)/);

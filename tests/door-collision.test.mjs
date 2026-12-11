@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 
 import { ID } from '../world-catalog.js';
 import { collidesInWorld } from '../src/player/player-physics.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 import {
     WOOD_DOOR_THICKNESS,
     boxOverlapsXZ,
@@ -114,7 +114,7 @@ test('a colisão olha o painel da porta antes de descartar bloco não sólido', 
 });
 
 test('game.js mantém as regras de porta que dependem do estado do jogo', () => {
-    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const source = readCoreSource();
     assert.match(source, /const targetType = woodDoorType\('bottom', open\)/);
     assert.match(source, /Saia do vão da porta para abri-la/);
     assert.match(source, /function unstickPlayer\(\)/);

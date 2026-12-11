@@ -7,6 +7,7 @@ import { createSuffocationTextureCache, createSuffocationFeedback, suffocationSh
 import { damageSoundFor } from '../world-damage-sounds.js';
 import { SUFFOCATION_JOLT_SECONDS } from '../world-gait.js';
 import { createFakeAudio, makeParam, withConnect } from './helpers/fake-audio.mjs';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 test('voxel exato dos olhos, incluindo coordenadas negativas',()=>{
     let type=ID.SAND;
@@ -84,7 +85,7 @@ test('lowpass reutiliza nós, restaura saída e respeita volume/mudo',async()=>{
 test('HUD opaco sem captura de eventos e integração com ciclo de vida',()=>{
     const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
     const css=readFileSync(new URL('../styles.css',import.meta.url),'utf8');
-    const game=readFileSync(new URL('../src/core/game.js',import.meta.url),'utf8');
+    const game=readCoreSource();
     assert.match(html,/id="suffocation-overlay" aria-hidden="true" hidden/);
     assert.match(css,/#suffocation-overlay\s*\{[^}]*pointer-events: none; background-color: #[0-9a-f]{6};/);
     assert.match(css,/image-rendering: pixelated/);

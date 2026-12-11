@@ -11,9 +11,10 @@ import {
     settingFraction, settingFromFraction, stepSetting,
 } from '../world-game-settings.js';
 import { GRAPHICS_OPTION_CONTROLS } from '../world-options-view.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+const game = readCoreSource();
 const dialog = html.slice(html.indexOf('<dialog id="options-dialog"'), html.indexOf('id="world-dialog"'));
 
 // Corpo de uma função do game.js (do `function nome(` até a próxima `function`).
@@ -177,7 +178,9 @@ test('escolher uma resolução fixa pede tela cheia; voltar para Janela sai dela
     assert.match(body, /else if \(!fixed && resolutionFullscreen && document\.fullscreenElement\)/);
     assert.match(body, /document\.exitFullscreen\?\.\(\)\?\.catch/);
     // sair da tela cheia na mão (F11/Esc) não pode deixar a marca ligada
-    assert.match(game, /document\.addEventListener\('fullscreenchange', \(\) => \{\n {4}if \(!document\.fullscreenElement\) resolutionFullscreen = false;/);
+    // Depois da modularização do núcleo a marca vive no estado e é escrita pelo
+    // setter (não por atribuição direta): o ouvinte continua desligando-a.
+    assert.match(game, /document\.addEventListener\('fullscreenchange', \(\) => \{\n {4}if \(!document\.fullscreenElement\) (?:setResolutionFullscreen\(false\)|resolutionFullscreen = false);/);
     // e tudo dentro de try: navegador sem a API (iPhone) não pode derrubar o jogo
     assert.match(body, /} catch \{/);
 });
@@ -185,7 +188,7 @@ test('escolher uma resolução fixa pede tela cheia; voltar para Janela sai dela
 test('a resolução vale na hora, com aviso, ao mudar nas opções', () => {
     const body = sliceFn(game, 'applyGameSettings');
     assert.match(body, /const resolutionChanged = settings\.resolution !== resolutionMode;/);
-    assert.match(body, /resolutionMode = settings\.resolution;/);
+    assert.match(body, /(?:setResolutionMode\(settings\.resolution\)|resolutionMode = settings\.resolution;)/);
     assert.match(body, /GAME_SETTINGS\.resolution = settings\.resolution;/);
     assert.match(body, /applyRenderResolution\(\);/);
     assert.match(body, /if \(resolutionChanged\) \{/);

@@ -9,6 +9,7 @@ import { updateCreatureVoxelLighting } from '../world-creature-base.js';
 import { configureTorchFlicker } from '../world-lighting-effects.js';
 import { CHUNK_SIZE as S, WORLD_HEIGHT as H } from '../world-save-settings.js';
 import { extractChunkMeshSnapshot, buildChunkMeshBuffers } from '../src/world/world-mesher.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const key=(x,y,z)=>[x,y,z].join(',');
 function world(){
@@ -85,7 +86,7 @@ test('emissão no shader independe do ciclo solar e o material de objetos é iso
 });
 test('jogo não instancia luzes adicionais em modelos; prioridade local sem remalha síncrona',()=>{
     const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
-    const game=read('src/core/game.js');
+    const game=readCoreSource();
     assert.doesNotMatch(game,/new THREE\.PointLight|updateEmitterLights|scanNearbyEmitters/);
     assert.doesNotMatch(read('world-held-torch.js'),/new THREE\.PointLight/);
     assert.equal((read('world-point-lights.js').match(/new THREE\.PointLight/g)??[]).length,1);

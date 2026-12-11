@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readCoreSource } from './helpers/core-source.mjs';
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../inventory.css', import.meta.url), 'utf8');
 const styles = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
-const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+const game = readCoreSource();
 
 test('inventário, bancada, forno e baú compartilham botão de fechar acessível', () => {
     assert.match(html, /<div id="inventory"[\s\S]*?<button id="inv-close"[^>]*type="button"[^>]*aria-label="Fechar inventário ou estação"/);

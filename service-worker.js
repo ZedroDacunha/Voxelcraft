@@ -25,7 +25,7 @@
 // versões antigas do cache.
 
 const CACHE_PREFIX = 'voxel-sandbox';
-const CACHE_VERSION = 'v68';
+const CACHE_VERSION = 'v69';
 const CACHE_NAME = `${CACHE_PREFIX}-${CACHE_VERSION}`;
 const OFFLINE_DOCUMENT = './index.html';
 const TOOLS_PATH = new URL('./tools/', self.location).pathname;
@@ -46,6 +46,13 @@ const MINIMUM_SHELL = [
     './menu-panorama.webp',
     './world-menu.js',
     './src/core/game.js',
+    // Núcleo modularizado (2026-12-11): game.js só orquestra; o estado
+    // compartilhado e os quatro subsistemas precisam estar na casca offline.
+    './src/core/game-state.js',
+    './src/core/game-hud-input.js',
+    './src/core/game-block-actions.js',
+    './src/core/game-render-environment.js',
+    './src/core/game-world-session.js',
     './src/core/game-suffocation-feedback.js',
     './src/world/world-fxaa.js',
     './src/world/world-mesher-worker.js',

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 
 import { SOUND_RECIPES } from '../world-audio.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const DOOR_SOUNDS = ['door-open', 'door-close'];
 
@@ -30,7 +30,7 @@ test('abrir é mais lento e mais suave; fechar é um golpe seco', () => {
 });
 
 test('a porta toca só depois de mudar de estado de fato', () => {
-    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const source = readCoreSource();
     const fn = source.slice(source.indexOf('function toggleWoodDoor('));
     const body = fn.slice(0, fn.indexOf('\n}'));
     const playAt = body.indexOf("audio.play(open ? 'door-open' : 'door-close'");

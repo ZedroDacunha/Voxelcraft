@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 import {
     PUNCH_SECONDS,
@@ -125,7 +125,7 @@ test('a batida sai no ritmo do braço, não de um cronômetro', () => {
 });
 
 test('game.js golpeia em toda quebra e mantém a grama no ritmo do braço', () => {
-    const source = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const source = readCoreSource();
 
     // Toda quebra passa por breakBlock(): é lá que o golpe é disparado.
     const breakBlock = source.slice(source.indexOf('function breakBlock('));

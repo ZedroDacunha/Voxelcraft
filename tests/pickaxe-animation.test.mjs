@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { pickaxeMiningPose } from '../world-pickaxe-animation.js';
 import { ITEMS } from '../world-catalog.js';
 import { countStrikes, createHandAnimation, startPunch } from '../world-hand-animation.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 test('todas as picaretas usam o tipo lógico, sem alterar outras ferramentas', () => {
     const picks = Object.values(ITEMS).filter(item => item?.sprite?.kind === 'pickaxe');
@@ -29,7 +29,7 @@ test('golpe genérico sem mineração não dispara a nova pose; intensidade acom
     assert.ok(Math.abs(pickaxeMiningPose('pickaxe', hand).lift - .5) < 1e-10);
 });
 test('as duas visões utilizam a mesma fase sem mexer na pose de repouso', () => {
-    const src = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const src = readCoreSource();
     assert.match(src, /pickaxeMiningPose\(item\?\.tool\?\.type, handAnim\)/);
     assert.match(src, /pickaxeMiningPose\(ITEMS\[heldId\]\?\.tool\?\.type, handAnim\)/);
     assert.match(src, /rightArm\.rotation\.x = pose\.rightArm - 0\.65 \* pickaxe\.lift/);

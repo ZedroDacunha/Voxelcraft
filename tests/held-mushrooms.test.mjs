@@ -45,6 +45,7 @@ import { applyFirstPersonAppleGrip } from '../src/player/player-eat-animation.js
 import { createHeldTorch } from '../world-held-torch.js';
 import { advanceGait, createGait, gaitPose } from '../world-gait.js';
 import { advanceHandAnimation, createHandAnimation, handSwingAmount, startPunch } from '../world-hand-animation.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 const RED = 0, BLUE = 1;
 const NOMES = ['vermelho', 'azul'];
@@ -386,7 +387,7 @@ test('pivô: o estipe é o eixo local e o offset interno sobrevive a walk bob e 
 });
 
 test('a mão não atravessa paredes: cena própria, profundidade limpa antes do desenho, e a pose só mexe na malha', async t => {
-    const fonte = ler('src/core/game.js');
+    const fonte = readCoreSource();
     // `renderer.clearDepth()` seguido de `render(handScene, handCamera)`: o item da mão nunca é cortado pelo mundo.
     const limpa = fonte.indexOf('renderer.clearDepth();');
     const mao = fonte.indexOf('renderer.render(handScene, handCamera)', limpa);
@@ -492,7 +493,7 @@ test('animação compartilhada: cogumelo, maçã e tocha usam o mesmo pai, fase 
 });
 
 test('Balanço desligado zera só a caminhada: nado e swing continuam ativos no mesmo pipeline', () => {
-    const fonte = ler('src/core/game.js');
+    const fonte = readCoreSource();
     // O fator `ba` é o único lugar em que a preferência entra na mão. Os termos de
     // nado e de dip/swing ficam fora dele, portanto não são desligados junto.
     assert.match(fonte, /const ba = \(GAME_SETTINGS\.cameraBob !== 'off' \? gaitNow\.amplitude : 0\) \* swim\.walkWeight;/);
@@ -597,7 +598,7 @@ test('ciclo de visibilidade: equipar mostra o grupo e trocar de slot esconde o a
     assert.equal(model.userData.isMushroomModel, true);
     // O caminho real de refreshHeldItem esconde antes de remover; a asserção de
     // texto abaixo impede que essa etapa seja perdida numa refatoração.
-    const fonte = ler('src/core/game.js');
+    const fonte = readCoreSource();
     const reset = fonte.slice(fonte.indexOf('function refreshHeldItem()'), fonte.indexOf('function updateHand(dt)'));
     assert.match(reset, /if \(heldMesh\.userData\?\.isMushroomModel\) heldMesh\.visible = false;/);
     assert.match(reset, /heldAnchor\.remove\(heldMesh\); heldMesh = null;/);
@@ -691,7 +692,7 @@ test('ciclo de vida: a luz some NA HORA ao trocar de slot, nenhuma cor fica pres
 // ---------------------------------------------------------------------------
 
 test('game.js: o cogumelo entra depois da tocha e antes do sprite, e a luz lê o slot selecionado', () => {
-    const fonte = ler('src/core/game.js');
+    const fonte = readCoreSource();
     const refresh = fonte.slice(fonte.indexOf('function refreshHeldItem()'), fonte.indexOf('function updateHand(dt)'));
     const reset = refresh.indexOf("heldAnchor.position.set(0, 0.03, -0.62);");
     const tocha = refresh.indexOf('heldTorch = createHeldTorch(THREE)');
@@ -708,7 +709,9 @@ test('game.js: o cogumelo entra depois da tocha e antes do sprite, e a luz lê o
     // Os cogumelos usam a geometria do mundo e o atlas do terreno.
     assert.match(fonte, /createHeldMushrooms\(THREE, world\.caveFeatureAssets, world\.material\.map\)/);
     // A luz lê o slot **selecionado**, não o `heldId` (que só muda dentro de `refreshHeldItem`): sem quadro de atraso.
-    const luz = fonte.slice(fonte.indexOf('function updateHeldTorchLight()'), fonte.indexOf('const particleHeldLight'));
+    // Na modularização do núcleo a função ficou em game-render-environment.js e
+    // `particleHeldLight` em game-state.js; o fim do trecho é a função seguinte.
+    const luz = fonte.slice(fonte.indexOf('function updateHeldTorchLight()'), fonte.indexOf('function updateWorldClock(dt)'));
     assert.match(luz, /inventory\.slots\[selectedSlot\]\?\.id/);
     assert.ok(!/heldId/.test(luz));
     // O aquecimento de shaders já cria as cópias da mão, para equipar o primeiro cogumelo não travar.

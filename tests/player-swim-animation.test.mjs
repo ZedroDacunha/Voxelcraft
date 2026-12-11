@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
 import { createPlayerModel } from '../src/player/player-model.js';
 import { advanceSwim, createSwimState, swimPose } from '../src/player/player-swim-animation.js';
+import { readCoreSource } from './helpers/core-source.mjs';
 
 function step(state, input, n = 60) { for (let i = 0; i < n; i++) advanceSwim(state, { dt: 1 / 60, ...input }); }
 
@@ -82,8 +83,8 @@ test('braçada em primeira pessoa acompanha fase e desaparece ao parar', async (
 
 test('a câmera visual é separada da câmera usada para interação', async () => {
     const { readFileSync } = await import('node:fs');
-    const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
-    assert.match(game, /swimCamera = camera\.clone\(false\)/);
+    const game = readCoreSource();
+    assert.match(game, /(?:setSwimCamera\(camera\.clone\(false\)\)|swimCamera = camera\.clone\(false\))/);
     assert.match(game, /swimCamera\.copy\(camera, false\)/);
     assert.match(game, /swimCamera\.position\.y \+= swimFirstPersonPose\(swimState\)\.cameraY/);
     assert.match(game, /raycastVoxels\(camera\.position, tmpDir, REACH/);

@@ -1,0 +1,494 @@
+// CÂMERA, CÉU, AMBIENTE E RENDER
+// Extraído de src/core/game.js na modularização do núcleo.
+// Reúne câmera em 1ª/3ª pessoa (gait bobbing, FOV dinâmico, sufocamento), céu,
+// ciclo do dia/noite, luzes, nuvens e chuva, áudio de ambiente/cachoeira, a
+// qualidade/resolução automática e o render com FXAA (world-fxaa.js).
+import { caveAmbienceLevel } from '../../world-ambient-sounds.js';
+import { setAppleBiteStage } from '../../world-apple-model.js';
+import { itemRenderMode } from '../../world-block-icons.js';
+import { gammaForBrightness } from '../../world-brightness.js';
+import { ATTACK_COOLDOWN } from '../../world-creature.js';
+import { applyFirstPersonToolPose } from '../../world-first-person-tool.js';
+import { gaitPose } from '../../world-gait.js';
+import { applyUiScale } from '../../world-game-settings.js';
+import { floorDiv, idx } from '../../world-grid.js';
+import { advanceHandAnimation, countStrikes, handSwingAmount } from '../../world-hand-animation.js';
+import { updateHeldTorch } from '../../world-held-torch.js';
+import { setMuttonBiteStage } from '../../world-mutton-model.js';
+import { pickaxeMiningPose } from '../../world-pickaxe-animation.js';
+import { createHeldPointLight, updateHeldPointLight } from '../../world-point-lights.js';
+import { automaticPixelRatio, renderAspect, renderTarget, resolutionLabel, resolutionSize } from '../../world-render-resolution.js';
+import { CHUNK_SIZE, WORLD_HEIGHT } from '../../world-save-settings.js';
+import { updateTallGrassLighting } from '../../world-tall-grass.js';
+import { createWaterfallSoundState, scanWaterfall, updateWaterfallSound, waterfallGain } from '../../world-waterfall.js';
+import { updateWindSway, windStep, windTargetFor } from '../../world-wind.js';
+import { applyFirstPersonEatPose, applyThirdPersonEatPose, createAppleCrumbSystem, sampleEatAnimation } from '../player/player-eat-animation.js';
+import { createFirstPersonArms } from '../player/player-first-person-arms.js';
+import { applyThirdPersonHeldArmPose } from '../player/player-held-item.js';
+import { applyGroundPose, groundPose } from '../player/player-locomotion.js';
+import { swimFirstPersonPose, swimPose } from '../player/player-swim-animation.js';
+import { applyFirstPersonSwordPose, applyThirdPersonSwordPose, swordPose } from '../player/player-sword-animation.js';
+import { nextCameraView } from '../player/player-third-person.js';
+import { ITEMS } from '../world/world-catalog.js';
+import { H_STAND, PLAYER_RADIUS } from '../world/world-constants.js';
+import { samplePlayerLightingAt, smoothPlayerLighting } from '../world/world-lighting.js';
+import { applyTouchLayout, playMiningHits, soundEngine, setLOOK_SENSITIVITY } from './game-hud-input.js';
+import { gait, locomotion, locomotionRig, swimState } from './game-world-session.js';
+import {
+    blockCrack, cameraView, clearTouchAim, currentHit, dead, deviceDpr, deviceScreenWidth, eat, emitMiningChips,
+    gfx, handAmbient, handAnim, handCamera, handPivot, handScene, heldAnchor, heldFlameMesh, heldId, heldMesh,
+    heldTorch, heldTorchLight, heldTorchTP, inventory, pendingAppleCrumbBites, player, playerLighting, playing,
+    readObjectLight, refreshHeldItem, resolutionFullscreen, resolutionMode, selectedSlot, showToast, swordSwing,
+    touchLook, worldClock, setHandScene, setHandCamera, setHandAmbient, setHeldTorchLight, setHandPivot,
+    setHeldAnchor, setDeviceDpr, setDeviceScreenWidth, setResolutionFullscreen, setResolutionMode, setCameraView, FORCED_PIXEL_RATIO, GAME_SETTINGS, HELD_TOOL_KINDS, audio, camera, creatureSystem, firstPersonBody, look, playerArmor, playerHeldItem, playerModel, renderer, scene, tallGrassMaterials, thirdCamera, worldSky, HAND_BASE, world, leftHeld, worldClouds, THREE } from './game-state.js';
+
+const playerLight={sky:0,block:0,hue:null,hueStrength:0}, playerLightTarget={sky:0,block:0,hue:null,hueStrength:0}, playerLightScratch={sky:0,block:0,hue:[1,1,1],hueStrength:0};
+
+let firstPersonArms;
+
+let heldSwordPose = null;
+
+let currentEatPose = sampleEatAnimation(0);
+
+let firstPersonCrumbs = null;
+
+let thirdPersonCrumbs = null;
+
+const _fpCrumbOrigin = new THREE.Vector3();
+
+const _tpMouthWorld = new THREE.Vector3();
+
+const _tpAppleWorld = new THREE.Vector3();
+
+function createHand() {
+    setHandScene(new THREE.Scene());
+    setHandCamera(new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 5));
+    setHandAmbient(new THREE.AmbientLight(0xffffff, 0.75));
+    handScene.add(handAmbient);
+    setHeldTorchLight(createHeldPointLight(THREE, scene));
+    const dl = new THREE.DirectionalLight(0xffffff, 0.5);
+    dl.position.set(0.5, 1, 0.8);
+    handScene.add(dl);
+
+    firstPersonArms = createFirstPersonArms(THREE, playerModel, locomotionRig);
+    setHandPivot(firstPersonArms.right);
+    setHeldAnchor(new THREE.Group());
+    heldAnchor.position.set(0, 0.03, -0.62);
+    firstPersonArms.grip.add(heldAnchor);
+    handScene.add(handCamera);
+    handCamera.add(firstPersonArms.left, handPivot);
+    firstPersonCrumbs = createAppleCrumbSystem(THREE, handCamera, {
+        sizeMin: 0.011,
+        sizeSpan: 0.006,
+        gravity: -2.35,
+        spread: 1,
+    });
+}
+
+function updateHand(dt) {
+    refreshHeldItem();
+    const item = ITEMS[heldId];
+    playerHeldItem.update(heldId, heldMesh, heldFlameMesh,
+        Boolean(item && item.sprite?.kind !== 'bed' && itemRenderMode(item) === 'sprite'),
+        Boolean(item && HELD_TOOL_KINDS.has(item.sprite?.kind)),
+        heldTorchTP);
+    playerLighting.syncHeld(heldId,heldAnchor,playerHeldItem.anchor);
+    updateHeldTorchLight();
+    const miningNow = Boolean(leftHeld && currentHit && currentHit.y !== 0);
+    const phaseBefore = handAnim.phase;
+    advanceHandAnimation(handAnim, dt, { mining: miningNow });
+    if (miningNow) {
+        const strikes = countStrikes(phaseBefore, handAnim.phase);
+        playMiningHits(strikes);
+        if (strikes > 0) blockCrack?.strike(strikes);
+        emitMiningChips(strikes);
+    }
+    const { swing, dip } = handSwingAmount(handAnim);
+    const hasSword = item?.tool?.type === 'sword';
+    const armSwing = hasSword ? 0 : swing;
+    const now = performance.now() * .001;
+    // Animação da tocha realista na mão (fogo, fumaça, brasas, halo, carvão,
+    // faixas e luz). A chama apaga debaixo d'água (mesmo da luz do heldTorchLight).
+    if (heldTorch) {
+        updateHeldTorch(heldTorch, performance.now(), dt, !(world?.water?.headInWater));
+    }
+    if (heldTorchTP) {
+        updateHeldTorch(heldTorchTP, performance.now(), dt, !(world?.water?.headInWater));
+    }
+    heldSwordPose = hasSword ? swordPose(swordSwing, now) : null;
+    const pickaxe = pickaxeMiningPose(item?.tool?.type, handAnim);
+    const heldToolKind = ITEMS[heldId]?.sprite?.kind;
+    if (HELD_TOOL_KINDS.has(heldToolKind)) {
+        applyFirstPersonToolPose(heldAnchor);
+    }
+
+    currentEatPose = eat.active ? sampleEatAnimation(eat.progress) : sampleEatAnimation(0);
+    handAnim.eat = currentEatPose.lift;
+    const armSwingWhileEating = armSwing * (1 - 0.85 * currentEatPose.lift);
+
+    // O braço lê a **mesma fase** do som e da câmera: no passo ele desce junto
+    // com o corpo e vai e vem de lado no mesmo compasso. Antes era um cronômetro
+    // à parte, que podia sair fora de fase do barulho dos pés.
+    const gaitNow = gaitPose(gait);
+    const swim = swimFirstPersonPose(swimState);
+    // Os braços seguem a passada mesmo com o balanço da câmera desligado.
+    const ground = groundPose(locomotion, gaitNow.phase, gaitNow.amplitude);
+    const busy = Math.max(currentEatPose.lift, swing, heldSwordPose?.cut ?? 0, heldSwordPose?.prepare ?? 0);
+    const rightWeight = (heldMesh ? 0.70 : 1) * (1 - 0.75 * busy);
+    const swordAttacking = hasSword && swordSwing.itemId === heldId && now - swordSwing.startedAt < ATTACK_COOLDOWN;
+    const acting = miningNow || handAnim.punch > 0 || swordAttacking || eat.active;
+    firstPersonArms.pose(ground, swim.walkWeight, { dt, acting, rightWeight });
+    const left = firstPersonArms.left;
+    const shoulderX = HAND_BASE.x * Math.min(1, handCamera.aspect);
+    left.position.set(-shoulderX - swim.handX, HAND_BASE.y - 0.055 - swim.handY, HAND_BASE.z - swim.handZ);
+    left.rotation.set(0.22 - swim.handPitch, -0.25, 0);
+    const ba = (GAME_SETTINGS.cameraBob !== 'off' ? gaitNow.amplitude : 0) * swim.walkWeight;
+    handPivot.position.set(
+        shoulderX + gaitNow.handX * 0.012 * ba + swim.handX,
+        HAND_BASE.y + gaitNow.handY * 0.010 * ba + swim.handY - dip - 0.05 * armSwingWhileEating + 0.07 * pickaxe.lift - 0.04 * pickaxe.strike,
+        HAND_BASE.z + swim.handZ - 0.12 * armSwingWhileEating);
+    handPivot.rotation.set(
+        0.35 - 0.9 * armSwingWhileEating + gaitNow.handX * 0.02 * ba + swim.handPitch + 0.5 * pickaxe.lift - 0.2 * pickaxe.strike,
+        0.25,
+        0);
+    if (heldSwordPose) applyFirstPersonSwordPose(handPivot, heldAnchor, heldSwordPose);
+    setAppleBiteStage(heldMesh, currentEatPose.stage);
+    setMuttonBiteStage(heldMesh, currentEatPose.stage);
+    applyFirstPersonEatPose(handPivot, heldMesh, currentEatPose);
+    if (firstPersonCrumbs) {
+        if (cameraView === 'first' && pendingAppleCrumbBites.length > 0 && heldMesh) {
+            handCamera.updateMatrixWorld(true);
+            const crumbTarget = heldMesh.getObjectByName?.('biteTarget') || heldMesh;
+            crumbTarget.getWorldPosition(_fpCrumbOrigin);
+            handCamera.worldToLocal(_fpCrumbOrigin);
+            _fpCrumbOrigin.y += 0.02;
+            _fpCrumbOrigin.z += 0.035;
+            for (const ev of pendingAppleCrumbBites) {
+                if (GAME_SETTINGS.particles !== 'off') firstPersonCrumbs.burst(_fpCrumbOrigin, ev.bite, 1, ev.kind);
+            }
+            pendingAppleCrumbBites.length = 0;
+        }
+        firstPersonCrumbs.update(dt);
+    }
+    handPivot.scale.setScalar(1);
+}
+
+function updatePlayerVoxelLight(dt, firstPerson) {
+    samplePlayerLightingAt(player.pos.x,player.pos.y,player.pos.z,player.height,player.eye,
+        worldSky.day,firstPerson,readObjectLight,playerLightTarget,playerLightScratch);
+    smoothPlayerLighting(playerLight,playerLightTarget,dt);
+    playerLight.hue=playerLightTarget.hue; playerLight.hueStrength=playerLightTarget.hueStrength;
+    playerLighting.update(playerLight,heldTorchLight?.intensity??0);
+}
+
+function updateHeldTorchLight() {
+    if (!heldTorchLight || !camera || !world?.water) return;
+    updateHeldPointLight(heldTorchLight,camera,inventory.slots[selectedSlot]?.id,
+        world.water.headInWater,performance.now()*0.001);
+}
+
+function updateWorldClock(dt) {
+    worldClock.advance(dt);
+}
+
+const windState = { time: 0, level: 0 };
+
+let caveSoundLevel = -1;
+
+function updateCaveAmbience() {
+    let level = 0;
+    if (world && playing() && !dead && !document.hidden && !world.water?.headInWater) {
+        const p = player.pos;
+        const x = Math.floor(p.x);
+        const y = Math.floor(p.y + player.eye);
+        const z = Math.floor(p.z);
+        if (y >= 0 && y < WORLD_HEIGHT) {
+            const chunk = world.getChunk(floorDiv(x, CHUNK_SIZE), floorDiv(z, CHUNK_SIZE));
+            if (chunk) {
+                const sky = chunk.skyLight[idx(x - chunk.cx * CHUNK_SIZE, y, z - chunk.cz * CHUNK_SIZE)];
+                const surface = world.generator.heightAt(x, z);
+                level = caveAmbienceLevel({
+                    skyLight: sky, playerY: p.y, surfaceY: surface,
+                    submerged: Boolean(world.water?.headInWater),
+                });
+            }
+        }
+    }
+    // Quantização reduz agendamentos WebAudio sem tornar o fade perceptível.
+    const quantized = Math.round(level * 8) / 8;
+    if (Math.abs(quantized - caveSoundLevel) < 0.12) return;
+    caveSoundLevel = quantized;
+    audio.setCaveLevel(quantized);
+}
+
+let windDirection = { x: 1, z: 0 };
+
+function updateGrassWind(dt) {
+    if (!playing() || dead || document.hidden) return;
+    windState.time += dt;
+    windState.level = windStep(windState.level, windTargetFor(soundEngine.getAmbientLevels()), dt);
+    updateWindSway(tallGrassMaterials, windState.time, windState.level);
+    updateTallGrassLighting(tallGrassMaterials,windState.time);
+}
+
+const waterfallState = createWaterfallSoundState();
+
+let waterfallTarget = 0;
+
+let waterfallApplied = 0;
+
+let waterfallScanAt = 0;
+
+function updateWaterfall(dt) {
+    if (!world || !playing() || dead || document.hidden) {
+        waterfallTarget = 0;
+    } else {
+        const now = performance.now() * 0.001;
+        if (now >= waterfallScanAt) {
+            waterfallScanAt = now + 0.35;
+            waterfallTarget = waterfallGain(scanWaterfall(world, player.pos));
+        }
+    }
+    const step = updateWaterfallSound(waterfallState, waterfallTarget, dt);
+    // Mesma economia do ambiente: só reescreve o grafo quando o ganho muda de
+    // verdade (um `setTargetAtTime` por quadro reiniciaria o fade sem parar).
+    if (step.action === 'stop' || Math.abs(step.gain - waterfallApplied) >= 0.01) {
+        waterfallApplied = step.gain;
+        audio.setWaterfallLevel(step.gain);
+    }
+}
+
+let prevTime = performance.now();
+
+let fxaa;
+
+const cycleQuality = () => gfx.cycle();
+
+let resolutionFullscreenPending = false;
+
+const QUALITY_FROM_SETTING = { auto: 'auto', max: 'max', 0.75: 0.75, 0.5: 0.5 };
+
+function deviceRenderLimit() {
+    const max = Number(renderer?.capabilities?.maxTextureSize);
+    return max > 0 ? max : undefined;
+}
+
+function refreshDprLimit() {
+    setDeviceDpr(window.devicePixelRatio || 1);
+    setDeviceScreenWidth(window.screen?.width || 0);
+    gfx.setMax(automaticPixelRatio({ devicePixelRatio: deviceDpr, screenWidth: deviceScreenWidth,
+        fxaa: GAME_SETTINGS.fxaa !== 'off', mode: gfx.mode,
+        headroom: gfx.headroom, override: FORCED_PIXEL_RATIO }));
+}
+
+function syncFXAA() {
+    fxaa?.setEnabled(GAME_SETTINGS.fxaa !== 'off' && gfx.fxaaAllowed);
+}
+
+let appliedRenderTarget = null;
+
+function applyRenderResolution({ buffer = true } = {}) {
+    refreshDprLimit();
+    if (!renderer) return;
+    const target = renderTarget(resolutionMode, {
+        width: window.innerWidth,
+        height: window.innerHeight,
+        scale: gfx.scale,
+        limit: deviceRenderLimit(),
+        lockedPixelRatio: FORCED_PIXEL_RATIO === 1 ? 1 : null,
+    });
+    const canvasEl = renderer.domElement;
+    const sizeChanged = buffer && (!appliedRenderTarget || appliedRenderTarget.auto !== target.auto ||
+        appliedRenderTarget.width !== target.width || appliedRenderTarget.height !== target.height);
+    const ratioChanged = buffer && renderer.getPixelRatio() !== target.pixelRatio;
+    if (ratioChanged) renderer.setPixelRatio(target.pixelRatio);
+    if (target.auto) {
+        canvasEl.style.removeProperty('display');
+        if (sizeChanged) renderer.setSize(target.width, target.height);
+    } else {
+        // `updateStyle = false`: o tamanho do buffer é nosso, o CSS também
+        if (sizeChanged) renderer.setSize(target.width, target.height, false);
+        canvasEl.style.display = 'block';
+        canvasEl.style.width = `${window.innerWidth}px`;
+        canvasEl.style.height = `${window.innerHeight}px`;
+    }
+    // a câmera enxerga a proporção do buffer; o esticamento vem depois, no CSS
+    const aspect = renderAspect(target);
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+    if (thirdCamera) { thirdCamera.aspect = aspect; thirdCamera.updateProjectionMatrix(); }
+    // a mão é desenhada noutra cena; ela precisa da mesma proporção
+    if (handCamera) {
+        handCamera.aspect = aspect;
+        handCamera.updateProjectionMatrix();
+    }
+    if (buffer) {
+        appliedRenderTarget = target;
+        gfx.consumePending();
+    }
+    syncFXAA();
+    if (sizeChanged || ratioChanged) fxaa?.resize();
+}
+
+function requestResolutionFullscreen(value) {
+    const fixed = resolutionSize(value) !== null;
+    try {
+        if (fixed && !document.fullscreenElement && !resolutionFullscreenPending) {
+            setResolutionFullscreen(true);
+            resolutionFullscreenPending = true;
+            const request = document.documentElement.requestFullscreen?.();
+            if (request && typeof request.then === 'function') {
+                request.then(
+                    () => { resolutionFullscreenPending = false; },
+                    () => { resolutionFullscreenPending = false; setResolutionFullscreen(false); },
+                );
+            } else {
+                resolutionFullscreenPending = false;
+                setResolutionFullscreen(false);
+            }
+        } else if (!fixed && resolutionFullscreen && document.fullscreenElement) {
+            setResolutionFullscreen(false);
+            document.exitFullscreen?.()?.catch?.(() => {});
+        }
+    } catch {
+        // Safari de iPhone não tem requestFullscreen: a resolução vale, a tela cheia não
+        setResolutionFullscreen(false);
+    }
+}
+
+function resolutionMessage(value) {
+    if (resolutionSize(value) === null) return `Resolução: ${resolutionLabel(value)}`;
+    const target = renderTarget(value, { limit: deviceRenderLimit() });
+    const applied = `${target.width}×${target.height}`;
+    return target.clamped ? `Resolução: ${applied} (limite do aparelho)` : `Resolução: ${applied}`;
+}
+
+let appliedRenderDistance = GAME_SETTINGS.renderDistance;
+
+function applyGameSettings(settings, { quiet = false } = {}) {
+    GAME_SETTINGS.sensitivity = settings.sensitivity;
+    GAME_SETTINGS.fov = settings.fov;
+    GAME_SETTINGS.volume = settings.volume;
+    GAME_SETTINGS.uiScale = settings.uiScale;
+    // Brilho: o expoente da gama vai direto para o uniform que o renderer já
+    // manda a todos os materiais — trocar de valor é só isso.
+    GAME_SETTINGS.brightness = settings.brightness;
+    if (renderer) renderer.toneMappingExposure = gammaForBrightness(settings.brightness);
+    // Efeitos: os cinco on/off entram no snapshot que o laço de animação lê a
+    // cada quadro; as nuvens levam a notícia na hora (a malha pode já estar na
+    // cena, e o valor persiste para quando o próximo mundo carregar).
+    GAME_SETTINGS.fxaa = settings.fxaa;
+    GAME_SETTINGS.particles = settings.particles;
+    if (settings.particles === 'off') {
+        world?.rain?.splashes.clear();
+        creatureSystem?.dust.clear();
+    }
+    GAME_SETTINGS.clouds = settings.clouds;
+    GAME_SETTINGS.leaves = settings.leaves;
+    GAME_SETTINGS.cameraBob = settings.cameraBob;
+    GAME_SETTINGS.hurtFlash = settings.hurtFlash;
+    worldClouds.setVisible(settings.clouds !== 'off');
+    applyUiScale(settings);
+    // Toque: lado e tamanho dos controles valem na hora, inclusive com o dedo
+    // já no joystick (o raio é lido a cada movimento).
+    applyTouchLayout(settings);
+    setLOOK_SENSITIVITY(settings.sensitivity);
+    audio.setVolume?.(settings.volume);
+    const mode = QUALITY_FROM_SETTING[settings.graphics];
+    if (mode !== undefined && gfx.mode !== mode) gfx.setMode(mode, { quiet });
+    // Resolução de renderização: vale na hora, e numa resolução fixa pede tela
+    // cheia (esticar para a janela pequena não é o que o jogador escolheu).
+    const resolutionChanged = settings.resolution !== resolutionMode;
+    if (resolutionChanged) gfx.resetTiming();
+    setResolutionMode(settings.resolution);
+    GAME_SETTINGS.resolution = settings.resolution;
+    applyRenderResolution();
+    if (resolutionChanged) {
+        requestResolutionFullscreen(resolutionMode);
+        if (!quiet) showToast(resolutionMessage(resolutionMode), 3000);
+    }
+    // A distância de render é a única que não muda com o mundo rodando. Em vez
+    // de escrever isso na tela o tempo todo, avisa no momento em que muda.
+    if (settings.renderDistance !== appliedRenderDistance) {
+        appliedRenderDistance = settings.renderDistance;
+        if (!quiet) showToast('Distância de render vale ao entrar no próximo mundo');
+    }
+}
+
+function toggleThirdPerson() {
+    setCameraView(nextCameraView(cameraView));
+    if (touchLook.mode !== 'hold') clearTouchAim();
+    document.body.classList.toggle('camera-front', cameraView === 'front');
+    showToast({ first: 'Primeira pessoa', rear: 'Terceira pessoa — costas', front: 'Terceira pessoa — frente' }[cameraView]);
+}
+
+function updatePlayerBody(firstPerson) {
+    firstPersonBody.setFirstPerson(firstPerson);
+    const yaw = look.yaw + Math.PI;
+    const gaitNow = gaitPose(gait);
+    const ground = groundPose(locomotion, gaitNow.phase, gaitNow.amplitude);
+    const pose = swimPose(swimState, { yaw, height: player.height, punch: heldSwordPose ? 0 : handSwingAmount(handAnim).swing });
+    // Rotação visual em torno do meio do corpo; posição física continua intacta.
+    playerModel.root.position.set(player.pos.x + pose.offsetX, player.pos.y + pose.offsetY, player.pos.z + pose.offsetZ);
+    playerModel.root.rotation.set(pose.tilt, yaw, 0, 'YXZ');
+    playerModel.root.scale.y = player.height / H_STAND;
+    playerModel.leftLeg.rotation.x = pose.leftLeg;
+    playerModel.rightLeg.rotation.x = pose.rightLeg;
+    playerModel.leftArm.rotation.x = pose.leftArm;
+    const pickaxe = pickaxeMiningPose(ITEMS[heldId]?.tool?.type, handAnim);
+    playerModel.rightArm.rotation.x = pose.rightArm - 0.65 * pickaxe.lift + 0.4 * pickaxe.strike;
+    playerModel.torso.rotation.x = 0;
+    playerModel.head.rotation.y = 0;
+    applyGroundPose(playerModel, locomotionRig, ground, 1 - swimState.blend);
+    if (firstPerson) {
+        playerArmor.sync();
+        firstPersonBody.align(player.pos, yaw, 1 - swimState.blend);
+        return;
+    }
+    const tpHeldMesh = playerHeldItem.anchor.children[0] ?? null;
+    applyThirdPersonHeldArmPose(playerModel, locomotionRig, Boolean(tpHeldMesh), ground, 1 - swimState.blend);
+    playerModel.rightArm.rotation.y = 0;
+    playerModel.rightArm.rotation.z = 0;
+    locomotionRig.elbows[1].rotation.z = 0;
+    if (heldSwordPose) applyThirdPersonSwordPose(playerModel, locomotionRig, heldSwordPose, 1 - swimState.blend);
+    setAppleBiteStage(tpHeldMesh, currentEatPose.stage);
+    setMuttonBiteStage(tpHeldMesh, currentEatPose.stage);
+    applyThirdPersonEatPose(playerModel, locomotionRig, tpHeldMesh, currentEatPose, 1 - swimState.blend);
+    if (pendingAppleCrumbBites.length > 0 && thirdPersonCrumbs && tpHeldMesh) {
+        playerModel.root.updateMatrixWorld(true);
+        const mouthObj = playerModel.head.getObjectByName('mouth') || playerModel.head;
+        mouthObj.getWorldPosition(_tpMouthWorld);
+        const crumbTarget = tpHeldMesh.getObjectByName?.('biteTarget') || tpHeldMesh;
+        crumbTarget.getWorldPosition(_tpAppleWorld);
+        _tpMouthWorld.lerp(_tpAppleWorld, 0.58);
+        for (const ev of pendingAppleCrumbBites) {
+            if (GAME_SETTINGS.particles !== 'off') thirdPersonCrumbs.burst(_tpMouthWorld, ev.bite, 1, ev.kind);
+        }
+        pendingAppleCrumbBites.length = 0;
+    }
+    playerArmor.sync();
+}
+
+function sheepSkyLight(x,y,z){return readObjectLight(x,y,z)?.sky??0;}
+
+const mobFramePlayer={pos:null,vel:null,crouching:false},mofimFrame={night:0},sheepFrame={day:0,heldItemId:0,rainIntensity:0,zombies:null,skyLight:sheepSkyLight};
+
+const zombieFrame={zombiePopulation:null,eyeTarget:null,canSee:null,player:null,now:0,sightRevision:0,dead:false,creative:false,PLAYER_RADIUS,crouching:false,running:false,torch:false,light:15,sheep:null};
+
+const swimFrame={dt:0,feetInWater:false,headInWater:false,onGround:false,gaitAmplitude:0};
+
+const leavesFrame={player:null,camera:null,wind:0,quality:0,light:0};
+
+const adaptFrame={lockScale:false};
+
+const spawnZombies=new URLSearchParams(location.search).get('zumbiTeste')!=='1';
+
+// Escritas vindas de fora: o binding mora aqui e o setter é a porta.
+export function setFxaa(valor) { fxaa = valor; }
+export function setPrevTime(valor) { prevTime = valor; }
+export function setThirdPersonCrumbs(valor) { thirdPersonCrumbs = valor; }
+export function setWindDirection(valor) { windDirection = valor; }
+
+export {
+    QUALITY_FROM_SETTING, adaptFrame, appliedRenderDistance, appliedRenderTarget, applyGameSettings, applyRenderResolution, caveSoundLevel, createHand, currentEatPose, cycleQuality, deviceRenderLimit, firstPersonArms, firstPersonCrumbs, fxaa, heldSwordPose, leavesFrame, mobFramePlayer, mofimFrame, playerLight, playerLightScratch, playerLightTarget, prevTime, refreshDprLimit, requestResolutionFullscreen, resolutionFullscreenPending, resolutionMessage, sheepFrame, sheepSkyLight, spawnZombies, swimFrame, syncFXAA, thirdPersonCrumbs, toggleThirdPerson, updateCaveAmbience, updateGrassWind, updateHand, updateHeldTorchLight, updatePlayerBody, updatePlayerVoxelLight, updateWaterfall, updateWorldClock, waterfallApplied, waterfallScanAt, waterfallState, waterfallTarget, windDirection, windState, zombieFrame,
+};
