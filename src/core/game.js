@@ -169,6 +169,7 @@ import {
     fingerAimEnabled, furnaces, gfx, handAnim, handCamera, handScene, haptic, heldAnchor, heldFlameMesh, heldId,
     heldMesh, heldMushroomModels, heldTorchTP, hintTouchPortrait, intersectsPlayer, inventory, inventoryOpen,
     isCrouching, particleSceneLights, pauseMenuShown, pendingAppleCrumbBites, perf, player, playing, pressedKeys,
+    readParticleHeldLight,
     readObjectLight, refreshHeldItem, resetInputFlags, resetMining, resetTouchStickVisual, resolutionMode,
     saveGame, saveManager, showToast, sleep, spawnItemEntity, spawnPoint, spriteMaterial, startPlay, swordSwing,
     syncPauseMenu, touchEditing, touchImmersive, touchLook, touchMode, touchPieceElement, touchStick,
@@ -1234,6 +1235,13 @@ async function init() {
             const i = idx(lx - chunk.cx * CHUNK_SIZE, ly, lz - chunk.cz * CHUNK_SIZE);
             return { sky: chunk.skyLight[i], block: chunk.blockLight[i] };
         },
+        // Luz RGB da folha: as **luzes reais da cena** (hemi + sol, já com o
+        // ciclo do dia, a chuva e o mergulho) e a tocha da mão. São os mesmos
+        // retratos que os estilhaços de bloco usam, então a folha e o caco ao
+        // lado dela leem exatamente a mesma luz.
+        getSceneLights: () => particleSceneLights,
+        getHeldLight: readParticleHeldLight,
+        getTime: () => performance.now() * 0.001,
     }));
     setCreatureSystem(new CreatureSystem(world));
     setSheepSystem(new SheepSystem(world));

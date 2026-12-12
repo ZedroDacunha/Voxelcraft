@@ -108,16 +108,21 @@ export function sceneAmbientInto(lights, out = defaultOut) {
         const intensity = positiveOrZero(hemi.intensity);
         const ground = hemi.groundColor ?? hemi.color;
         const w = tuning.hemiMix;
-        r += (ground.r + (hemi.color.r - ground.r) * w) * intensity;
-        g += (ground.g + (hemi.color.g - ground.g) * w) * intensity;
-        b += (ground.b + (hemi.color.b - ground.b) * w) * intensity;
+        // Cada canal passa por `positiveOrZero`: um `groundColor` parcial (sem
+        // `.b`, comum em objetos de teste e ferramentas) deixa um canal
+        // `undefined`, e `undefined` numa soma vira **NaN** — que atravessa
+        // `particleLightInto` inteiro (o `positiveOrZero` de lá não vê o NaN
+        // porque ele já nasceu aqui) e pinta a partícula de preto para sempre.
+        r += (positiveOrZero(ground.r) + (positiveOrZero(hemi.color.r) - positiveOrZero(ground.r)) * w) * intensity;
+        g += (positiveOrZero(ground.g) + (positiveOrZero(hemi.color.g) - positiveOrZero(ground.g)) * w) * intensity;
+        b += (positiveOrZero(ground.b) + (positiveOrZero(hemi.color.b) - positiveOrZero(ground.b)) * w) * intensity;
     }
     if (sun) {
         const intensity = positiveOrZero(sun.intensity);
         const weight = intensity * tuning.sunWeight;
-        r += sun.color.r * weight;
-        g += sun.color.g * weight;
-        b += sun.color.b * weight;
+        r += positiveOrZero(sun.color?.r) * weight;
+        g += positiveOrZero(sun.color?.g) * weight;
+        b += positiveOrZero(sun.color?.b) * weight;
     }
     out.r = r * RECIPROCAL_PI;
     out.g = g * RECIPROCAL_PI;
