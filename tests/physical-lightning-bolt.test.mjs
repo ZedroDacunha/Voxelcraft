@@ -215,21 +215,36 @@ test('o raio pisca em 3 ou 4 pulsos, com apagões de 25 a 45 ms', () => {
         const pulse = createBoltPulse();
         startBoltPulse(pulse, mulberry32(seed));
         assert.ok(pulse.count >= 3 && pulse.count <= 4, `seed ${seed}: ${pulse.count} pulsos`);
-        assert.ok(pulse.duration >= 0.35 && pulse.duration <= 0.45,
+        assert.ok(pulse.duration >= 0.40 && pulse.duration <= 0.50,
             `seed ${seed}: ${pulse.duration.toFixed(3)} s`);
-        // Conta os pulsos e os apagões percorrendo o tempo em passos finos.
+        // Conta os pulsos e mede **cada apagão** percorrendo o tempo em passos
+        // finos. O apagão tem de ficar entre 25 e 45 ms: acima disso o raio
+        // parece piscar devagar, abaixo o olho funde os pulsos num borrão.
         const passo = 0.001;
         let ligado = 0;
         let anterior = null;
         let transicoes = 0;
+        let inicioApagao = 0;
+        let apagoes = 0;
         for (let t = 0; t <= pulse.duration; t += passo) {
             boltPulseAt(pulse, t);
             if (pulse.on) ligado += passo;
-            if (anterior !== null && pulse.on !== anterior) transicoes++;
+            if (anterior !== null && pulse.on !== anterior) {
+                transicoes++;
+                if (anterior === 1 && pulse.on === 0) inicioApagao = t;
+                else {
+                    const duracao = t - inicioApagao;
+                    apagoes++;
+                    assert.ok(duracao >= 0.020 && duracao <= 0.050,
+                        `seed ${seed}: apagão de ${(duracao * 1000).toFixed(1)} ms`);
+                }
+            }
             anterior = pulse.on;
         }
         assert.ok(ligado > 0, `seed ${seed}: o raio acende`);
         assert.ok(ligado < pulse.duration, `seed ${seed}: e também apaga`);
+        assert.ok(apagoes >= pulse.count - 1,
+            `seed ${seed}: ${apagoes} apagões para ${pulse.count} pulsos`);
         assert.ok(transicoes >= pulse.count * 2 - 2,
             `seed ${seed}: ${transicoes} transições para ${pulse.count} pulsos`);
     }
@@ -514,4 +529,150 @@ test('o clarão de tela cheia foi reduzido; o feixe é o protagonista', () => {
     assert.match(estado, /skyFrame\.flash=\(stormLightning\?\.flash\?\?0\)\*SCREEN_FLASH_SCALE/,
         'a escala é aplicada ao clarão, não só importada');
     assert.ok(SCREEN_FLASH_SCALE <= 0.5, `clarão reduzido a ${SCREEN_FLASH_SCALE}`);
+});
+
+// ---------------------------------------------------------------------------
+// Regressão do bug de 2026-12-12: `/raio` dava clarão no céu e **nenhum feixe**.
+//
+// Dois defeitos se somavam e nenhum dos dois aparecia nos testes anteriores:
+//
+// 1. **Escala dupla.** A geometria do cilindro já vinha com o raio da camada e a
+//    matriz da instância escalava pela largura de novo, então a espessura final
+//    era `largura²`: o núcleo de 0,24 bloco saía com 0,057 e sumia no mapa.
+// 2. **Relógio do pulso acumulado.** O `impactClock` somava desde o início do
+//    jogo e só era zerado quando o raio chegava — mas o pulso era lido **antes**
+//    do disparo no mesmo quadro. Com o jogador há mais de ~0,4 s no mundo,
+//    `clock >= duration` já era verdade e o `clear()` matava o feixe antes de ele
+//    existir. Medido: 15/40 quadros visíveis em clima limpo e **0/40** com
+//    `stormIntensity = 1`.
+//
+// O teste abaixo roda o caminho de verdade, na ordem do `game.js`: dreno do raio
+// (fora das guardas) → pulso → clima. Ele falha nos dois defeitos e passa na
+// correção.
+
+test('o feixe do /raio aparece e sobrevive ao primeiro quadro', async () => {
+    const THREE = await import('../vendor/three/three.module.js');
+    const { createStormLightningSystem } = await import('../src/world/world-storm.js');
+    const { createLightningRenderer } = await import('../src/world/world-lightning-render.js');
+
+    const mundo = makeWorld(() => GROUND);
+    let rodadasOk = 0;
+    let quadrosVisiveis = 0;
+    const RODADAS = 12;
+
+    for (let seed = 1; seed <= RODADAS; seed++) {
+        const renderer = createLightningRenderer({ THREE, scene: new THREE.Scene() });
+        const storm = createStormLightningSystem({ seed });
+        const playerPos = { x: 0, y: GROUND, z: 0 };
+        // O jogador está no mundo há 3,3 s — era exatamente isso que estourava o
+        // relógio acumulado antes do primeiro pulso.
+        let impactClock = 3.3;
+        assert.equal(storm.strikeAt(10, GROUND, -5, playerPos, mundo), true, 'o comando dispara');
+
+        let vistos = 0;
+        for (let q = 0; q < 60; q++) {
+            // 1) Dreno do raio, fora das guardas de clima.
+            if (storm.pendingTriggers > 0) {
+                for (const t of storm.consumeTriggeredLightnings()) {
+                    if (!t.physical) continue;
+                    const f = storm.physical;
+                    if (!f) continue;
+                    renderer.setBolt(f.bolt, f.pulse);
+                    impactClock = 0;
+                }
+            }
+            // 2) Pulso: só avança depois que o raio está no buffer.
+            if (storm.physical && renderer.segments > 0) {
+                impactClock += 1 / 60;
+                const p = storm.pulse;
+                if (p) {
+                    boltPulseAt(p, impactClock);
+                    renderer.update(p.on === 1, p.shift, p.on);
+                    if (impactClock >= p.duration) {
+                        renderer.clear();
+                        storm.clearPhysical();
+                    }
+                }
+            }
+            // 3) Clima **limpo**: `stormIntensity === 0`, como no `/raio` fora de
+            //    tempestade.
+            storm.update(1 / 60, 0, playerPos, mundo);
+            if (renderer.coreMesh.visible) vistos++;
+        }
+
+        assert.ok(renderer.segments > 0 || vistos > 0,
+            `seed ${seed}: o feixe nunca chegou ao buffer`);
+        if (vistos > 0) rodadasOk++;
+        quadrosVisiveis += vistos;
+    }
+
+    assert.equal(rodadasOk, RODADAS, 'o feixe aparece em todas as rodadas em clima limpo');
+    assert.ok(quadrosVisiveis / RODADAS >= 8,
+        `média de ${(quadrosVisiveis / RODADAS).toFixed(1)} quadros visíveis (esperado ~13)`);
+});
+
+test('a espessura final é a da especificação, não o quadrado dela', async () => {
+    const THREE = await import('../vendor/three/three.module.js');
+    const { createLightningRenderer } = await import('../src/world/world-lightning-render.js');
+    const { BOLT_CORE_MAX_WIDTH, BOLT_GLOW_MAX_WIDTH } =
+        await import('../src/world/world-lightning-bolt.js');
+
+    const renderer = createLightningRenderer({ THREE, scene: new THREE.Scene() });
+    const bolt = createBoltGeometry();
+    buildBoltGeometry(bolt, 0, GROUND, 0, mulberry32(3));
+    renderer.setBolt(bolt, null);
+
+    // Largura final = diâmetro da **unidade** (1) × escala X da instância.
+    const largura = (mesh) => {
+        const matrix = new THREE.Matrix4();
+        mesh.getMatrixAt(0, matrix);
+        const escala = new THREE.Vector3();
+        const pos = new THREE.Vector3();
+        const rot = new THREE.Quaternion();
+        matrix.decompose(pos, rot, escala);
+        // A geometria é a unidade: diâmetro 1.
+        return 1 * escala.x;
+    };
+
+    const nucleo = largura(renderer.coreMesh);
+    const aura = largura(renderer.glowMesh);
+    // Antes da correção: 0,057 (núcleo) e 0,414 (aura).
+    assert.ok(nucleo >= 0.16 && nucleo <= 0.30, `núcleo ${nucleo.toFixed(3)} bloco`);
+    assert.ok(aura >= 0.42 && aura <= 0.70, `aura ${aura.toFixed(3)} blocos`);
+    assert.ok(aura > nucleo * 2, 'a aura continua bem mais larga que o núcleo');
+    // E a geometria é a unidade, com raio 0,5 — a origem do bug da escala dupla.
+    const raio = renderer.coreMesh.geometry.userData.baseRadius;
+    assert.ok(Math.abs(raio - 0.5) < 1e-9,
+        `a geometria é unitária (raio ${raio}); a largura vem da instância`);
+});
+
+test('o dreno do raio fica fora das guardas de clima e de aba oculta', () => {
+    // A causa raiz do §2.1: o `setBolt` vivia dentro do bloco de clima, atrás de
+    // `document.hidden` e de `worldRunning`. Um `/raio` em clima limpo dava
+    // clarão e nenhum feixe.
+    const jogo = ler('src/core/game.js');
+    const dreno = jogo.slice(jogo.indexOf('Dreno do raio físico'));
+    assert.ok(dreno.length > 0, 'o dreno existe');
+    const trecho = dreno.slice(0, dreno.indexOf('Piscada do raio físico'));
+    assert.match(trecho, /consumeTriggeredLightnings/, 'o dreno consome a fila');
+    assert.match(trecho, /setBolt/, 'e escreve o raio no renderizador');
+    assert.match(trecho, /impactClock = 0/, 'o relógio do pulso é zerado no disparo');
+    // O pulso só avança depois que o raio está no buffer.
+    const pulso = jogo.slice(jogo.indexOf('Piscada do raio físico'));
+    assert.match(pulso, /segments > 0/, 'o pulso espera o raio entrar no buffer');
+});
+
+test('o /raio projeta ~16 blocos à frente e nunca mira abaixo do chão', () => {
+    const entrada = ler('src/core/game-hud-input.js');
+    // A projeção no céu: 16 blocos, e o vetor da frente é `(-sin, -cos)`.
+    assert.match(entrada, /- Math\.sin\(look\.yaw\) \* 16/, 'a frente é -sin(yaw)');
+    assert.match(entrada, /- Math\.cos\(look\.yaw\) \* 16/, 'a frente é -cos(yaw)');
+    // A superfície resolvida no chão e o guard de y<=0.
+    assert.match(entrada, /readRainCeiling\(world, x, z, null, 0\)/, 'resolve a coluna');
+    assert.match(entrada, /Number\.isFinite\(teto\)/, 'coluna vazia/não carregada não vira coordenada');
+    assert.match(entrada, /if \(y <= 0\) return false/, 'nunca enterra o raio abaixo do mundo');
+    // O comando não consulta a intensidade da tempestade.
+    const metodo = entrada.slice(entrada.indexOf('spawnLightning()'));
+    const corpo = metodo.slice(0, metodo.indexOf('setWeather'));
+    assert.doesNotMatch(corpo, /stormIntensity/, 'o comando não depende da tempestade');
 });

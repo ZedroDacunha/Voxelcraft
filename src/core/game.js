@@ -260,6 +260,39 @@ const thunderShake = createThunderShake();
 // Distância do último raio que ainda não armaram o tremor (ver o laço abaixo).
 let thunderShakePending = -1;
 
+/**
+ * Reação a um relâmpago que saiu da fila do `world-storm.js`.
+ *
+ * Agenda o trovão (com o perfil do ambiente), acorda a fauna na direção do
+ * impacto e deixa o tremor pendente para o quadro seguinte. O relógio do trovão
+ * é o `thunderClock`, somado no quadro do clima — aqui só se usa o valor atual.
+ *
+ * Existe como função para o dreno do raio físico (fora das guardas de clima) e o
+ * relâmpago natural usarem exatamente o mesmo caminho, sem duplicar agendamento.
+ */
+function scheduleLightningReaction(trigger, playerPos, now) {
+    const profile = thunderProfileFor(trigger.distance, {
+        sheltered: rainShelteredForThunder(),
+        intensity: trigger.intensity,
+    });
+    thunderQueue?.schedule(thunderClock, trigger.distance, trigger.intensity, profile);
+    // A fauna reage ao impacto. O azimute é o do céu, então o ponto no chão é o
+    // do raio projetado na direção dele.
+    const reaction = world?.stormReaction;
+    if (reaction) {
+        armStormReaction(reaction, {
+            boltX: playerPos.x + Math.cos(trigger.azimuth) * trigger.distance,
+            boltZ: playerPos.z + Math.sin(trigger.azimuth) * trigger.distance,
+            at: now,
+        });
+    }
+    // Tremor: o chão sacode **no clarão**, não quando o som chega (que é o que o
+    // trovão já faz sozinho). Fica pendente para o quadro seguinte, onde
+    // `document.hidden` e as configurações já foram consultadas — armar aqui, no
+    // meio do agendamento, poderia gastar o tremor num quadro invisível.
+    thunderShakePending = trigger.distance;
+}
+
 // Vizinhos de um bloco, para o plano de impacto. Pré-alocado: o raio raramente
 // cai, mas se cair em grama o plano precisa dos quatro lados sem alocar.
 const impactNeighbors = [
@@ -2064,19 +2097,61 @@ function animate() {
     world.water.update(world, dt, now);
     // Luz do impacto do raio: envelope curto (0,22 s), avançado no mesmo dt.
     if (world.impactLight) advanceImpactLight(world.impactLight, dt);
+    // Dreno do raio físico: um raio que entrou na fila do `world-storm.js` é
+    // escrito no renderizador **aqui**, fora das guardas de clima e de
+    // `document.hidden`. Um `/raio` em clima limpo, ou com a aba em segundo
+    // plano por um instante, não pode perder o feixe: quem manda é a fila.
+    //
+    // A ordem importa: drena **antes** do pulso, para o quadro do disparo já ter
+    // `segments > 0` e o pulso começar do zero no mesmo quadro.
+    if (world.storm && world.storm.pendingTriggers > 0) {
+        const novos = world.storm.consumeTriggeredLightnings();
+        for (let i = 0; i < novos.length; i++) {
+            const trigger = novos[i];
+            if (trigger.physical) {
+                const fisico = world.storm.physical;
+                if (fisico) {
+                    world.lightningRenderer?.setBolt(fisico.bolt, fisico.pulse);
+                    world.impactClock = 0;
+                    applyLightningImpact({
+                        x: fisico.x, y: fisico.y, z: fisico.z,
+                        strikeX: fisico.strikeX, strikeY: fisico.strikeY, strikeZ: fisico.strikeZ,
+                        surface: fisico.surface,
+                    });
+                }
+            }
+            // O trovão, a fauna e o tremor são agendados aqui também: a fila é
+            // uma só, e quem drena precisa fazer as quatro coisas. Antes de
+            // 1.3.1 isso tudo vivia no bloco de clima, e o raio físico do comando
+            // morria quando a intensidade da tempestade era zero.
+            scheduleLightningReaction(trigger, player.pos, now);
+        }
+    }
     // Piscada do raio físico: pulsos discretos ao longo de ~0,4 s. O pisca é
     // lido como `on`/`shift` (números) e o renderizador só mexe no grupo e nas
     // opacidades — nenhuma matriz é reescrita e nada é alocado.
+    //
+    // O relógio do pulso é **por raio**: avança e é zerado no `setBolt`, abaixo.
+    // Antes de 1.3.1 ele acumulava desde o início do jogo e o pulso era lido com
+    // o valor antigo — com o jogador no mundo há mais de ~0,4 s,
+    // `clock >= duration` já era verdade no primeiro quadro e o `clear()` matava
+    // o feixe antes de ele existir. Era o bug do `/raio` sem raio visível.
     if (world.lightningRenderer && world.storm?.physical) {
-        world.impactClock += dt;
         const pulso = world.storm.pulse;
-        boltPulseAt(pulso, world.impactClock);
-        world.lightningRenderer.update(pulso.on === 1, pulso.shift, pulso.on);
-        if (world.impactClock >= pulso.duration) {
-            // O raio físico terminou: esconde as camadas e some com o alvo, para
-            // o próximo relâmpago começar do zero em vez de piscar um resto.
-            world.lightningRenderer.clear();
-            world.storm.clearPhysical();
+        // Só avança se este raio já foi para o buffer (`segments > 0`). O quadro
+        // do disparo escreve o raio no consumo, abaixo; neste quadro o pulso
+        // ainda é do raio anterior e não deve ser lido.
+        if (world.lightningRenderer.segments > 0) {
+            world.impactClock += dt;
+            boltPulseAt(pulso, world.impactClock);
+            world.lightningRenderer.update(pulso.on === 1, pulso.shift, pulso.on);
+            if (world.impactClock >= pulso.duration) {
+                // O raio físico terminou: esconde as camadas e some com o alvo,
+                // para o próximo relâmpago começar do zero em vez de piscar um
+                // resto.
+                world.lightningRenderer.clear();
+                world.storm.clearPhysical();
+            }
         }
     }
 
@@ -2112,53 +2187,9 @@ function animate() {
             // abrigo de quem ouve quando o som chega ao mundo, não o de três
             // segundos depois.
             thunderClock += dt;
-            const storm = currentStorm();
             // Céu limpo zera a fila: um trovão agendado para daqui a 3 s não
             // pode tocar depois de `/clima limpo` (pareceria bug, e é).
             if (thunderQueue && world.rain.weather.stormIntensity === 0) thunderQueue.clear();
-            // `pendingTriggers` antes do `consume`: o quadro sem relâmpago não
-            // cria nem o array vazio da fila.
-            if (storm && storm.pendingTriggers > 0) {
-                const novos = storm.consumeTriggeredLightnings();
-                for (let i = 0; i < novos.length; i++) {
-                    const trigger = novos[i];
-                    const profile = thunderProfileFor(trigger.distance, {
-                        sheltered: rainShelteredForThunder(),
-                        intensity: trigger.intensity,
-                    });
-                    thunderQueue?.schedule(thunderClock, trigger.distance, trigger.intensity, profile);
-                    // A fauna reage ao impacto. O azimute é o do céu, então o
-                    // ponto no chão é o do raio projetado na direção dele.
-                    const reaction = world.stormReaction;
-                    if (reaction) {
-                        armStormReaction(reaction, {
-                            boltX: player.pos.x + Math.cos(trigger.azimuth) * trigger.distance,
-                            boltZ: player.pos.z + Math.sin(trigger.azimuth) * trigger.distance,
-                            at: now,
-                        });
-                    }
-                    // Tremor: o chão sacode **no clarão**, não quando o som chega
-                    // (que é o que o trovão já faz sozinho). Fica pendente para o
-                    // quadro seguinte, onde `document.hidden` e as configurações já
-                    // foram consultadas — armar aqui, no meio do agendamento, poderia
-                    // gastar o tremor num quadro invisível.
-                    thunderShakePending = trigger.distance;
-                    // Raio físico: escreve as matrizes das duas camadas **uma vez**
-                    // por relâmpago (nunca por quadro) e dispara o impacto no chão.
-                    if (trigger.physical) {
-                        const fisico = storm.physical;
-                        if (fisico && world.lightningRenderer) {
-                            world.lightningRenderer.setBolt(fisico.bolt, fisico.pulse);
-                            world.impactClock = 0;
-                            applyLightningImpact({
-                                x: fisico.x, y: fisico.y, z: fisico.z,
-                                strikeX: fisico.strikeX, strikeY: fisico.strikeY, strikeZ: fisico.strikeZ,
-                                surface: fisico.surface,
-                            });
-                        }
-                    }
-                }
-            }
         }
         updateFurnaces(dt);
         world.furnaceSmoke.update(dt, GAME_SETTINGS.particles === 'off' ? NO_FURNACES : furnaces, world, player.pos);
