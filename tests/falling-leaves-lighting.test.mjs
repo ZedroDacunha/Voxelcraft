@@ -242,3 +242,92 @@ test('sem readLight a folha usa o fator de dia, nunca um fallback diurno', () =>
     assert.equal(typeof PARTICLE_LIGHT_TUNING.skyFloor, 'number');
     assert.ok(LEAF_ALBEDO.every(v => v > 0 && v <= 1), 'o albedo é válido');
 });
+
+// ---------------------------------------------------------------------------
+// Regressão do bug de 2026-12-12 (tocha): `/raio` da tocha colocada apagava.
+//
+// O `readLight` das folhas lia o chunk **cru** (`chunk.blockLight[i]`, 0..15) e
+// devolvia `{ sky, block }` sem normalizar, sem matiz e sem interpolação. O
+// `particleLightInto` -> `lightLevelOrZero` rejeita qualquer valor acima de 1
+// devolvendo **0**, então uma tocha colocada de nível 12 apagava a folha por
+// completo — `(0,0,0)` medido, contra `(0.059, 0.080, 0.006)` com nível 1.
+//
+// Era o pior tipo de bug: o teste antigo usava `block: 1` (o único valor que
+// passava) e por isso a suíte inteira ficava verde enquanto o jogo não
+// iluminava nenhuma folha com tocha.
+// ---------------------------------------------------------------------------
+
+test('tocha colocada de nível cru (0..15) ilumina em vez de apagar', () => {
+    // Uma tocha colocada guarda nível 12–15 no chunk. O sistema tem de aceitar
+    // esse valor — normalizando — em vez de rejeitá-lo.
+    for (const nivel of [12, 15]) {
+        const { cor } = sampleColor({ cell: { sky: 0, block: nivel }, lights: NIGHT_LIGHTS });
+        assert.ok(cor, `nível ${nivel}: alguma folha nasceu`);
+        const soma = cor.r + cor.g + cor.b;
+        assert.ok(soma > 0.01,
+            `nível ${nivel} apagou a folha (${soma.toFixed(4)}); a tocha colocada tem de iluminar`);
+        // E o tom é quente: âmbar puxa R acima de B.
+        assert.ok(cor.r > cor.b * 2,
+            `nível ${nivel}: o tom tem de ser âmbar (r=${cor.r.toFixed(3)} b=${cor.b.toFixed(3)})`);
+    }
+});
+
+test('nível cru e nível normalizado do mesmo valor dão a mesma cor', () => {
+    // `12` e `0,8` são a mesma luz. A normalização defensiva garante isso para
+    // qualquer chamador — jogo, prévia em `tools/` ou fixture de teste.
+    const cru = sampleColor({ cell: { sky: 0, block: 12 }, lights: NIGHT_LIGHTS }).cor;
+    const norm = sampleColor({ cell: { sky: 0, block: 0.8 }, lights: NIGHT_LIGHTS }).cor;
+    assert.ok(Math.abs(cru.r - norm.r) < 0.01,
+        `cru ${cru.r.toFixed(4)} vs normalizado ${norm.r.toFixed(4)}`);
+});
+
+test('cogumelo luminoso tinge a folha (a matiz não é descartada)', () => {
+    // O `blockLightColor` do chunk chega como `hue` + `hueStrength`. Antes esse
+    // campo era descartado na leitura e todo cogumelo virava âmbar.
+    const semMatiz = sampleColor({ cell: { sky: 0, block: 12 }, lights: NIGHT_LIGHTS }).cor;
+    const vermelho = sampleColor({
+        cell: { sky: 0, block: 12, hue: [1, 0.16, 0.24], hueStrength: 0.84 },
+        lights: NIGHT_LIGHTS,
+    }).cor;
+    const azul = sampleColor({
+        cell: { sky: 0, block: 12, hue: [0.29, 0.66, 1], hueStrength: 0.84 },
+        lights: NIGHT_LIGHTS,
+    }).cor;
+    assert.ok(vermelho && azul, 'as folhas nasceram');
+    // O cogumelo vermelho sobe o azul e derruba o verde em relação ao âmbar puro.
+    assert.ok(vermelho.b > semMatiz.b, 'vermelho puxa B acima do âmbar');
+    assert.ok(vermelho.g < semMatiz.g, 'e derruba o G');
+    // O azul puxa o canal B de forma inequívoca.
+    assert.ok(azul.b > vermelho.b * 2, 'azul domina o canal B');
+});
+
+test('a tocha na mão acende a folha pousada e apaga ao guardar', () => {
+    // Cenário do relatório: folha no chão, noite, jogador se aproxima com tocha.
+    const tocha = { active: true, x: 0.5, y: 1.62, z: 3, intensity: 1.95, distance: 13.5, decay: 0.82 };
+    const acesa = sampleColor({ cell: { sky: 0, block: 0 }, lights: NIGHT_LIGHTS, held: tocha }).cor;
+    const guardada = sampleColor({ cell: { sky: 0, block: 0 }, lights: NIGHT_LIGHTS, held: null }).cor;
+    assert.ok(acesa.r > 0.01, `com tocha a folha acende: ${acesa.r.toFixed(4)}`);
+    assert.ok(acesa.r > guardada.r * 10, 'a tocha domina sobre o breu');
+    assert.ok(acesa.r > acesa.b, 'e esquenta em âmbar');
+    // Guardar a tocha devolve a folha ao breu.
+    assert.ok(guardada.r < 0.001, `sem tocha volta ao breu: ${guardada.r.toFixed(4)}`);
+    // Afastar-se também: a atenuação por distância tem de derrubar a luz.
+    const longe = { ...tocha, x: 0.5, y: 1.62, z: 40 };
+    const { cor } = sampleColor({ cell: { sky: 0, block: 0 }, lights: NIGHT_LIGHTS, held: longe });
+    assert.ok((cor?.r ?? 0) < 0.002, 'fora do alcance a folha escurece');
+});
+
+test('o jogo alimenta as folhas pela API canônica, não pela leitura crua', () => {
+    // O defeito morava no ponto de integração: `game.js` montava um `readLight`
+    // próprio que lia `chunk.blockLight[i]` (0..15) direto. Os testes do módulo
+    // passavam porque o fixture usava nível normalizado; o jogo, não.
+    const jogo = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const bloco = jogo.slice(jogo.indexOf('readLight: (x, y, z, out) =>'));
+    assert.match(bloco.slice(0, 120), /sampleVoxelLight/, 'as folhas usam a amostragem canônica');
+    assert.doesNotMatch(bloco.slice(0, 400), /chunk\.blockLight\[i\]/,
+        'a leitura crua do chunk foi removida do caminho das folhas');
+    // E o módulo normaliza por conta própria, para qualquer chamador.
+    const modulo = readFileSync(new URL('../world-falling-leaves.js', import.meta.url), 'utf8');
+    assert.match(modulo, /cell\.sky > 1/, 'normalização defensiva de céu');
+    assert.match(modulo, /cell\.block > 1/, 'normalização defensiva de bloco');
+});

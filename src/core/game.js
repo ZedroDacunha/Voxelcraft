@@ -82,6 +82,7 @@ import { createZombieModel } from '../../world-zombie-model.js';
 
 
 import { createFallingLeaves } from '../../world-falling-leaves.js';
+import { sampleVoxelLight } from '../world/world-lighting.js';
 import { InstancedBlockManager, testInstancedMesh } from '../../world-instanced-manager.js';
 import { floorDiv, idx } from '../../world-grid.js';
 
@@ -1221,20 +1222,26 @@ async function init() {
             if (!world.getChunk(floorDiv(x, CHUNK_SIZE), floorDiv(z, CHUNK_SIZE))) return null;
             return world.getBlock(x, y, z);
         },
-        // readLight: iluminação real do ambiente no ponto da folha — céu bloqueado
-        // por árvores/blocos (skyLight) e luz de tochas (blockLight). A folha caindo
-        // acompanha a cena, em vez de usar só o fator de dia/noite.
-        readLight: (x, y, z) => {
-            // A folha cai em coordenadas fracionárias; a luz é por voxel inteiro,
-            // então arredonda para o voxel que contém o ponto (evita índice fracionário
-            // que faria skyLight/blockLight voltarem undefined -> cor NaN = preto).
-            const lx = Math.floor(x), ly = Math.floor(y), lz = Math.floor(z);
-            if (ly < 0 || ly >= WORLD_HEIGHT) return null;
-            const chunk = world.getChunk(floorDiv(lx, CHUNK_SIZE), floorDiv(lz, CHUNK_SIZE));
-            if (!chunk) return null;
-            const i = idx(lx - chunk.cx * CHUNK_SIZE, ly, lz - chunk.cz * CHUNK_SIZE);
-            return { sky: chunk.skyLight[i], block: chunk.blockLight[i] };
-        },
+        // Iluminação do voxel no ponto da folha, pela **mesma API canônica** dos
+        // estilhaços de bloco (`world-particle-lighting.js`).
+        //
+        // Antes daqui a leitura era crua (`{ sky: chunk.skyLight[i], block:
+        // chunk.blockLight[i] }`) e isso trazia três defeitos:
+        //
+        // 1. **Nível cru em vez de normalizado.** `chunk.blockLight[i]` vai de 0
+        //    a 15, mas `particleLightInto` -> `lightLevelOrZero` rejeita qualquer
+        //    valor acima de 1 e devolve **0**. Uma tocha colocada com nível 12
+        //    apagava a folha por completo em vez de iluminá-la.
+        // 2. **Sem matiz.** O `hue`/`hueStrength` vinha do `blockLightColor` do
+        //    chunk e era descartado, então cogumelo luminoso não tingia a folha
+        //    enquanto tingia a lasca de pedra ao lado.
+        // 3. **Sem interpolação.** A folha pegava o voxel inteiro; as partículas
+        //    interpolam os oito cantos, e a folha atravessava a fronteira da luz
+        //    em degrau.
+        //
+        // `sampleVoxelLight` resolve os três de uma vez: é a mesma amostragem
+        // trilinear que o terreno, o jogador e as partículas usam.
+        readLight: (x, y, z, out) => sampleVoxelLight(x, y, z, readObjectLight, out),
         // Luz RGB da folha: as **luzes reais da cena** (hemi + sol, já com o
         // ciclo do dia, a chuva e o mergulho) e a tocha da mão. São os mesmos
         // retratos que os estilhaços de bloco usam, então a folha e o caco ao
