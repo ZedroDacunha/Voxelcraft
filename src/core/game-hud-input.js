@@ -215,25 +215,47 @@ function chatCommandContext() {
          * raio sobe até a superfície exposta, para o feixe não nascer dentro de
          * uma casa. Devolve a posição atingida, ou `false` se não deu.
          */
+        /**
+         * `/raio` e `/lightning`: dispara um raio físico onde o jogador mira.
+         *
+         * O alvo é o bloco atingido pelo raycast (`currentHit`). Olhando para o
+         * céu (`currentHit === null`), projeta **16 blocos à frente** no plano
+         * horizontal do olhar — o pedido da 1.3.1, e o que evita o comando não
+         * fazer nada justamente quando o jogador olha para cima procurando o raio.
+         *
+         * A coluna é **resolvida no chão**: `readRainCeiling` devolve a altura da
+         * superfície exposta ao céu daquela coluna, então um alvo mirado no
+         * telhado de uma casa faz o raio cair na laje (o teto), não no interior.
+         * Superfície inexistente (chunk não carregado, coluna só de ar) devolve
+         * `Infinity`/`-Infinity`, e aí o comando falha em vez de inventar
+         * coordenada — nunca `y <= 0` enterrado.
+         *
+         * Devolve `{ x, y, z, block }` do impacto, ou `false`.
+         */
         spawnLightning() {
-            if (!world) return false;
+            if (!world || !world.storm) return false;
             const alvo = currentHit;
             let x, z;
-            if (alvo && Number.isFinite(alvo.x)) {
+            if (alvo && Number.isFinite(alvo.x) && Number.isFinite(alvo.z)) {
+                // Mira num bloco: a coluna é a dele.
                 x = alvo.x;
                 z = alvo.z;
             } else {
-                // Mira no céu: 14 blocos à frente, no plano horizontal do olhar.
-                x = Math.floor(player.pos.x + Math.sin(look.yaw) * -14);
-                z = Math.floor(player.pos.z + Math.cos(look.yaw) * -14);
+                // Mira no céu: 16 blocos à frente, no plano horizontal do olhar.
+                // `look.yaw` gira em torno de Y no sentido do Three, então o
+                // vetor da frente é `(-sin, 0, -cos)` — a mesma convenção do
+                // resto do jogo (`cameraRight`/`cameraForward`).
+                x = Math.floor(player.pos.x - Math.sin(look.yaw) * 16);
+                z = Math.floor(player.pos.z - Math.cos(look.yaw) * 16);
             }
-            // O alvo é exato: usamos o teto da **própria** coluna mirada, não a
-            // busca em volta do raio natural.
             const teto = readRainCeiling(world, x, z, null, 0);
-            if (!Number.isFinite(teto)) return false;
-            const bloco = world.getBlock(x, Math.floor(teto) - 1, z);
+            // `Infinity` = chunk não carregado; `-Infinity` = coluna sem nada
+            // sólido. Nos dois casos não há superfície para o raio atingir.
+            if (!Number.isFinite(teto) || teto <= 1) return false;
             const y = Math.floor(teto) - 1;
-            const disparo = world.storm?.strikeAt?.(x, y, z, player.pos, world);
+            if (y <= 0) return false;
+            const bloco = world.getBlock(x, y, z);
+            const disparo = world.storm.strikeAt(x, y, z, player.pos, world);
             if (!disparo) return false;
             return { x: x + 0.5, y: y + 1, z: z + 0.5, block: bloco };
         },

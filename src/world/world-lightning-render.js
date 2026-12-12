@@ -45,11 +45,15 @@ export const BOLT_INSTANCE_CAPACITY = BOLT_MAX_SEGMENTS;
 function makeLayer(THREE, color, opacity, radius, additive) {
     // Cilindro de 4 lados, altura 1, centrado na origem e alinhado em Y: girar
     // e escalar uma instância vira "colocar um prisma entre dois pontos".
-    const geometry = new THREE.CylinderGeometry(radius, radius, 1, 4, 1, true);
-    // A geometria é a **unidade**; a espessura real vem da escala por instância.
-    // Guardar o raio original permite converter "bloco" em "escala" sem repetir
-    // a conta do `CylinderGeometry` em cada lugar.
-    geometry.userData.baseRadius = radius;
+    //
+    // O raio é **0,5** — a geometria é a unidade, com diâmetro 1. A espessura
+    // real (em blocos) entra inteira pela escala da instância. Antes de 1.3.1 o
+    // raio vinha de `radius` e a instância escalava por `width` de novo, então a
+    // largura final era `width²`: o núcleo de 0,24 bloco saía com 0,057 (quatro
+    // vezes mais fino que o pedido) e o feixe quase sumia no mapa.
+    const geometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 4, 1, true);
+    // Guardado para o teste conferir a unidade sem repetir a conta.
+    geometry.userData.baseRadius = 0.5;
     const material = new THREE.MeshBasicMaterial({
         color,
         transparent: true,

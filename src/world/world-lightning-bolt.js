@@ -190,10 +190,18 @@ export function buildBoltGeometry(out, x, y, z, random) {
 /** Quantos pulsos o raio dá e quanto tempo cada apagão dura. */
 export const BOLT_PULSES_MIN = 3;
 export const BOLT_PULSES_MAX = 4;
+/**
+ * Apagão entre dois pulsos, em segundos.
+ *
+ * O apagão é **curto** (um piscar de olho) e o pulso aceso é longo: é assim que
+ * o olho lê "relâmpago" e não "lâmpada piscando". Antes de 1.3.1 os dois spans
+ * eram iguais e o apagão saía com 50 ms, acima do pedido de 25–45 ms.
+ */
 export const BOLT_DARK_MIN = 0.025;
 export const BOLT_DARK_MAX = 0.045;
-export const BOLT_PULSE_SECONDS_MIN = 0.35;
-export const BOLT_PULSE_SECONDS_MAX = 0.45;
+/** Janela total do raio: acesos + apagões cabem aqui dentro. */
+export const BOLT_PULSE_SECONDS_MIN = 0.4;
+export const BOLT_PULSE_SECONDS_MAX = 0.5;
 
 /** Deslocamento lateral entre pulsos (o "tremor" do canal), em blocos. */
 export const BOLT_PULSE_JITTER = 0.18;
@@ -214,11 +222,21 @@ export const BOLT_PULSE_JITTER = 0.18;
 export function boltPulseAt(pulse, elapsed) {
     const t = Number(elapsed);
     if (!Number.isFinite(t) || t < 0) return setPulse(pulse, 0, 0);
-    // Os pulsos dividem a janela total com os apagões.
-    const span = pulse.duration / (pulse.count * 2 - 1);
-    const index = Math.floor(t / span);
-    // Índice ímpar é apagão; par é pulso aceso.
-    const on = index % 2 === 0 ? 1 : 0;
+    // Os spans são **assimétricos**: o apagão tem duração fixa (curta) e os
+    // pulsos acesos dividem o resto da janela. Assim o total respeita
+    // `duration` e o apagão fica dentro de 25–45 ms qualquer que seja o número
+    // de pulsos.
+    const dark = Math.min(BOLT_DARK_MAX, Math.max(BOLT_DARK_MIN, pulse.dark || BOLT_DARK_MIN));
+    const acesos = Math.max(1, pulse.count);
+    const apagoes = acesos - 1;
+    const spanAceso = (pulse.duration - apagoes * dark) / acesos;
+    // Cada ciclo é aceso + apagão; o último pulso não tem apagão depois.
+    const ciclo = spanAceso + dark;
+    const index = Math.floor(t / ciclo);
+    const dentro = t - index * ciclo;
+    let on;
+    if (index >= acesos) on = 0;
+    else on = dentro < spanAceso ? 1 : 0;
     // O deslocamento troca a cada **par** de (aceso, apagado): o raio muda de
     // lugar enquanto está apagado, então o salto some.
     const shift = on ? 0 : (1 + Math.floor(index / 2)) * BOLT_PULSE_JITTER * pulse.sign;
@@ -233,7 +251,7 @@ function setPulse(pulse, on, shift) {
 
 /** Estado do pulso, pré-alocado. */
 export function createBoltPulse() {
-    return { on: 0, shift: 0, count: 3, duration: 0.4, sign: 1 };
+    return { on: 0, shift: 0, count: 3, duration: 0.45, dark: 0.035, sign: 1 };
 }
 
 /**
@@ -252,6 +270,7 @@ export function startBoltPulse(pulse, random) {
     pulse.count = BOLT_PULSES_MIN + Math.floor(random() * (BOLT_PULSES_MAX - BOLT_PULSES_MIN + 1));
     pulse.duration = BOLT_PULSE_SECONDS_MIN +
         random() * (BOLT_PULSE_SECONDS_MAX - BOLT_PULSE_SECONDS_MIN);
+    pulse.dark = BOLT_DARK_MIN + random() * (BOLT_DARK_MAX - BOLT_DARK_MIN);
     // O sinal alterna por raio: dois raios seguidos não deslocam para o mesmo
     // lado, o que denunciaria a repetição tanto quanto não deslocar.
     boltStrikes = (boltStrikes + 1) % 2;
