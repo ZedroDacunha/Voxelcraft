@@ -169,6 +169,264 @@ function cobblePixel(x, y, variant) {
  * um pixel sem montar a folha inteira. Agora é uma função pura de (tile, x, y)
  * para RGBA, e a folha só pinta o que ela devolve.
  */
+// ---------------------------------------------------------------------------
+// Bancada de carpinteiro (CRAFTING_TABLE).
+//
+// A paleta parte das **tábuas do jogo** (§14 do GUIA-DE-ARTE: veio `#7b5b33`,
+// sombra `#977443`, claro `#caa66a`) e desce para a madeira envelhecida de uma
+// bancada: mais escura que a tábua crua, porque a bancada é madeira tratada e
+// usada, não uma pilha de tábuas novas. Nenhum tom é cor pura — nem preto nem
+// branco (§13.2).
+// ---------------------------------------------------------------------------
+export const CRAFT_PALETTE = Object.freeze({
+    // Estrutura
+    escuro: [58, 39, 23],        // sombra de junção, marrom-madeira (nunca #000)
+    sombra: [86, 60, 36],
+    estrutura: [112, 79, 46],    // travessa, perna
+    // Tampo e painéis
+    madeira: [154, 111, 65],
+    madeiraClara: [181, 138, 88],
+    madeiraTopo: [196, 152, 99], // tampo, o mais iluminado do bloco
+    // Realces e ferragem
+    chanfro: [214, 173, 118],    // micro-chanfro iluminado (topo-esquerda)
+    metal: [166, 176, 174],      // aço controlado, sem brilho especular
+    metalEscuro: [104, 116, 118],
+    couro: [92, 62, 41],         // faixa de couro que prende as ferramentas
+    couroClaro: [124, 88, 59],
+});
+
+/** PRNG determinístico por coordenada, com o seed do material. */
+function craftNoise(x, y, seed) {
+    return hash2(x, y, seed);
+}
+
+/**
+ * Fibra de madeira: ondulação longitudinal + grão fino.
+ *
+ * A direção natural da madeira (§13.3) é o **veio longitudinal**. Aqui ele é
+ * levemente ondulado (`sin`) para não sair um veio reto artificial, e o grão
+ * fino vem de um segundo hash em escala menor. Devolve um deslocamento em
+ * unidades de tom, pronto para somar no canal.
+ */
+function craftGrain(x, y, seed, horizontal = true) {
+    const aoLongo = horizontal ? x : y;
+    const atraves = horizontal ? y : x;
+    const onda = Math.sin((aoLongo * 0.42 + atraves * 0.55) + seed * 0.7) * 2.2;
+    const fino = (craftNoise(aoLongo, atraves, seed) - 0.5) * 5;
+    const veio = (craftNoise(Math.floor(aoLongo / 6), atraves, seed + 977) - 0.5) * 4;
+    return onda + fino + veio;
+}
+
+/** Cor da paleta com grão aplicado e canais presos na faixa segura. */
+function craftTint(base, grain, extra = 0) {
+    return [
+        Math.max(1, Math.min(254, Math.round(base[0] + grain + extra))),
+        Math.max(1, Math.min(254, Math.round(base[1] + grain * 0.86 + extra))),
+        Math.max(1, Math.min(254, Math.round(base[2] + grain * 0.64 + extra))),
+    ];
+}
+
+/**
+ * Face superior: tampo de bancada com moldura e grade 3×3 entalhada.
+ *
+ * Estrutura, de fora para dentro:
+ *  - moldura perimetral de madeira maciça (4 px), com **micro-chanfro
+ *    iluminado** no topo-esquerda e sombra de junção no resto;
+ *  - canal de encaixe (1 px) entre moldura e miolo;
+ *  - miolo 3×3: nove quadrantes, cada um com tonalidade e orientação de veio
+ *    próprias (tampo marchetado) e uma marca discreta de uso no centro;
+ *  - sulcos entalhados (2 px) separando os quadrantes, com fundo escuro e
+ *    realce de borda, para ler como rebaixo e não como traço.
+ */
+function craftingTopPixel(x, y, seed) {
+    const P = CRAFT_PALETTE;
+    const borda = x < 3 || x > 28 || y < 3 || y > 28;
+    if (borda) {
+        // Chanfro iluminado só nas duas arestas externas de topo e esquerda.
+        const chanfro = (x === 0 || y === 0) && !(x === 0 && y === 0);
+        const interna = x === 2 || x === 28 || y === 2 || y === 28;
+        const g = craftGrain(x, y, seed + 11);
+        if (chanfro) return craftTint(P.chanfro, g * 0.7);
+        if (interna) return craftTint(P.estrutura, g * 0.8);
+        return craftTint(P.sombra, g);
+    }
+    // Canal de encaixe entre a moldura e o miolo.
+    if (x === 3 || x === 28 || y === 3 || y === 28) {
+        return craftTint(P.escuro, craftGrain(x, y, seed + 23) * 0.5);
+    }
+
+    // Miolo útil: 4..27 = 24 px. Nove quadrantes de **8 px exatos** (3 colunas
+    // de 8 = 24), com o sulco ocupando a última coluna/linha de cada quadrante.
+    // A versão anterior dividia em 8/9/11 px e `dentroX` chegava a 8, então a
+    // coluna central perdia a marca de uso e ganhava a tonalidade errada.
+    const mx = x - 4, my = y - 4;
+    const col = Math.floor(mx / 8), row = Math.floor(my / 8);
+    const dentroX = mx - col * 8, dentroY = my - row * 8;
+    // Sulco entalhado: a última coluna/linha de cada quadrante é o rebaixo,
+    // com realce de um lado (luz do canto) para ler como entalhe e não traço.
+    const sulcoX = dentroX === 7;
+    const sulcoY = dentroY === 7;
+    if (sulcoX || sulcoY) {
+        // O realce fica no primeiro pixel depois do sulco (lado iluminado).
+        const realce = (dentroX === 0 && sulcoY) || (dentroY === 0 && sulcoX);
+        const g = craftGrain(x, y, seed + 31) * 0.6;
+        return realce ? craftTint(P.estrutura, g) : craftTint(P.escuro, g);
+    }
+
+    // Cada quadrante tem sua tábua: tonalidade e orientação de veio próprias,
+    // como um tampo marchetado de verdade (nunca os nove iguais).
+    const q = row * 3 + col;
+    const tons = [P.madeiraTopo, P.madeira, P.madeiraClara, P.madeira,
+        P.madeiraTopo, P.madeiraClara, P.madeiraClara, P.madeira, P.madeiraTopo];
+    const base = tons[q];
+    // Metade dos quadrantes tem o veio na horizontal, metade na vertical — o
+    // olho lê peças encaixadas, não uma chapa só.
+    const horizontal = (q % 2 === 0);
+    const g = craftGrain(x, y, seed + q * 131, horizontal);
+    // Marca discreta de uso: **cada quadrante tem a sua**, com posição,
+    // comprimento e orientação próprios. Marcar os nove no mesmo ponto vira o
+    // mesmo risco repetido nove vezes — lê como numeração, não como desgaste.
+    const sementeQ = seed + q * 197;
+    const riscoX = 1 + Math.floor(craftNoise(q, 1, sementeQ) * 5);
+    const riscoY = 1 + Math.floor(craftNoise(q, 2, sementeQ) * 5);
+    const comprimento = 1 + Math.floor(craftNoise(q, 3, sementeQ) * 2);
+    const vertical = craftNoise(q, 4, sementeQ) > 0.5;
+    const noRisco = vertical
+        ? (dentroX === riscoX && dentroY >= riscoY && dentroY <= riscoY + comprimento)
+        : (dentroY === riscoY && dentroX >= riscoX && dentroX <= riscoX + comprimento);
+    if (noRisco) return craftTint(P.sombra, g * 0.6);
+    // Micro-chanfro no topo-esquerda de cada quadrante.
+    if (dentroX === 0 && dentroY === 0) return craftTint(P.chanfro, g * 0.6);
+    if (dentroX === 0 || dentroY === 0) return craftTint(P.madeiraClara, g * 0.8);
+    return craftTint(base, g);
+}
+
+/**
+ * Face frontal: bancada de marcenaria com travessa, pernas com cavilhas e as
+ * ferramentas autorais presas numa faixa de couro.
+ *
+ * A silhueta é do Voxelcraft: serrote de mão curto e um formão com cabo de
+ * tábua, presos por uma faixa de couro horizontal — nada da grade de
+ * ferramentas do ícone comercial clássico (§12, originalidade).
+ */
+function craftingSidePixel(x, y, seed) {
+    const P = CRAFT_PALETTE;
+    // Estrutura: pernas nos cantos, travessa superior reforçada.
+    const perna = x < 3 || x > 28;
+    const travessa = y < 5;
+    if (travessa) {
+        const g = craftGrain(x, y, seed + 41, true);
+        if (y === 0) return craftTint(P.chanfro, g * 0.7);
+        if (y === 4) return craftTint(P.estrutura, g * 0.8);
+        return craftTint(P.madeira, g);
+    }
+    if (perna) {
+        const g = craftGrain(x, y, seed + 53, false);
+        // Cavilha de madeira a cada 8 px na perna: o encaixe aparece.
+        if ((y - 6) % 8 === 0 && (x === 1 || x === 30)) return craftTint(P.escuro, g * 0.4);
+        if (x === 0) return craftTint(P.chanfro, g * 0.6);
+        if (x === 2 || x === 29) return craftTint(P.estrutura, g * 0.7);
+        return craftTint(P.sombra, g);
+    }
+    // Painel interno: tábuas unidas na vertical.
+    const g = craftGrain(x, y, seed + 67, false);
+    const junta = (x - 3) % 9 === 0;
+    if (junta) return craftTint(P.sombra, g * 0.6);
+
+    // Faixa de couro prendendo as ferramentas (y 20..23).
+    if (y >= 20 && y <= 23) {
+        const cg = craftGrain(x, y, seed + 79, true);
+        if (y === 20) return craftTint(P.couroClaro, cg * 0.5);
+        if (y === 23) return craftTint(P.escuro, cg * 0.4);
+        // Rebite de metal da faixa.
+        if ((x - 6) % 8 === 0 && y === 21) return craftTint(P.metal, cg * 0.5);
+        return craftTint(P.couro, cg);
+    }
+
+    // --- Serrote de mão (esquerda): cabo alto + lâmina horizontal dentada ---
+    // Silhueta autoral: cabo curto de tábua em pé e a lâmina saindo para a
+    // direita, com dentes embaixo. Não é a serra de arco dos ícones clássicos.
+    if (y >= 9 && y <= 11 && x >= 7 && x <= 16) {
+        const sg = craftGrain(x, y, seed + 83, true);
+        if (y === 9) return craftTint(P.metal, sg * 0.6);       // fio claro
+        if (y === 11) return craftTint(P.metalEscuro, sg * 0.5); // dorso/sombra
+        return craftTint(P.metal, sg * 0.4);
+    }
+    // Dentes da lâmina, um pixel a cada dois.
+    if (y === 12 && x >= 8 && x <= 16 && (x % 2 === 0)) {
+        return craftTint(P.metalEscuro, craftGrain(x, y, seed + 84) * 0.4);
+    }
+    // Cabo do serrote: bloco de tábua com contorno escuro.
+    if (x >= 5 && x <= 8 && y >= 8 && y <= 14) {
+        const cg = craftGrain(x, y, seed + 89, false);
+        if (x === 5 || x === 8 || y === 8 || y === 14) return craftTint(P.escuro, cg * 0.5);
+        if (x === 6) return craftTint(P.madeiraClara, cg * 0.6);
+        return craftTint(P.madeira, cg);
+    }
+
+    // --- Formão (direita): cabo de tábua, virola escura, lâmina larga ---
+    if (x >= 21 && x <= 25 && y >= 8 && y <= 19) {
+        const fg = craftGrain(x, y, seed + 97, false);
+        if (y <= 14) {
+            // Cabo: contorno escuro + tábua com veio vertical.
+            if (x === 21 || x === 25 || y === 8) return craftTint(P.escuro, fg * 0.5);
+            if (x === 22) return craftTint(P.madeiraClara, fg * 0.6);
+            return craftTint(P.madeira, fg);
+        }
+        if (y === 15) return craftTint(P.escuro, fg * 0.4);       // virola
+        // Lâmina: aço com fio iluminado à esquerda.
+        if (x === 21 || x === 25) return craftTint(P.metalEscuro, fg * 0.4);
+        if (x === 22) return craftTint(P.metal, fg * 0.30);
+        return craftTint(P.metalEscuro, fg * 0.30);
+    }
+
+    // --- Malhete (centro): cabeça de madeira larga sobre cabo curto ---
+    if (x >= 15 && x <= 20 && y >= 13 && y <= 17) {
+        const mg = craftGrain(x, y, seed + 101, true);
+        if (y === 13) return craftTint(P.madeiraClara, mg * 0.6);
+        if (y === 17 || x === 15 || x === 20) return craftTint(P.escuro, mg * 0.5);
+        return craftTint(P.madeira, mg);
+    }
+    if (x >= 17 && x <= 18 && y >= 8 && y <= 12) {
+        const mg = craftGrain(x, y, seed + 103, false);
+        if (x === 17) return craftTint(P.madeiraClara, mg * 0.6);
+        return craftTint(P.madeira, mg);
+    }
+    return craftTint(P.madeira, g);
+}
+
+/**
+ * Face inferior: encaixe das tábuas e travessas de sustentação.
+ *
+ * Antes esta face era literalmente o tile `PLANKS`: vista de baixo, a bancada
+ * virava um bloco de tábuas comuns. Agora mostra a estrutura — duas travessas
+ * cruzadas, cavilhas nos cruzamentos e o painel de tábuas entre elas.
+ */
+function craftingBottomPixel(x, y, seed) {
+    const P = CRAFT_PALETTE;
+    const borda = x < 2 || x > 29 || y < 2 || y > 29;
+    if (borda) {
+        const g = craftGrain(x, y, seed + 107, true);
+        if (x === 2 || x === 29 || y === 2 || y === 29) return craftTint(P.estrutura, g * 0.7);
+        return craftTint(P.sombra, g);
+    }
+    // Travessas estruturais: uma horizontal, uma vertical, cruzando no centro.
+    const travessaH = y >= 14 && y <= 17;
+    const travessaV = x >= 14 && x <= 17;
+    if (travessaH || travessaV) {
+        const g = craftGrain(x, y, seed + 109, travessaH);
+        // Cavilha no cruzamento.
+        if (travessaH && travessaV) return craftTint(P.escuro, g * 0.4);
+        if (y === 14 || x === 14) return craftTint(P.chanfro, g * 0.5);
+        return craftTint(P.estrutura, g);
+    }
+    // Painel de tábuas entre as travessas.
+    const g = craftGrain(x, y, seed + 113, false);
+    const junta = (x - 2) % 7 === 0;
+    if (junta) return craftTint(P.sombra, g * 0.5);
+    return craftTint(P.madeira, g * 0.9);
+}
+
 export function createTilePixelSource() {
     // Colchão por cor de lã. A branca é um creme, não branco puro: com o branco
     // cheio o travesseiro (que é branco em todas) desaparecia dentro dela. As
@@ -234,62 +492,12 @@ export function createTilePixelSource() {
                 if (row === 6) variation -= 3;
                 return base.map(channel => channel + variation + j(2));
             }
-            case TILE.CRAFT_TOP: {
-                // Moldura de madeira escura e grade 3x3 original, com pequenos rebites dourados.
-                if (x < 2 || x > 29 || y < 2 || y > 29) return [70 + j(3), 44 + j(2), 23 + j(2)];
-                if (x < 4 || x > 27 || y < 4 || y > 27) return [111 + j(3), 69 + j(2), 32 + j(2)];
-                const gridLine = x === 10 || x === 11 || x === 20 || x === 21 ||
-                    y === 10 || y === 11 || y === 20 || y === 21;
-                if (gridLine) return [76 + j(3), 48 + j(2), 24 + j(2)];
-                const corner = (x >= 4 && x <= 5 || x >= 26 && x <= 27) &&
-                    (y >= 4 && y <= 5 || y >= 26 && y <= 27);
-                if (corner) return [224 + j(3), 166 + j(3), 72 + j(2)];
-                const cellAccent = ((x + 2 * y) % 13 === 0) && x > 5 && x < 26 && y > 5 && y < 26;
-                if (cellAccent) return [198 + j(3), 111 + j(3), 52 + j(2)];
-                return [180 + j(4), 126 + j(4), 69 + j(3)];
-            }
-            case TILE.CRAFT_SIDE: {
-                const inRect = (x0, y0, x1, y1) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
-                let wood = [170 + j(4), 125 + j(4), 72 + j(3)];
-                if (x === 0 || x === 31 || y < 4) wood = [91 + j(3), 57 + j(2), 28 + j(2)];
-                else if (y === 12 || y === 22) wood = [124 + j(3), 82 + j(3), 43 + j(2)];
-                else if (x % 16 === 0) wood = [128 + j(3), 87 + j(3), 46 + j(2)];
-
-                // Régua de marceneiro à esquerda.
-                if (inRect(3, 8, 8, 28)) {
-                    if (x === 3 || x === 8 || y === 8 || y === 28) return [63, 39, 21];
-                    if (x === 4 || x === 7) return [207, 157, 83];
-                    if (x === 5 || x === 6) {
-                        if (x === 6 && (y - 9) % 4 === 0) return [91, 57, 28];
-                        return [226, 184, 108];
-                    }
-                }
-
-                // Cinzel ao centro: cabo de madeira, virola escura e lâmina de aço.
-                if (inRect(13, 7, 18, 15)) {
-                    if (x === 13 || x === 18 || y === 7 || y === 15) return [61, 38, 21];
-                    return [184, 126, 64];
-                }
-                if (inRect(12, 14, 19, 16)) return [74, 46, 24];
-                if (inRect(13, 16, 18, 25)) {
-                    if (x === 13 || x === 18 || y === 25) return [58, 43, 34];
-                    return (x === 15 || x === 16) ? [181, 192, 190] : [112, 125, 127];
-                }
-                if (inRect(14, 26, 17, 28)) return [192, 202, 197];
-
-                // Plaina à direita: corpo baixo, lâmina aparente e empunhadura curta.
-                if (inRect(23, 7, 27, 15)) {
-                    if (x === 23 || x === 27 || y === 7 || y === 15) return [64, 39, 20];
-                    return [190, 137, 75];
-                }
-                if (inRect(21, 16, 29, 25)) {
-                    if (x === 21 || x === 29 || y === 16 || y === 25) return [59, 37, 20];
-                    if (y === 17 || y === 18) return [181, 190, 184];
-                    if (x === 24 || x === 25) return [133, 88, 43];
-                    return [176, 124, 66];
-                }
-                return wood;
-            }
+            case TILE.CRAFT_TOP:
+                return craftingTopPixel(x, y, 8091);
+            case TILE.CRAFT_SIDE:
+                return craftingSidePixel(x, y, 8713);
+            case TILE.CRAFT_BOTTOM:
+                return craftingBottomPixel(x, y, 9341);
             case TILE.FURNACE_FRONT:
             case TILE.FURNACE_FRONT_ON: {
                 const lit = tile === TILE.FURNACE_FRONT_ON;
