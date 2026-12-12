@@ -289,7 +289,21 @@ export function createFallingLeaves({
         const x = slot.pos.x, z = slot.pos.z;
         const y = slot.landed ? slot.pos.y + 0.05 : slot.pos.y;
         if (!readLight) return null;
-        return readLight(x, y, z, cellScratch);
+        const cell = readLight(x, y, z, cellScratch);
+        if (!cell) return null;
+        // Normalização defensiva. `particleLightInto` -> `lightLevelOrZero`
+        // rejeita qualquer nível acima de 1 devolvendo **0** — correto para a
+        // API, que contratou 0..1, mas catastrófico para quem passa nível de
+        // chunk (0..15): uma tocha colocada com nível 12 apagava a folha em vez
+        // de acendê-la ([[BUG-20261212-tocha-nao-ilumina-folhas-caindo]]).
+        //
+        // O `readLight` do jogo já entrega normalizado; esta linha existe para
+        // que um chamador antigo, uma prévia em `tools/` ou um fixture de teste
+        // com nível cru também funcione. Valores > 1 só podem ser nível de
+        // chunk — não existe luz 15× no contrato 0..1.
+        if (cell.sky > 1) cell.sky /= 15;
+        if (cell.block > 1) cell.block /= 15;
+        return cell;
     }
 
     function leafLightInto(slot, time) {
