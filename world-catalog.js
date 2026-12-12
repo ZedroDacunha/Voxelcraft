@@ -18,6 +18,12 @@ export const TILE = { GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, WOOD: 4, C
                // cama "de sempre"), e cinza e preta ganham os seus. O
                // travesseiro é branco em todas e por isso tem tile só.
                BED_TOP_GRAY: 42, BED_SIDE_GRAY: 43, BED_TOP_BLACK: 44, BED_SIDE_BLACK: 45,
+               // Face inferior da bancada de trabalho: encaixe das tábuas e
+               // travessas. Antes ela reaproveitava o tile PLANKS e a bancada
+               // virava um bloco de tábuas comuns vista de baixo. Fica no fim do
+               // enum para não renumerar os tiles do mundo; os `iconTile` dos
+               // itens são derivados em runtime (`nextTile`), não persistidos.
+               CRAFT_BOTTOM: 60,
                // Cascalho: granulado mineral (seixos + grãos), desenhado em
                // src/textures/block-textures.js.
                GRAVEL: 46,
@@ -169,7 +175,7 @@ export const BLOCKS = {
     [ID.PLANKS]: { name: 'Tábuas',     hardness: 2.0, drop: ID.PLANKS, tool: 'axe',    tiles: allFaces(TILE.PLANKS) },
     [ID.LEAVES]: { name: 'Folhas',     hardness: 0.2, drop: ID.APPLE, dropChance: 0.06, tool: null, render: 'cutout', tiles: allFaces(TILE.LEAVES) },
     [ID.CRAFTING_TABLE]: { name: 'Bancada',    hardness: 2.5, drop: ID.CRAFTING_TABLE, tool: 'axe', station: 'crafting',
-         tiles: { top: TILE.CRAFT_TOP, side: TILE.CRAFT_SIDE, bottom: TILE.PLANKS } },
+         tiles: { top: TILE.CRAFT_TOP, side: TILE.CRAFT_SIDE, bottom: TILE.CRAFT_BOTTOM } },
     [ID.FURNACE]: { name: 'Forno',      hardness: 3.5, drop: ID.FURNACE, tool: 'pickaxe', requiresTool: true, minTier: 1, station: 'furnace',
          tiles: { top: TILE.FURNACE_TOP, side: TILE.FURNACE_SIDE, front: TILE.FURNACE_FRONT, bottom: TILE.COBBLE } },
     [ID.CHEST]: { name: 'Baú',     hardness: 2.5, drop: ID.CHEST, tool: 'axe', station: 'chest',

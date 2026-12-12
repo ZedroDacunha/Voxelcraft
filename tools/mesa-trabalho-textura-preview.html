@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mesa de Trabalho · textura procedural</title>
+<style>
+    * { box-sizing: border-box; }
+    body { max-width: 1180px; margin: auto; padding: 24px; background: #17211f; color: #ebe8dc;
+        font: 16px/1.55 system-ui, sans-serif; }
+    h1 { margin: 0 0 4px; font-size: 26px; }
+    h2 { margin: 34px 0 10px; font-size: 17px; text-transform: uppercase; letter-spacing: .09em;
+        color: #b9c5ad; border-bottom: 1px solid #2c3a34; padding-bottom: 6px; }
+    p { color: #b9c5ad; margin: 0 0 14px; }
+    .faces { display: flex; flex-wrap: wrap; gap: 22px; }
+    figure { margin: 0; }
+    figcaption { margin-top: 6px; font-size: 13px; color: #93a38d; }
+    canvas { display: block; image-rendering: pixelated; border-radius: 3px;
+        box-shadow: 0 0 0 1px #2c3a34, 0 8px 22px rgba(0,0,0,.35); }
+    .comparacao { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; }
+    .nota { margin-top: 30px; padding: 14px 16px; background: #1e2a25; border-left: 3px solid #7e8f6d;
+        border-radius: 3px; font-size: 14px; color: #a9b8a0; }
+    code { background: #24322b; padding: 1px 5px; border-radius: 3px; font-size: 13px; }
+</style>
+
+<h1>Mesa de Trabalho — textura procedural</h1>
+<p>As três faces do bloco, o cubo isométrico e a comparação com os materiais vizinhos.
+Tudo gerado pelo mesmo <code>createTilePixelSource()</code> que o jogo usa no atlas.</p>
+
+<h2>Faces individuais</h2>
+<div class="faces">
+    <figure><canvas id="topo" width="256" height="256"></canvas><figcaption>Topo (+Y) — moldura e grade 3×3</figcaption></figure>
+    <figure><canvas id="lateral" width="256" height="256"></canvas><figcaption>Frente/lados — travessa e ferramentas</figcaption></figure>
+    <figure><canvas id="fundo" width="256" height="256"></canvas><figcaption>Fundo (−Y) — encaixe e travessas</figcaption></figure>
+</div>
+
+<h2>Bancada montada (isométrico)</h2>
+<figure><canvas id="cubo" width="340" height="340"></canvas><figcaption>Topo claro, esquerda no meio, direita escura — a mesma montagem do ícone do inventário.</figcaption></figure>
+
+<h2>Comparação de materiais</h2>
+<div class="comparacao" id="comparacao"></div>
+
+<div class="nota">
+    <strong>O que mudou.</strong> O tampo era madeira chapada com jitter de ±2 por pixel — 1024 cores, nenhuma fibra.
+    A lateral tinha formas que liam como garrafas. E o fundo mapeava <code>TILE.PLANKS</code>: visto de baixo, a bancada
+    virava um bloco de tábuas comuns. Agora as três faces têm veio, estrutura e arte própria.
+</div>
+
+<script type="module">
+import { ID, TILE, TILE_PX, BLOCKS } from '../world-catalog.js';
+import { createTilePixelSource } from '../world-textures.js';
+
+const pixel = createTilePixelSource();
+const ESCALA = 8;
+
+/** Pinta um tile inteiro num canvas, com ampliação nearest-neighbour. */
+function pintar(canvas, tile) {
+    const largura = TILE_PX * ESCALA;
+    canvas.width = canvas.height = largura;
+    canvas.style.width = canvas.style.height = largura + 'px';
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(largura, largura);
+    for (let y = 0; y < largura; y++) {
+        for (let x = 0; x < largura; x++) {
+            const [r, g, b] = pixel(tile, Math.floor(x / ESCALA), Math.floor(y / ESCALA));
+            const i = (y * largura + x) * 4;
+            img.data[i] = r; img.data[i + 1] = g; img.data[i + 2] = b; img.data[i + 3] = 255;
+        }
+    }
+    ctx.putImageData(img, 0, 0);
+}
+
+const tiles = BLOCKS[ID.CRAFTING_TABLE].tiles;
+pintar(document.getElementById('topo'), tiles.top);
+pintar(document.getElementById('lateral'), tiles.side);
+pintar(document.getElementById('fundo'), tiles.bottom);
+
+// --- Cubo isométrico, montado como o ícone do inventário ---
+// A mesma ordem de faces do world-block-icons.js: topo, lateral esquerda e
+// lateral direita (ou a frente, quando o bloco tem uma).
+function cuboIso(canvas, faces) {
+    const ctx = canvas.getContext('2d');
+    const S = canvas.width;
+    // Projeção isométrica com vértices explícitos: o topo é o losango entre os
+    // quatro cantos superiores e as duas laterais descem deles. A primeira
+    // versão misturava "deslocamento em pixels" com "fração do lado" e as três
+    // faces saíam soltas, uma longe da outra.
+    const cx = S * 0.5;
+    const topoY = S * 0.13;     // canto de cima do losango
+    const largura = S * 0.30;   // meia-largura do cubo
+    const altura = S * 0.30;    // meia-altura do losango
+    const fundo = S * 0.50;     // quanto desce a lateral
+
+    // Cantos: T(cima), E(direita), S(baixo), W(esquerda) do losango do topo.
+    const T = [cx, topoY];
+    const E = [cx + largura, topoY + altura];
+    const Sd = [cx, topoY + altura * 2];
+    const W = [cx - largura, topoY + altura];
+
+    const amostra = (tile, u, v) =>
+        pixel(tile, Math.min(TILE_PX - 1, Math.floor(u * TILE_PX)), Math.min(TILE_PX - 1, Math.floor(v * TILE_PX)));
+
+    // Face quadrada definida por origem + dois eixos de tela + amostragem.
+    // `eixoU`/`eixoV` são o deslocamento TOTAL de cada aresta, não por pixel.
+    const desenha = (tile, origem, eixoU, eixoV, brilho) => {
+        for (let v = 0; v < 128; v++) {
+            for (let u = 0; u < 128; u++) {
+                const fu = u / 128, fv = v / 128;
+                const [r, g, b] = amostra(tile, fu, fv);
+                const x = origem[0] + eixoU[0] * fu + eixoV[0] * fv;
+                const y = origem[1] + eixoU[1] * fu + eixoV[1] * fv;
+                ctx.fillStyle = `rgb(${Math.round(r * brilho)},${Math.round(g * brilho)},${Math.round(b * brilho)})`;
+                ctx.fillRect(Math.round(x), Math.round(y), 2, 2);
+            }
+        }
+    };
+
+    // Topo: origem W, aresta U = W->T (sobe à direita), aresta V = W->Sd (desce).
+    desenha(faces.top, W, [T[0] - W[0], T[1] - W[1]], [Sd[0] - W[0], Sd[1] - W[1]], 1.0);
+    // Lateral esquerda: origem W, desce; aresta U = W->Sd, aresta V = vertical.
+    desenha(faces.side, W, [Sd[0] - W[0], Sd[1] - W[1]], [0, fundo], 0.76);
+    // Lateral direita/frente: origem Sd, sobe à direita; aresta V vertical.
+    desenha(faces.front ?? faces.side, Sd, [E[0] - Sd[0], E[1] - Sd[1]], [0, fundo], 0.54);
+}
+cuboIso(document.getElementById('cubo'), { top: tiles.top, side: tiles.side, front: tiles.front });
+
+// --- Comparação lado a lado ---
+const comparacao = document.getElementById('comparacao');
+for (const [nome, tile] of [
+    ['Bancada (topo)', tiles.top],
+    ['Bancada (lateral)', tiles.side],
+    ['Tábuas', TILE.PLANKS],
+    ['Tronco (lado)', TILE.WOOD],
+    ['Fornalha (lado)', TILE.FURNACE_SIDE],
+]) {
+    const figura = document.createElement('figure');
+    const canvas = document.createElement('canvas');
+    figura.appendChild(canvas);
+    const legenda = document.createElement('figcaption');
+    legenda.textContent = nome;
+    figura.appendChild(legenda);
+    comparacao.appendChild(figura);
+    pintar(canvas, tile);
+    canvas.width = canvas.height = 96;
+    canvas.style.width = canvas.style.height = '96px';
+}
+</script>
+</html>
