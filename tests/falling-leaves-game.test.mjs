@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
 import { ID } from '../world-catalog.js';
 import { NATURAL_LEAF_REFINEMENTS } from '../tools/proposta-folha-natural.js';
-import { LEAF_PIXELS, LEAF_PALETTE, LEAF_MAX, leafInterval, leafLimit, leafBlockKind, leafAmbientLight, createFallingLeaves } from '../world-falling-leaves.js';
+import { LEAF_PIXELS, LEAF_PALETTE, LEAF_MAX, LEAF_ALBEDO, leafInterval, leafLimit, leafBlockKind, leafAmbientLight, createFallingLeaves } from '../world-falling-leaves.js';
 
 function makeWorld() {
     const blocks = new Map();
@@ -156,10 +156,19 @@ test('folhas caindo usam a luz real do ambiente quando readLight é fornecido', 
     };
     // Céu bloqueado (árvore/caverna), sem tocha: a folha deve ficar escura.
     const dark = sample({ sky: 0, block: 0 });
-    // Céu aberto, sem tocha: a folha deve ficar clara.
+    // Céu aberto, sem tocha: a folha recebe o albedo cheio.
     const light = sample({ sky: 15, block: 0 });
-    // A iluminação do ambiente afeta: céu bloqueado fica bem mais escuro que céu aberto.
-    assert.ok(dark < 0.35, `céu bloqueado deve escurecer: ${dark}`);
-    assert.ok(light > 0.9, `céu aberto deve clarear: ${light}`);
+    // A iluminação do ambiente afeta: céu bloqueado fica bem mais escuro que
+    // céu aberto. O valor absoluto é o **albedo** da folha (0,26 no canal R),
+    // não 1: a cor final é albedo × luz, então "claro" significa "albedo
+    // inteiro", e não branco.
+    // Sem `getSceneLights` o sistema cai no caminho da prévia: `light` (0,45
+    // no teste) vezes a curva do mesher. O céu bloqueado derruba a folha para
+    // uma fração do albedo — 0,0106 medido, contra 0,0587 do céu aberto.
+    assert.ok(dark < LEAF_ALBEDO[0] * 0.25, `céu bloqueado deve escurecer: ${dark.toFixed(4)}`);
+    // Céu cheio devolve o albedo inteiro (0,0587 no canal R, derivado da
+    // paleta) — não 1, nem um número escolhido no teste.
+    assert.ok(Math.abs(light - LEAF_ALBEDO[0]) < 0.01,
+        `céu aberto devolve o albedo: ${light.toFixed(4)} vs ${LEAF_ALBEDO[0]}`);
     assert.ok(dark < light, 'céu bloqueado mais escuro que céu aberto');
 });
