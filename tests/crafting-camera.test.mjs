@@ -1,0 +1,229 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+    CRAFTING_CAMERA_DURATION_MS,
+    buildCraftingGridChange,
+    computeCraftingCameraTarget,
+    craftingGridChanged,
+    craftingTableFocus,
+    createCraftingCameraController,
+    createPose,
+    pullCameraOutOfSolids,
+    snapshotCraftingGrid,
+} from '../src/player/crafting-camera.js';
+
+function approx(actual, expected, eps = 1e-6) {
+    assert.ok(Math.abs(actual - expected) <= eps, `esperado ${expected}, recebeu ${actual}`);
+}
+
+test('foco da bancada é o centro do tampo 3x3', () => {
+    const focus = craftingTableFocus(10, 5, -3);
+    assert.deepEqual(focus, { x: 10.5, y: 6.0, z: -2.5 });
+});
+
+test('calcula câmera sobre o ombro olhando para o tampo da bancada', () => {
+    const target = computeCraftingCameraTarget({
+        tableX: 10,
+        tableY: 5,
+        tableZ: 10,
+        playerX: 10.5,
+        playerY: 6,
+        playerZ: 12,
+        playerEye: 1.62,
+        playerYaw: 0, // olhando para -Z (em direção à bancada)
+    });
+
+    assert.deepEqual(target.focus, { x: 10.5, y: 6, z: 10.5 });
+    assert.ok(Number.isFinite(target.position.x));
+    assert.ok(Number.isFinite(target.position.y));
+    assert.ok(Number.isFinite(target.position.z));
+
+    // A câmera fica atrás do jogador (longe da mesa, que está em z=10.5).
+    assert.ok(target.position.z > 12, `câmera deve ficar atrás do jogador: z=${target.position.z}`);
+    // Levemente à esquerda do jogador para o ombro direito aparecer no lado direito da composição.
+    assert.ok(target.position.x < 10.5, `câmera deve ficar à esquerda do jogador: x=${target.position.x}`);
+    // E levemente acima do nível dos olhos do jogador.
+    assert.ok(target.position.y > 7.4, `câmera deve ficar acima do ombro: y=${target.position.y}`);
+
+    // Pitch para baixo dentro da faixa pedida (~42° a 52°).
+    const pitchDeg = -target.pitch * 180 / Math.PI;
+    assert.ok(pitchDeg >= 40 && pitchDeg <= 55, `pitch fora da faixa: ${pitchDeg}°`);
+
+    // Olhar calculado a partir da pose aponta para o foco.
+    const dx = target.focus.x - target.position.x;
+    const dz = target.focus.z - target.position.z;
+    const expectedYaw = Math.atan2(-dx, -dz);
+    approx(target.yaw, expectedYaw, 1e-6);
+
+    // Determinismo.
+    const again = computeCraftingCameraTarget({
+        tableX: 10,
+        tableY: 5,
+        tableZ: 10,
+        playerX: 10.5,
+        playerY: 6,
+        playerZ: 12,
+        playerEye: 1.62,
+        playerYaw: 0,
+    });
+    assert.deepEqual(again, target);
+});
+
+test('recuo seguro quando há bloco sólido entre o tampo e a câmera desejada', () => {
+    const focus = craftingTableFocus(10, 5, 10);
+    const desired = { x: 10.5, y: 9.5, z: 13.5 };
+    const solids = new Set(['10,7,11', '10,8,12', '11,8,12']);
+    const isSolidAt = (x, y, z) => solids.has(`${x},${y},${z}`);
+
+    const safe = pullCameraOutOfSolids(focus, desired, isSolidAt, 0.35);
+    const distDesired = Math.hypot(desired.x - focus.x, desired.y - focus.y, desired.z - focus.z);
+    const distSafe = Math.hypot(safe.x - focus.x, safe.y - focus.y, safe.z - focus.z);
+
+    assert.ok(distSafe < distDesired, 'câmera deve recuar quando há colisão');
+    assert.ok(distSafe >= 0.34, 'câmera não deve colapsar no foco');
+
+    // O ponto seguro não deve estar dentro de um voxel sólido conhecido.
+    assert.equal(isSolidAt(Math.floor(safe.x), Math.floor(safe.y), Math.floor(safe.z)), false);
+
+    const target = computeCraftingCameraTarget({
+        tableX: 10,
+        tableY: 5,
+        tableZ: 10,
+        playerX: 10.5,
+        playerY: 6,
+        playerZ: 12,
+        playerEye: 1.62,
+        playerYaw: 0,
+        isSolidAt,
+    });
+    const distTarget = Math.hypot(
+        target.position.x - target.focus.x,
+        target.position.y - target.focus.y,
+        target.position.z - target.focus.z,
+    );
+    assert.ok(distTarget < distDesired, 'alvo com colisão deve ficar mais perto que o desejado sem colisão');
+    assert.equal(isSolidAt(Math.floor(target.position.x), Math.floor(target.position.y), Math.floor(target.position.z)), false);
+});
+
+test('interpolação suave de entrada e retorno completo à primeira pessoa', () => {
+    const controller = createCraftingCameraController({ durationMs: CRAFTING_CAMERA_DURATION_MS });
+    const from = createPose({ x: 0, y: 1.62, z: 0, yaw: 0, pitch: 0 });
+    const to = createPose({ x: 1.2, y: 2.3, z: 1.0, yaw: 0.5, pitch: -0.8 });
+    let arrived = 0;
+
+    controller.open({ table: { x: 10, y: 5, z: 10 }, fromPose: from, toPose: to, onArrive: () => { arrived++; } });
+
+    const p1 = controller.update(80);
+    assert.equal(controller.mode, 'entering');
+    assert.ok(p1.x > from.x && p1.x < to.x);
+    assert.ok(p1.y > from.y && p1.y < to.y);
+    assert.ok(p1.pitch < from.pitch && p1.pitch > to.pitch);
+
+    const p2 = controller.update(80);
+    assert.ok(p2.x > p1.x);
+    assert.ok(p2.y > p1.y);
+
+    let last = p2;
+    for (let i = 0; i < 10; i++) last = controller.update(32);
+    assert.equal(controller.mode, 'active');
+    assert.equal(controller.progress, 1);
+    assert.deepEqual(controller.getPose(), to);
+    assert.deepEqual(last, to);
+    assert.equal(arrived, 1);
+
+    let closed = 0;
+    controller.close({ toPose: from, onArrive: () => { closed++; } });
+    assert.equal(controller.mode, 'leaving');
+
+    const back1 = controller.update(100);
+    assert.ok(back1.x < to.x && back1.x > from.x);
+    assert.ok(back1.y < to.y && back1.y > from.y);
+
+    let backLast = back1;
+    let sawFinalPose = false;
+    for (let i = 0; i < 10; i++) {
+        const p = controller.update(40);
+        if (p) backLast = p;
+        if (p && p.x === from.x && p.y === from.y && p.z === from.z && p.yaw === from.yaw && p.pitch === from.pitch) {
+            sawFinalPose = true;
+        }
+    }
+    assert.equal(controller.mode, 'idle');
+    assert.equal(controller.active, false);
+    assert.equal(closed, 1);
+    assert.equal(sawFinalPose, true);
+    assert.deepEqual(backLast, from);
+});
+
+test('detecta mudança na grade 3x3 ao inserir, remover e mover item', () => {
+    const empty = snapshotCraftingGrid(Array(9).fill(null), 3);
+    const withPlank = snapshotCraftingGrid([
+        { id: 5, count: 1 }, null, null,
+        null, null, null,
+        null, null, null,
+    ], 3);
+    const moved = snapshotCraftingGrid([
+        null, { id: 5, count: 1 }, null,
+        null, null, null,
+        null, null, null,
+    ], 3);
+
+    assert.equal(craftingGridChanged(empty, empty), false);
+    assert.equal(craftingGridChanged(empty, withPlank), true);
+
+    const place = buildCraftingGridChange(empty, withPlank, { craftResult: null });
+    assert.equal(place.action, 'fill');
+    assert.equal(place.toSlot, 0);
+    assert.equal(place.itemId, 5);
+    assert.equal(place.count, 1);
+    assert.equal(place.slots[0].id, 5);
+
+    const remove = buildCraftingGridChange(withPlank, empty, { craftResult: null });
+    assert.equal(remove.action, 'empty');
+    assert.equal(remove.fromSlot, 0);
+    assert.equal(remove.itemId, 5);
+
+    const move = buildCraftingGridChange(withPlank, moved, { craftResult: null });
+    assert.equal(move.action, 'move');
+    assert.equal(move.toSlot, 1);
+    assert.equal(move.fromSlot, 0);
+    assert.equal(move.slots[1].id, 5);
+    assert.equal(move.slots[0], null);
+
+    // Consumo de múltiplos slots (craft) também é detectado.
+    const beforeCraft = snapshotCraftingGrid([
+        { id: 1, count: 1 }, { id: 1, count: 1 }, null,
+        { id: 1, count: 1 }, { id: 1, count: 1 }, null,
+        null, null, null,
+    ], 3);
+    const afterCraft = snapshotCraftingGrid(Array(9).fill(null), 3);
+    const craft = buildCraftingGridChange(beforeCraft, afterCraft, { craftResult: { id: 50, count: 1 } });
+    assert.equal(craft.action, 'craft');
+    assert.deepEqual(craft.result, { id: 50, count: 1, damage: 0 });
+});
+
+test('close usa a pose FPP original mesmo que o yaw atual tenha sido contaminado pela câmera', () => {
+    const controller = createCraftingCameraController({ durationMs: 100 });
+    const fromFpp = createPose({ x: 0, y: 1.62, z: 0, yaw: 0.25, pitch: -0.1 });
+    const craftingPose = createPose({ x: 2, y: 3, z: 2, yaw: 1.2, pitch: -0.8 });
+
+    controller.open({ table: { x: 1, y: 1, z: 1 }, fromPose: fromFpp, toPose: craftingPose });
+    for (let i = 0; i < 10; i++) controller.update(20);
+    assert.equal(controller.mode, 'active');
+
+    // Fecha sem passar toPose explícito (ou passando pose contaminada): deve voltar ao homePose original.
+    controller.close({});
+    let last = null;
+    let sawHome = false;
+    for (let i = 0; i < 10; i++) {
+        const p = controller.update(20);
+        if (p) last = p;
+        if (p && Math.abs(p.yaw - fromFpp.yaw) < 1e-6 && Math.abs(p.pitch - fromFpp.pitch) < 1e-6 && Math.abs(p.x - fromFpp.x) < 1e-6) {
+            sawHome = true;
+        }
+    }
+    assert.equal(controller.mode, 'idle');
+    assert.equal(sawHome, true);
+    assert.deepEqual(last, fromFpp);
+});

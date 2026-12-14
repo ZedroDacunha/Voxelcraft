@@ -131,6 +131,7 @@ const MINIMUM_SHELL = [
     './world-grid.js',
     './world-shader-precompile.js',
     './src/player/player-lighting.js',
+    './src/player/crafting-camera.js',
 ];
 
 // Imagens que o jogo carrega já dentro do mundo (não aparecem no index.html).

@@ -44,6 +44,115 @@ import { DAY_LENGTH, INVULN_TIME, WATER_LEVEL } from '../world/world-constants.j
 import { createSuffocationFeedback } from './game-suffocation-feedback.js';
 import { applyTouchPositions, armorSlots, breath, breathTimer, cancelEating, chat, chests, clearTouchAim, craftInv, currentHit, cursorHeld, dead, eat, exhaustion, fingerAimEnabled, furnaces, gfx, haptic, haptics, health, heldFlameMesh, heldId, heldMesh, hintTouchPortrait, hunger, inventory, inventoryOpen, isCrouching, isSprinting, itemEntities, mining, pendingAppleCrumbBites, perf, player, playerLighting, playing, publishLocalContainer, readObjectLight, refreshHeldItem, requestLock, resetInputFlags, resolutionMode, respawnOrigin, saturation, saveGame, saveManager, selectedSlot, setChestOpen, showToast, showTouchCollisionStatus, spawnItemEntity, startPlay, stopSleep, syncPauseMenu, syncTouchUi, tmpDir, touchActive, touchAim, touchAimMode, touchEditing, touchImmersive, touchMode, touchPositions, touchSafeBounds, touchStandalone, updateFurnaceBars, updateSky, updateTouchHotbar, viewportSize, visibleTouchPieces, waitForWorldRegion, worldClock, worldSaveReady, setInventoryOpen, setTouchPositions, setTouchEditingState, setTouchAimMode, setExhaustion, setHealth, setHunger, setSaturation, setBreath, setBreathTimer, setDead, setTouchActive, GAME_SETTINGS, HELD_TOOL_KINDS, SEED, camera, isCreative, online, onlineGuest, playerArmor, renderer, setFurnaceDirty, setGameMode, setStation, worldSky, EAT_TIME, world, audio, creativeFlight, station, worldClouds, THREE , setRefreshHotbarAfterDamage, controls} from './game-state.js';
 import { readRainCeiling } from '../world/world-rain.js';
+import { look, applyLook } from './game-state.js';
+import { computeCraftingCameraTarget, createCraftingCameraController, createPose, snapshotCraftingGrid, craftingGridChanged, buildCraftingGridChange } from '../player/crafting-camera.js';
+
+const craftingCamera = createCraftingCameraController();
+let craftingTableOpen = false;
+let craftingTableStation = null; // { x, y, z }
+let craftingGridChangeHandler = null;
+
+function isCraftingTableOpen() { return craftingTableOpen; }
+function getCraftingCamera() { return craftingCamera; }
+function getCraftingTableStation() { return craftingTableStation; }
+function setCraftingGridChangeHandler(handler) {
+    craftingGridChangeHandler = typeof handler === 'function' ? handler : null;
+}
+
+function emitCraftingGridChange(detail) {
+    if (!craftingTableOpen) return;
+    if (typeof craftingGridChangeHandler === 'function') craftingGridChangeHandler(detail);
+}
+
+let lastCraftGridSnapshot = null;
+let pendingCraftGridAction = null;
+
+function currentCraftingTablePose() {
+    return createPose({
+        x: camera.position.x,
+        y: camera.position.y,
+        z: camera.position.z,
+        yaw: look.yaw,
+        pitch: look.pitch,
+    });
+}
+
+function currentFirstPersonPose() {
+    return createPose({
+        x: player.pos.x,
+        y: player.pos.y + player.eye,
+        z: player.pos.z,
+        yaw: look.yaw,
+        pitch: look.pitch,
+    });
+}
+
+function isSolidBlockForCraftingCamera(x, y, z) {
+    const type = world.getBlock(x, y, z);
+    if (!type) return false;
+    return world.isSolidForPhysics(x, y, z, type);
+}
+
+function openCraftingTableCamera(stationData) {
+    if (!stationData || typeof stationData.x !== 'number') return;
+    craftingTableStation = { x: stationData.x, y: stationData.y, z: stationData.z };
+    craftingTableOpen = true;
+    const fromPose = currentCraftingTablePose();
+    const target = computeCraftingCameraTarget({
+        tableX: craftingTableStation.x,
+        tableY: craftingTableStation.y,
+        tableZ: craftingTableStation.z,
+        playerX: player.pos.x,
+        playerY: player.pos.y,
+        playerZ: player.pos.z,
+        playerEye: player.eye,
+        playerYaw: look.yaw,
+        isSolidAt: isSolidBlockForCraftingCamera,
+    });
+    craftingCamera.open({
+        table: craftingTableStation,
+        fromPose,
+        toPose: createPose({
+            x: target.position.x,
+            y: target.position.y,
+            z: target.position.z,
+            yaw: target.yaw,
+            pitch: target.pitch,
+        }),
+    });
+}
+
+function closeCraftingTableCamera({ onArrive = null } = {}) {
+    if (!craftingTableOpen && !craftingCamera.isCraftingViewActive()) {
+        if (typeof onArrive === 'function') onArrive();
+        return;
+    }
+    craftingTableOpen = false;
+    craftingTableStation = null;
+    craftingCamera.close({
+        // Volta para a pose FPP original capturada na abertura (look atual pode estar contaminado pela câmera da bancada).
+        toPose: craftingCamera.homePose || currentFirstPersonPose(),
+        onArrive,
+    });
+}
+
+function cancelCraftingTableCamera({ snapToHome = true } = {}) {
+    const wasActive = craftingCamera.isCraftingViewActive();
+    const home = craftingCamera.homePose || currentFirstPersonPose();
+    craftingTableOpen = false;
+    craftingTableStation = null;
+    lastCraftGridSnapshot = null;
+    pendingCraftGridAction = null;
+    craftingCamera.cancel();
+    document.body.classList.remove('crafting-table-open');
+    document.body.classList.remove('crafting-table-compact-mode');
+    if (snapToHome && wasActive && home) {
+        camera.position.set(home.x, home.y, home.z);
+        look.yaw = home.yaw;
+        look.pitch = home.pitch;
+        applyLook();
+    }
+}
 
 let armorSlotEls = [], armorPlaceholders = [];
 
@@ -73,14 +182,17 @@ function handleOutputClick(e) {
             craftConsume(craftInv, craftN);
             inventory.add(rr.id, rr.count);
         }
+        pendingCraftGridAction = 'craft';
         return;
     }
     if (!c) {
         craftConsume(craftInv, craftN);
         cursorHeld.stack = { id: r.id, count: r.count };
+        pendingCraftGridAction = 'craft';
     } else if (c.id === r.id && stackable(c.id) && c.count + r.count <= ITEMS[c.id].maxStack) {
         craftConsume(craftInv, craftN);
         c.count += r.count;
+        pendingCraftGridAction = 'craft';
     }
 }
 
@@ -752,6 +864,21 @@ function renderInventory() {
         for (let i = 0; i < craftN * craftN; i++) refreshSlot(craftSlotEls[i], craftInv.slots[i]);
         craftResult = matchRecipe(craftInv, craftN);
         refreshSlot(outSlotEl, craftResult);
+        const snap = snapshotCraftingGrid(craftInv.slots, craftN);
+        if (craftingTableOpen && craftingGridChanged(lastCraftGridSnapshot, snap)) {
+            const change = buildCraftingGridChange(lastCraftGridSnapshot, snap, { craftResult });
+            if (pendingCraftGridAction) {
+                change.action = pendingCraftGridAction;
+                pendingCraftGridAction = null;
+            }
+            lastCraftGridSnapshot = snap;
+            emitCraftingGridChange(change);
+        } else if (craftingTableOpen) {
+            if (pendingCraftGridAction) pendingCraftGridAction = null;
+            lastCraftGridSnapshot = snap;
+        } else {
+            pendingCraftGridAction = null;
+        }
     }
     updateInventoryFloaters();
     renderInventoryTouchHeld();
@@ -890,6 +1017,10 @@ function activateSlot(el, { button = 0, shiftKey = false, touch = false } = {}) 
 
 function openInventory(st = null, { focusFirst = false } = {}) {
     if (!playing() || inventoryOpen) return;
+    if (craftingCamera.isCraftingViewActive()) {
+        // Câmera ainda retornando/animação pendente: cancela para estado FPP limpo antes de abrir novo overlay.
+        cancelCraftingTableCamera();
+    }
     resetInputFlags();
     setRecipeBookOpen(false);
     setStation(st);
@@ -898,6 +1029,18 @@ function openInventory(st = null, { focusFirst = false } = {}) {
     invHover = null;
     invMouse.seen = false;
     invLastClick = { time: 0, key: '' };
+    if (st && st.type === 'crafting') {
+        openCraftingTableCamera(st);
+        document.body.classList.add('crafting-table-compact-mode');
+        document.body.classList.add('crafting-table-open');
+        lastCraftGridSnapshot = snapshotCraftingGrid(craftInv.slots, craftN);
+    } else {
+        craftingTableOpen = false;
+        craftingTableStation = null;
+        lastCraftGridSnapshot = null;
+        document.body.classList.remove('crafting-table-compact-mode');
+        document.body.classList.remove('crafting-table-open');
+    }
     applyInventoryLayout();
     document.getElementById('inventory').style.display = 'flex';
     if (!station) inventoryPlayerRotation.open();
@@ -923,6 +1066,7 @@ function giveBack(s) {
 function closeInventory(relock) {
     if (!inventoryOpen) return;
     inventoryTouchGesture?.cancel();
+    const wasCraftingTable = craftingTableOpen || craftingCamera.isCraftingViewActive();
     cancelCraftRightDrag();
     inventoryPlayerRotation?.close();
     setInventoryOpen(false);
@@ -939,14 +1083,37 @@ function closeInventory(relock) {
     setStation(null);
     setFurnaceDirty(false);
     craftN = 2;
+    lastCraftGridSnapshot = null;
 
     document.getElementById('inventory').style.display = 'none';
     document.getElementById('inv-cursor').style.display = 'none';
     document.getElementById('inv-tooltip').style.display = 'none';
+    document.body.classList.remove('crafting-table-compact-mode');
     updateHotbarUI();
     saveGame(true);
 
     syncTouchUi();
+
+    const finishCraftingClose = () => {
+        document.body.classList.remove('crafting-table-open');
+        if (touchMode) {
+            syncPauseMenu();
+            return;
+        }
+        syncPauseMenu({ locked: false });
+        if (relock) {
+            requestLock().then(ok => {
+                if (!ok) syncPauseMenu({ locked: false });
+            });
+        }
+    };
+
+    if (wasCraftingTable) {
+        closeCraftingTableCamera({ onArrive: finishCraftingClose });
+        return;
+    }
+
+    document.body.classList.remove('crafting-table-open');
     // No toque não há lock para reaver: o menu já fica escondido por playing().
     if (touchMode) {
         syncPauseMenu();
@@ -1571,5 +1738,5 @@ export function setInvuln(valor) { invuln = valor; }
 export function setLastPointerKind(valor) { lastPointerKind = valor; }
 
 export {
-    LIE_PITCH, LOOK_SENSITIVITY, LOOK_SPEED, MAX_EVENT_DELTA, activateSlot, addExhaustion, applyAmbientLevels, applyInventoryLayout, applyTouchLayout, armorPlaceholders, armorSlotEls, beginPieceDrag, bindingCode, buildInventoryUI, buildRecipeList, cancelCraftRightDrag, chatCommandContext, chatCompleter, chatInputElement, chatNow, chatRenderSignature, chatUnlockPending, chestSlotEls, clearSuffocationFeedback, closeChat, closeInventory, completeChat, craftDragPoint, craftN, craftResult, craftRightDrag, craftSlotEls, deathEl, debugEl, debugFrameSamples, debugOption, debugVisible, die, endPieceDrag, ensureSurvivalIcons, focusSlot, focusableSlots, fps, fpsFrames, fpsTime, furnaceClick, furnaceSlotEls, giveBack, handleInventoryKey, handleOutputClick, hotbarEls, hotbarHtml, hoveredStack, hungerStageShown, hurtEl, hurtFlash, inputBindings, invHover, invLastClick, invMouse, invSlotEls, inventoryPlayerRotation, inventoryTouchGesture, inventoryUnlockPending, invuln, lastPointerKind, movePieceDrag, onCraftDragMove, onInventoryKeyDown, onInventoryMouseDown, onInventoryMouseMove, openChat, openInventory, outSlotEl, pickChatSuggestion, playFootsteps, playMiningHits, quickToFurnace, recipeBook, reducedMotion, refreshSlot, regenTimer, renderChat, renderChatSuggest, renderCreativeCatalog, renderInventory, renderInventoryTouchHeld, resetRovingTabIndex, resetStats, restoreTouchFullscreen, setAriaLabel, setDebugVisible, setFingerAim, setRecipeBookOpen, setTouchEditing, soundEngine, starveTimer, submitChat, suffocationFeedback, survivalIcons, syncHungerWarning, syncSuffocationFeedback, takeDamage, throwStack, touchDrag, touchLookScale, touchNdc, touchRaycaster, touchScale, uiShown, updateAmbient, updateArmorUI, updateBreathUI, updateDebug, updateEating, updateHotbarUI, updateInventoryFloaters, updateSurvival, updateSurvivalIcons, updateSurvivalUI,
+    LIE_PITCH, LOOK_SENSITIVITY, LOOK_SPEED, MAX_EVENT_DELTA, activateSlot, addExhaustion, applyAmbientLevels, applyInventoryLayout, applyTouchLayout, armorPlaceholders, armorSlotEls, beginPieceDrag, bindingCode, buildInventoryUI, buildRecipeList, cancelCraftRightDrag, cancelCraftingTableCamera, chatCommandContext, chatCompleter, chatInputElement, chatNow, chatRenderSignature, chatUnlockPending, chestSlotEls, clearSuffocationFeedback, closeChat, closeCraftingTableCamera, closeInventory, completeChat, craftDragPoint, craftN, craftResult, craftRightDrag, craftSlotEls, deathEl, debugEl, debugFrameSamples, debugOption, debugVisible, die, endPieceDrag, ensureSurvivalIcons, focusSlot, focusableSlots, fps, fpsFrames, fpsTime, furnaceClick, furnaceSlotEls, getCraftingCamera, getCraftingTableStation, giveBack, handleInventoryKey, handleOutputClick, hotbarEls, hotbarHtml, hoveredStack, hungerStageShown, hurtEl, hurtFlash, inputBindings, invHover, invLastClick, invMouse, invSlotEls, inventoryPlayerRotation, inventoryTouchGesture, inventoryUnlockPending, isCraftingTableOpen, invuln, lastPointerKind, movePieceDrag, onCraftDragMove, onInventoryKeyDown, onInventoryMouseDown, onInventoryMouseMove, openChat, openCraftingTableCamera, openInventory, outSlotEl, pickChatSuggestion, playFootsteps, playMiningHits, quickToFurnace, recipeBook, reducedMotion, refreshSlot, regenTimer, renderChat, renderChatSuggest, renderCreativeCatalog, renderInventory, renderInventoryTouchHeld, resetRovingTabIndex, resetStats, restoreTouchFullscreen, setAriaLabel, setCraftingGridChangeHandler, setDebugVisible, setFingerAim, setRecipeBookOpen, setTouchEditing, soundEngine, starveTimer, submitChat, suffocationFeedback, survivalIcons, syncHungerWarning, syncSuffocationFeedback, takeDamage, throwStack, touchDrag, touchLookScale, touchNdc, touchRaycaster, touchScale, uiShown, updateAmbient, updateArmorUI, updateBreathUI, updateDebug, updateEating, updateHotbarUI, updateInventoryFloaters, updateSurvival, updateSurvivalIcons, updateSurvivalUI,
 };

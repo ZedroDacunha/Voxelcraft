@@ -199,6 +199,7 @@ import {
 import { getWorkerCoordinator } from './worker-coordinator.js';
 import { setHurtFlash, setInputBindings, setInventoryUnlockPending, setInvuln, setLastPointerKind,
     hurtFlash, inventoryUnlockPending, lastPointerKind } from './game-hud-input.js';
+import { cancelCraftingTableCamera, getCraftingCamera } from './game-hud-input.js';
 import {
     NO_FURNACES, createCrackAssets, dropSelectedItem, meshFrustum, meshViewProjection, openStation, placeBed, placeWoodDoor, selectionCenter, selectionGlow, strikeCreature, toggleWoodDoor, updateContactShadows, updateCrackVisual, updateCreatureLightsFromVoxels, updateFurnaces, updateItemEntities, updateMining, updateTarget,
 } from './game-block-actions.js';
@@ -2027,6 +2028,18 @@ function animate() {
     setPrevTime(now);
     const dt = Math.min(rawDt, 0.05);
     applyLook();
+    if (!playing() && getCraftingCamera().isCraftingViewActive()) cancelCraftingTableCamera({ snapToHome: false });
+
+    const craftingCam = getCraftingCamera();
+    const craftingCamPose = craftingCam.update(dt * 1000);
+    if (craftingCamPose) {
+        camera.position.set(craftingCamPose.x, craftingCamPose.y, craftingCamPose.z);
+        camera.rotation.order = 'YXZ';
+        camera.rotation.set(craftingCamPose.pitch, craftingCamPose.yaw, 0);
+        camera.updateMatrixWorld();
+        look.yaw = craftingCamPose.yaw;
+        look.pitch = craftingCamPose.pitch;
+    }
 
     // Com o chat aberto o mundo continua rodando (como no Minecraft): o sol
     // anda, a água corre, os bichos vivem. Só o jogador é que fica parado,
@@ -2260,14 +2273,18 @@ function animate() {
     }
     renderer.info.reset();
     if (online) updateOnlinePlay(now, dt);
+    const craftingViewActive = craftingCam.isCraftingViewActive();
     const thirdViewActive = updateThirdPerson();
-    playerModel.root.visible = thirdViewActive
-        ? thirdCamera.position.distanceToSquared(camera.position) >= THIRD_PERSON_BODY_MIN_DISTANCE ** 2
-        : look.pitch < 0 && !sleep.active && !dead && !pauseMenuShown;
-    if (thirdViewActive || playerModel.root.visible) updatePlayerBody(!thirdViewActive);
-    updatePlayerVoxelLight(dt,!thirdViewActive);
+    playerModel.root.visible = craftingViewActive
+        ? true
+        : thirdViewActive
+            ? thirdCamera.position.distanceToSquared(camera.position) >= THIRD_PERSON_BODY_MIN_DISTANCE ** 2
+            : look.pitch < 0 && !sleep.active && !dead && !pauseMenuShown;
+    const firstPersonBodyView = !thirdViewActive && !craftingViewActive;
+    if (thirdViewActive || craftingViewActive || playerModel.root.visible) updatePlayerBody(firstPersonBodyView);
+    updatePlayerVoxelLight(dt, firstPersonBodyView);
     let visualCamera = thirdViewActive?thirdCamera:camera;
-    if (!thirdViewActive && !sleep.active && (swimState.blend > 0 || currentEatPose.camNod > 0)) {
+    if (!thirdViewActive && !craftingViewActive && !sleep.active && (swimState.blend > 0 || currentEatPose.camNod > 0)) {
         // Só a imagem balança. A câmera original continua nos olhos e é usada
         // por mira, alcance, interação e controles; sem rotação do horizonte.
         swimCamera.copy(camera, false);
@@ -2281,7 +2298,7 @@ function animate() {
     suffocationFeedback.advance(dt,GAME_SETTINGS,reducedMotion.matches);
     hurtEl.style.opacity = GAME_SETTINGS.hurtFlash === 'off' ? '0' : String(Math.max(hurtFlash,suffocationFeedback.flash));
     const jolt=suffocationFeedback.jolt;
-    if(!sleep.active&&(jolt.pitch!==0||jolt.roll!==0)){
+    if(!sleep.active&&!craftingViewActive&&(jolt.pitch!==0||jolt.roll!==0)){
         if(visualCamera!==swimCamera)swimCamera.copy(visualCamera,false);
         swimCamera.rotateX(jolt.pitch);swimCamera.rotateZ(jolt.roll);
         swimCamera.updateMatrixWorld();visualCamera=swimCamera;
@@ -2345,8 +2362,8 @@ function animate() {
     renderer.render(scene, visualCamera);
     renderer.clearDepth();
     // Pausado, a mão sai do quadro: o fundo do menu é o mundo, sem um braço
-    // atravessado na frente.
-    if (!pauseMenuShown && !sleep.active && !thirdViewActive) renderer.render(handScene, handCamera);
+    // atravessado na frente. Na bancada, a câmera sobre o ombro substitui a 1ª pessoa.
+    if (!craftingViewActive) if (!pauseMenuShown && !sleep.active && !thirdViewActive) renderer.render(handScene, handCamera);
     fxaa.end();
 
     const cpu = performance.now() - now;
