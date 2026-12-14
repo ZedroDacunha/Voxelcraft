@@ -1977,6 +1977,7 @@ async function init() {
 
     if (new URLSearchParams(location.search).has('debug')) {
         window.dbg = {
+            craftingCamera: () => { const cam=getCraftingCamera(); return { mode:cam.cameraMode || cam.mode, transition:cam.mode, active:cam.isCraftingViewActive(), table:cam.table?{...cam.table}:null, pose:cam.getPose() }; },
             position: () => player.pos.toArray(),
             fallingLeaves: () => ({ count: fallingLeaves.count, trees: fallingLeaves.treeCount }),
             peerPosition: () => peerAvatar?.root.visible ? peerAvatar.root.position.toArray() : null,
