@@ -1745,8 +1745,9 @@ function trySleep(hit) {
     sleep.start.copy(camera.position);
     sleep.lookBefore = { yaw: look.yaw, pitch: look.pitch };
     sleep.lying.set(head.x + 0.5, hit.y + 0.62, head.z + 0.5);
+    // Dormir/transition: cancela câmera da bancada imediatamente (sem retorno suave) para não conflitar com animação de sono.
+    cancelCraftingTableCamera({ snapToHome: false });
     if (inventoryOpen) closeInventory(false);
-    else cancelCraftingTableCamera({ snapToHome: false });
     cancelEating();
     resetInputFlags();
     audio.play('place-wool', { gainScale: 0.5, rate: 0.9 });

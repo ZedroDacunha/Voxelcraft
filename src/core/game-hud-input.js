@@ -94,14 +94,23 @@ function isSolidBlockForCraftingCamera(x, y, z) {
 }
 
 function openCraftingTableCamera(stationData) {
-    if (!stationData || typeof stationData.x !== 'number') return;
-    craftingTableStation = { x: stationData.x, y: stationData.y, z: stationData.z };
+    let tableX = stationData?.x;
+    let tableY = stationData?.y;
+    let tableZ = stationData?.z;
+    if (typeof tableX !== 'number' || typeof tableY !== 'number' || typeof tableZ !== 'number') {
+        // Fallback: bancada mirado no momento da abertura.
+        const hit = currentHit;
+        if (hit && world?.getBlock(hit.x, hit.y, hit.z) === ID.CRAFTING_TABLE) {
+            tableX = hit.x; tableY = hit.y; tableZ = hit.z;
+        } else {
+            return false;
+        }
+    }
+    craftingTableStation = { x: tableX, y: tableY, z: tableZ };
     craftingTableOpen = true;
     const fromPose = currentCraftingTablePose();
     const target = computeCraftingCameraTarget({
-        tableX: craftingTableStation.x,
-        tableY: craftingTableStation.y,
-        tableZ: craftingTableStation.z,
+        tableX, tableY, tableZ,
         playerX: player.pos.x,
         playerY: player.pos.y,
         playerZ: player.pos.z,
@@ -120,6 +129,7 @@ function openCraftingTableCamera(stationData) {
             pitch: target.pitch,
         }),
     });
+    return true;
 }
 
 function closeCraftingTableCamera({ onArrive = null } = {}) {
@@ -129,11 +139,16 @@ function closeCraftingTableCamera({ onArrive = null } = {}) {
     }
     craftingTableOpen = false;
     craftingTableStation = null;
-    craftingCamera.close({
-        // Volta para a pose FPP original capturada na abertura (look atual pode estar contaminado pela câmera da bancada).
-        toPose: craftingCamera.homePose || currentFirstPersonPose(),
-        onArrive,
-    });
+    const home = craftingCamera.homePose || currentFirstPersonPose();
+    // Mantém a direção original do olhar, mas ancora na posição atual do jogador (caso física tenha deslocado levemente).
+    const toPose = home ? createPose({
+        x: player.pos.x,
+        y: player.pos.y + player.eye,
+        z: player.pos.z,
+        yaw: home.yaw,
+        pitch: home.pitch,
+    }) : currentFirstPersonPose();
+    craftingCamera.close({ toPose, onArrive });
 }
 
 function cancelCraftingTableCamera({ snapToHome = true } = {}) {
@@ -147,7 +162,7 @@ function cancelCraftingTableCamera({ snapToHome = true } = {}) {
     document.body.classList.remove('crafting-table-open');
     document.body.classList.remove('crafting-table-compact-mode');
     if (snapToHome && wasActive && home) {
-        camera.position.set(home.x, home.y, home.z);
+        camera.position.set(player.pos.x, player.pos.y + player.eye, player.pos.z);
         look.yaw = home.yaw;
         look.pitch = home.pitch;
         applyLook();
@@ -1030,10 +1045,19 @@ function openInventory(st = null, { focusFirst = false } = {}) {
     invMouse.seen = false;
     invLastClick = { time: 0, key: '' };
     if (st && st.type === 'crafting') {
-        openCraftingTableCamera(st);
-        document.body.classList.add('crafting-table-compact-mode');
-        document.body.classList.add('crafting-table-open');
-        lastCraftGridSnapshot = snapshotCraftingGrid(craftInv.slots, craftN);
+        const openedCrafting = openCraftingTableCamera(st);
+        if (openedCrafting) {
+            document.body.classList.add('crafting-table-compact-mode');
+            document.body.classList.add('crafting-table-open');
+            lastCraftGridSnapshot = snapshotCraftingGrid(craftInv.slots, craftN);
+        } else {
+            // Fallback limpo: sem coords/câmera, abre como bancada normal sem modo imersivo.
+            craftingTableOpen = false;
+            craftingTableStation = null;
+            lastCraftGridSnapshot = null;
+            document.body.classList.remove('crafting-table-compact-mode');
+            document.body.classList.remove('crafting-table-open');
+        }
     } else {
         craftingTableOpen = false;
         craftingTableStation = null;
@@ -1499,6 +1523,7 @@ function takeDamage(amount, source = 'generic') {
 }
 
 function die(source = 'generic') {
+    cancelCraftingTableCamera({ snapToHome: false });
     if (inventoryOpen) closeInventory(false);
     if (chat.open) closeChat({ relock: false });
     setDead(true);
