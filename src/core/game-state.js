@@ -605,9 +605,10 @@ function syncPauseMenu(overrides = {}) {
     if (pauseMenuShown) resetInputFlags();
     const displayState = craftingLeaving ? { ...state, locked: true } : state;
     document.getElementById('menu').style.display = pauseMenuDisplay(displayState);
-    // Pausa de verdade (nem inventário, nem tela de morte): o mundo continua
-    // atrás, borrado pelo CSS, e o HUD sai da frente como no Minecraft.
-    document.body.classList.toggle('is-paused', pauseMenuShown);
+    // Durante a saída da bancada, o menu fica oculto mesmo se o pointer lock
+    // ainda estiver aguardando o próximo clique no canvas.
+    if (craftingLeaving) document.body.classList.remove('is-paused');
+    else document.body.classList.toggle('is-paused', pauseMenuShown);
 }
 
 const worldClock = createWorldClock({ dayLength: DAY_LENGTH, initialTime: START_TIME });
