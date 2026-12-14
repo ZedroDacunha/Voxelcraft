@@ -107,9 +107,9 @@ function openCraftingTableCamera(stationData) {
             return false;
         }
     }
-    craftingTableStation = { x: tableX, y: tableY, z: tableZ };
-    craftingTableOpen = true;
     const fromPose = currentCraftingTablePose();
+    // homePose = posição atual dos olhos + look.yaw/pitch original (destino de retorno).
+    const homePose = currentFirstPersonPose();
     const target = computeCraftingCameraTarget({
         tableX, tableY, tableZ,
         playerX: player.pos.x,
@@ -119,9 +119,11 @@ function openCraftingTableCamera(stationData) {
         playerYaw: look.yaw,
         isSolidAt: isSolidBlockForCraftingCamera,
     });
+    const tableStation = { x: tableX, y: tableY, z: tableZ };
     craftingCamera.open({
-        table: craftingTableStation,
+        table: tableStation,
         fromPose,
+        homePose,
         toPose: createPose({
             x: target.position.x,
             y: target.position.y,
@@ -130,17 +132,33 @@ function openCraftingTableCamera(stationData) {
             pitch: target.pitch,
         }),
     });
+    craftingTableOpen = craftingCamera.isCraftingViewActive();
+    craftingTableStation = craftingTableOpen ? tableStation : null;
+    if (!craftingTableOpen) {
+        craftingCamera.cancel();
+        return false;
+    }
     return true;
 }
 
 function closeCraftingTableCamera({ onArrive = null } = {}) {
-    if (!craftingTableOpen && !craftingCamera.isCraftingViewActive()) {
+    const cam = craftingCamera;
+    const camActive = cam.isCraftingViewActive();
+    if (!craftingTableOpen && !camActive) {
         if (typeof onArrive === 'function') onArrive();
         return;
     }
     craftingTableOpen = false;
     craftingTableStation = null;
-    const home = craftingCamera.homePose || currentFirstPersonPose();
+
+    // Câmera não está ativa/em transição: limpa estado sem iniciar leaving (evita salto).
+    if (!camActive || cam.mode === 'idle') {
+        cam.cancel();
+        if (typeof onArrive === 'function') onArrive();
+        return;
+    }
+
+    const home = cam.homePose || currentFirstPersonPose();
     // Mantém a direção original do olhar, mas ancora na posição atual do jogador (caso física tenha deslocado levemente).
     const toPose = home ? createPose({
         x: player.pos.x,
@@ -149,7 +167,7 @@ function closeCraftingTableCamera({ onArrive = null } = {}) {
         yaw: home.yaw,
         pitch: home.pitch,
     }) : currentFirstPersonPose();
-    // Sincroniza o início da saída com a pose real da câmera para evitar salto (ex.: câmera visual divergiu).
+    // Passa também a pose real da câmera como fallback defensivo; o controller usa this.pose atual.
     if (camera?.quaternion && camera?.rotation?.setFromQuaternion) {
         camera.rotation.setFromQuaternion(camera.quaternion, camera.rotation.order || 'YXZ');
     }
@@ -160,7 +178,7 @@ function closeCraftingTableCamera({ onArrive = null } = {}) {
         yaw: camera.rotation.y,
         pitch: camera.rotation.x,
     });
-    craftingCamera.close({ toPose, onArrive, fromPose: realCameraPose });
+    cam.close({ toPose, onArrive, fromPose: realCameraPose });
 }
 
 function cancelCraftingTableCamera({ snapToHome = true } = {}) {
@@ -1130,22 +1148,38 @@ function closeInventory(relock) {
 
     syncTouchUi();
 
+    const shouldRelock = Boolean(relock) && !touchMode;
+
     const finishCraftingClose = () => {
         document.body.classList.remove('crafting-table-open');
         if (touchMode) {
             syncPauseMenu();
             return;
         }
-        syncPauseMenu({ locked: false });
-        if (relock) {
+        if (controls?.isLocked) {
+            syncPauseMenu({ locked: true });
+            return;
+        }
+        if (shouldRelock) {
+            // Fallback: se o lock imediato falhou/expirou, tenta de novo.
             requestLock().then(ok => {
                 if (!ok) syncPauseMenu({ locked: false });
             });
+            return;
         }
+        syncPauseMenu({ locked: false });
     };
 
     if (wasCraftingTable) {
+        // Pede lock IMEDIATAMENTE (gesto do usuário) para não expirar e evitar pausa durante leaving.
+        if (shouldRelock) requestLock().catch(() => {});
         closeCraftingTableCamera({ onArrive: finishCraftingClose });
+        // Durante o leaving não exibir pause menu (is-paused).
+        if (!touchMode && !controls?.isLocked) {
+            document.body.classList.remove('is-paused');
+            const menu = document.getElementById('menu');
+            if (menu) menu.style.display = 'none';
+        }
         return;
     }
 
@@ -1155,11 +1189,12 @@ function closeInventory(relock) {
         syncPauseMenu();
         return;
     }
-    syncPauseMenu({ locked: false });
     if (relock) {
         requestLock().then(ok => {
             if (!ok) syncPauseMenu({ locked: false });
         });
+    } else {
+        syncPauseMenu({ locked: false });
     }
 }
 

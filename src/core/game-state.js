@@ -597,8 +597,14 @@ function syncPauseMenu(overrides = {}) {
     syncTouchUi();
     const state = { locked: playing(), inventoryOpen, dead, chatOpen: chat.open, ...overrides };
     pauseMenuShown = shouldShowPauseMenu(state);
+    // Durante retorno da câmera da bancada (leaving), não exibir pause menu/is-paused.
+    const craftingLeaving = typeof document !== 'undefined'
+        && document.body?.classList?.contains('crafting-table-open')
+        && !inventoryOpen;
+    if (craftingLeaving) pauseMenuShown = false;
     if (pauseMenuShown) resetInputFlags();
-    document.getElementById('menu').style.display = pauseMenuDisplay(state);
+    const displayState = craftingLeaving ? { ...state, locked: true } : state;
+    document.getElementById('menu').style.display = pauseMenuDisplay(displayState);
     // Pausa de verdade (nem inventário, nem tela de morte): o mundo continua
     // atrás, borrado pelo CSS, e o HUD sai da frente como no Minecraft.
     document.body.classList.toggle('is-paused', pauseMenuShown);

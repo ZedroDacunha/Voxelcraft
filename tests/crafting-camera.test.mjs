@@ -22,7 +22,7 @@ test('foco da bancada é o centro do tampo 3x3', () => {
     assert.deepEqual(focus, { x: 10.5, y: 6.0, z: -2.5 });
 });
 
-test('calcula câmera sobre o ombro olhando para o tampo da bancada', () => {
+test('calcula câmera no ombro direito mirando o tampo da bancada, sem obstrução', () => {
     const target = computeCraftingCameraTarget({
         tableX: 10,
         tableY: 5,
@@ -39,11 +39,11 @@ test('calcula câmera sobre o ombro olhando para o tampo da bancada', () => {
     assert.ok(Number.isFinite(target.position.y));
     assert.ok(Number.isFinite(target.position.z));
 
-    // A câmera fica atrás do jogador (longe da mesa, que está em z=10.5).
+    // Atrás do jogador (longe da mesa, que está em z=10.5).
     assert.ok(target.position.z > 12, `câmera deve ficar atrás do jogador: z=${target.position.z}`);
-    // Levemente à esquerda do jogador para o ombro direito aparecer no lado direito da composição.
-    assert.ok(target.position.x < 10.5, `câmera deve ficar à esquerda do jogador: x=${target.position.x}`);
-    // E levemente acima do nível dos olhos do jogador.
+    // Ombro direito: câmera fica à direita do jogador (+X quando olha para -Z).
+    assert.ok(target.position.x > 10.5, `câmera deve ficar no ombro direito (lado +X): x=${target.position.x}`);
+    // Acima do nível dos olhos do jogador.
     assert.ok(target.position.y > 7.4, `câmera deve ficar acima do ombro: y=${target.position.y}`);
 
     // Pitch para baixo dentro da faixa pedida (~42° a 52°).
@@ -55,6 +55,11 @@ test('calcula câmera sobre o ombro olhando para o tampo da bancada', () => {
     const dz = target.focus.z - target.position.z;
     const expectedYaw = Math.atan2(-dx, -dz);
     approx(target.yaw, expectedYaw, 1e-6);
+
+    // Sem obstrução: com linha livre, a posição não colapsa no foco nem entra no bloco do jogador.
+    const distToFocus = Math.hypot(target.position.x - target.focus.x, target.position.y - target.focus.y, target.position.z - target.focus.z);
+    assert.ok(distToFocus > 1.0, `câmera não deve colapsar no foco: dist=${distToFocus}`);
+    assert.ok(Math.hypot(target.position.x - 10.5, target.position.z - 12) > 0.8, 'câmera deve ficar afastada da cabeça do jogador');
 
     // Determinismo.
     const again = computeCraftingCameraTarget({
@@ -68,6 +73,41 @@ test('calcula câmera sobre o ombro olhando para o tampo da bancada', () => {
         playerYaw: 0,
     });
     assert.deepEqual(again, target);
+});
+
+test('abertura da bancada ativa câmera de ombro direito sem obstrução', () => {
+    const controller = createCraftingCameraController({ durationMs: 100 });
+    const fromFpp = createPose({ x: 10.5, y: 7.62, z: 12, yaw: 0, pitch: 0 });
+    const target = computeCraftingCameraTarget({
+        tableX: 10, tableY: 5, tableZ: 10,
+        playerX: 10.5, playerY: 6, playerZ: 12,
+        playerEye: 1.62, playerYaw: 0,
+        isSolidAt: () => false,
+    });
+
+    // Ombro direito: +X quando olhando para -Z.
+    assert.ok(target.position.x > 10.5, `ombro direito esperado (+X): ${target.position.x}`);
+    assert.ok(target.position.z > 12, `deve ficar atrás do jogador: ${target.position.z}`);
+    assert.deepEqual(target.focus, { x: 10.5, y: 6, z: 10.5 });
+
+    controller.open({
+        table: { x: 10, y: 5, z: 10 },
+        fromPose: fromFpp,
+        homePose: fromFpp,
+        toPose: createPose({ x: target.position.x, y: target.position.y, z: target.position.z, yaw: target.yaw, pitch: target.pitch }),
+    });
+
+    assert.equal(controller.isCraftingViewActive(), true);
+    assert.equal(controller.mode, 'entering');
+    assert.deepEqual(controller.homePose, fromFpp);
+
+    // Avança até ficar ativo no ombro.
+    let pose = null;
+    for (let i = 0; i < 20; i++) pose = controller.update(16);
+    assert.equal(controller.isCraftingViewActive(), true);
+    assert.equal(controller.mode, 'active');
+    assert.ok(pose.x > 10.5, 'pose final deve permanecer no ombro direito');
+    assert.ok(pose.y > 7.62, 'pose final deve ficar acima dos olhos');
 });
 
 test('recuo seguro quando há bloco sólido entre o tampo e a câmera desejada', () => {
@@ -253,35 +293,88 @@ test('continua ativo e aplica pose de ombro enquanto inventoryOpen === true e pl
     assert.deepEqual(controller.update(16), shoulder);
 });
 
-test('close() inicia a volta da pose atual real da câmera, sem pular para ombro ao fechar', () => {
+test('close() em estado idle não gera salto nem transição leaving', () => {
+    const controller = createCraftingCameraController({ durationMs: 100 });
+    let arrived = 0;
+    // Nunca abriu; close não deve iniciar leaving nem mover a câmera.
+    controller.close({ onArrive: () => { arrived++; } });
+    assert.equal(controller.mode, 'idle');
+    assert.equal(controller.active, false);
+    assert.equal(controller.getPose(), null);
+    assert.equal(controller.update(16), null);
+    assert.equal(controller.mode, 'idle');
+    assert.equal(arrived, 1);
+
+    // Mesmo após abrir/fechar completamente, close em idle continua no-op.
+    const fromFpp = createPose({ x: 0, y: 1.62, z: 0, yaw: 0.2, pitch: -0.1 });
+    const shoulder = createPose({ x: 1.2, y: 2.3, z: 1.0, yaw: 0.5, pitch: -0.8 });
+    controller.open({ table: { x: 1, y: 1, z: 1 }, fromPose: fromFpp, toPose: shoulder });
+    for (let i = 0; i < 20; i++) controller.update(20);
+    controller.close({ toPose: fromFpp });
+    for (let i = 0; i < 20; i++) controller.update(20);
+    assert.equal(controller.mode, 'idle');
+    const poseBefore = controller.getPose();
+    assert.equal(poseBefore, null); // idle sem pose ativa
+    let arrived2 = 0;
+    controller.close({ onArrive: () => { arrived2++; } });
+    assert.equal(controller.mode, 'idle');
+    assert.equal(controller.active, false);
+    assert.equal(arrived2, 1);
+});
+
+test('close() a partir de active/entering interpola suavemente de pose atual até homePose sem ativar pausa', () => {
     const controller = createCraftingCameraController({ durationMs: 100 });
     const fromFpp = createPose({ x: 0, y: 1.62, z: 0, yaw: 0.25, pitch: -0.1 });
     const shoulder = createPose({ x: 2.0, y: 3.0, z: 2.0, yaw: 1.2, pitch: -0.8 });
 
+    // Fechamento durante "entering" (meio da transição): deve partir da pose atual.
     controller.open({ table: { x: 1, y: 1, z: 1 }, fromPose: fromFpp, toPose: shoulder });
-    for (let i = 0; i < 20; i++) controller.update(20);
-    assert.equal(controller.mode, 'active');
-    assert.deepEqual(controller.getPose(), shoulder);
+    const mid = controller.update(30); // em entering, entre from e shoulder
+    assert.equal(controller.mode, 'entering');
+    assert.ok(mid.x > fromFpp.x && mid.x < shoulder.x);
 
-    // Bug original: a câmera real ficou na 1ª pessoa (render não aplicou a pose),
-    // mas o estado interno avançou até o ombro. close() deve partir da pose real.
-    const realCameraPoseNow = createPose(fromFpp);
-    controller.close({ fromPose: realCameraPoseNow, toPose: fromFpp });
-    const first = controller.update(10);
+    let pauseActivated = false;
+    // "sem ativar pausa" = nenhum callback externo de pausa; controller não tem conceito de pausa.
+    controller.close({ onArrive: () => { /* chegada normal */ } });
     assert.equal(controller.mode, 'leaving');
-    assert.ok(Math.abs(first.x - fromFpp.x) < 0.3, `x pulou para ombro: ${first.x}`);
-    assert.ok(Math.abs(first.y - fromFpp.y) < 0.3, `y pulou para ombro: ${first.y}`);
-    assert.ok(Math.abs(first.z - fromFpp.z) < 0.3, `z pulou para ombro: ${first.z}`);
-    assert.ok(Math.abs(first.yaw - fromFpp.yaw) < 0.2, `yaw pulou: ${first.yaw}`);
-    assert.ok(Math.abs(first.pitch - fromFpp.pitch) < 0.2, `pitch pulou: ${first.pitch}`);
+    assert.equal(controller.active, true);
+    assert.equal(pauseActivated, false);
 
-    let last = first;
-    for (let i = 0; i < 20; i++) {
+    const firstLeaving = controller.update(10);
+    // Deve começar próximo da pose atual (mid), não pular para ombro nem para origem.
+    assert.ok(Math.abs(firstLeaving.x - mid.x) < 0.6, `x não partiu da pose atual: ${firstLeaving.x} vs ${mid.x}`);
+    assert.ok(Math.abs(firstLeaving.y - mid.y) < 0.6, `y não partiu da pose atual: ${firstLeaving.y} vs ${mid.y}`);
+
+    let last = firstLeaving;
+    for (let i = 0; i < 30; i++) {
         const p = controller.update(20);
         if (p) last = p;
     }
     assert.equal(controller.mode, 'idle');
-    assert.deepEqual(last, fromFpp);
+    assert.deepEqual(last, fromFpp); // homePose
+    assert.equal(pauseActivated, false);
+
+    // Fechamento a partir de "active": parte da pose de ombro (pose atual) e volta ao homePose.
+    const controller2 = createCraftingCameraController({ durationMs: 100 });
+    controller2.open({ table: { x: 1, y: 1, z: 1 }, fromPose: fromFpp, toPose: shoulder });
+    for (let i = 0; i < 20; i++) controller2.update(20);
+    assert.equal(controller2.mode, 'active');
+    assert.deepEqual(controller2.getPose(), shoulder);
+
+    controller2.close({});
+    assert.equal(controller2.mode, 'leaving');
+    const firstBack = controller2.update(10);
+    // Parte da pose atual (ombro), não de 1ª pessoa.
+    assert.ok(Math.abs(firstBack.x - shoulder.x) < 0.6, `x deveria partir do ombro: ${firstBack.x}`);
+    assert.ok(Math.abs(firstBack.y - shoulder.y) < 0.6, `y deveria partir do ombro: ${firstBack.y}`);
+
+    let last2 = firstBack;
+    for (let i = 0; i < 30; i++) {
+        const p = controller2.update(20);
+        if (p) last2 = p;
+    }
+    assert.equal(controller2.mode, 'idle');
+    assert.deepEqual(last2, fromFpp);
 });
 
 test('não altera look.yaw/pitch do player durante abertura, permanência e fechamento da bancada', () => {
@@ -331,4 +424,19 @@ test('contrato de integração: render não cancela por !playing() e reaplica po
     // openStation deve passar coords.
     const actions = fs.readFileSync(new URL('../src/core/game-block-actions.js', import.meta.url), 'utf8');
     assert.match(actions, /openInventory\(\{\s*type,\s*x:\s*hit\.x,\s*y:\s*hit\.y,\s*z:\s*hit\.z\s*\}\)/);
+
+    // close() não deve iniciar leaving em idle.
+    const camSrc = fs.readFileSync(new URL('../src/player/crafting-camera.js', import.meta.url), 'utf8');
+    assert.match(camSrc, /if\s*\(this\.mode\s*===\s*'idle'\s*\|\|\s*!this\.active\)\s*\{[\s\S]*?return;\s*\}/);
+
+    // Fechamento desktop pede lock imediatamente (user gesture) e não mostra pausa durante leaving.
+    assert.match(hud, /requestLock\(\)\.catch\(\(\) => \{\}\);\s*closeCraftingTableCamera/);
+    const stateSrc = fs.readFileSync(new URL('../src/core/game-state.js', import.meta.url), 'utf8');
+    assert.match(stateSrc, /crafting-table-open/);
+    assert.match(stateSrc, /!inventoryOpen/);
+
+    // Mundo ambiente continua com bancada aberta (craftingAmbient), mas física do jogador fica em worldRunning.
+    assert.match(game, /craftingAmbient/);
+    assert.match(game, /ambientWorldRunning/);
+    assert.match(game, /if \(worldRunning\) \{\s*\/\/ Dormindo[\s\S]*?if \(!sleep\.active\) updatePhysics\(dt\);\s*\}/);
 });

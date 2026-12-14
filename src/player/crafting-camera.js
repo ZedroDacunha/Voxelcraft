@@ -141,12 +141,12 @@ export function computeCraftingCameraTarget({
     const rightX = -forwardZ;
     const rightZ = forwardX;
 
-    // Câmera fica atrás e levemente à ESQUERDA do jogador para o ombro direito
-    // aparecer no lado direito da composição, sem cobrir a bancada.
+    // Câmera fica atrás e levemente à DIREITA do jogador (ombro direito),
+    // acima e atrás, mirando o centro do tampo da bancada.
     let desired = {
-        x: eye.x - forwardX * backDistance - rightX * shoulderOffset,
+        x: eye.x - forwardX * backDistance + rightX * shoulderOffset,
         y: eye.y + heightOffset,
-        z: eye.z - forwardZ * backDistance - rightZ * shoulderOffset,
+        z: eye.z - forwardZ * backDistance + rightZ * shoulderOffset,
     };
 
     // Ajuste simples para manter o pitch na faixa pedida (42°..52° para baixo).
@@ -225,25 +225,27 @@ export function createCraftingCameraController({ durationMs = CRAFTING_CAMERA_DU
         pose: null,
         onArrive: null,
 
-        open({ table, fromPose, toPose, onArrive = null }) {
+        open({ table, fromPose, toPose, homePose = null, onArrive = null }) {
             this.active = true;
             this.mode = 'entering';
             this.progress = 0;
             this.table = table ? { ...table } : null;
             this.from = createPose(fromPose);
             this.to = createPose(toPose);
-            this.homePose = createPose(fromPose);
+            // homePose: destino de retorno (olhos do jogador + look.yaw/pitch original).
+            this.homePose = createPose(homePose || fromPose);
             this.pose = createPose(fromPose);
             this.onArrive = typeof onArrive === 'function' ? onArrive : null;
         },
 
         close({ toPose, onArrive = null, fromPose = null }) {
-            if (!this.active && this.mode === 'idle') {
+            // Idle: não iniciar leaving nem mover câmera (evita salto ao clicar fechar sem câmera ativa).
+            if (this.mode === 'idle' || !this.active) {
                 if (typeof onArrive === 'function') onArrive();
                 return;
             }
-            // Permite sincronizar com a pose real da câmera (evita salto se a câmera visual divergiu).
-            const current = fromPose ? createPose(fromPose) : (this.pose ? createPose(this.pose) : (this.to ? createPose(this.to) : createPose(toPose || this.homePose || this.from)));
+            // entering/active: volta exatamente da pose atual até homePose.
+            const current = this.pose ? createPose(this.pose) : (fromPose ? createPose(fromPose) : createPose(toPose || this.homePose || this.from));
             const target = createPose(toPose || this.homePose || this.from || current);
             this.active = true;
             this.mode = 'leaving';

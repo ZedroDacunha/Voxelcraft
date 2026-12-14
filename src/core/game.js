@@ -199,7 +199,7 @@ import {
 import { getWorkerCoordinator } from './worker-coordinator.js';
 import { setHurtFlash, setInputBindings, setInventoryUnlockPending, setInvuln, setLastPointerKind,
     hurtFlash, inventoryUnlockPending, lastPointerKind } from './game-hud-input.js';
-import { cancelCraftingTableCamera, getCraftingCamera } from './game-hud-input.js';
+import { cancelCraftingTableCamera, getCraftingCamera, isCraftingTableOpen } from './game-hud-input.js';
 import {
     NO_FURNACES, createCrackAssets, dropSelectedItem, meshFrustum, meshViewProjection, openStation, placeBed, placeWoodDoor, selectionCenter, selectionGlow, strikeCreature, toggleWoodDoor, updateContactShadows, updateCrackVisual, updateCreatureLightsFromVoxels, updateFurnaces, updateItemEntities, updateMining, updateTarget,
 } from './game-block-actions.js';
@@ -2070,9 +2070,12 @@ function animate() {
     // anda, a água corre, os bichos vivem. Só o jogador é que fica parado,
     // porque o mouse está solto e as teclas vão para a linha de digitação.
     const worldRunning = playing() || chat.open;
+    // Bancada 3D aberta em single-player: mundo ambiente continua, mas inputs/física do jogador ficam bloqueados.
+    const craftingAmbient = isCraftingTableOpen() && inventoryOpen && !pauseMenuShown && !dead && !sleep.active && !onlineGuest;
+    const ambientWorldRunning = worldRunning || craftingAmbient;
     // Tempo do mundo, jogador, drops e fornalhas também mudam sem editar voxel.
     if (worldRunning || inventoryOpen || sleep.active) saveManager.markDirty();
-    debugFrameSamples.record(rawDt * 1000, debugVisible && worldRunning && !document.hidden);
+    debugFrameSamples.record(rawDt * 1000, debugVisible && (worldRunning || craftingAmbient) && !document.hidden);
     // O coordenador usa o tempo real do quadro (sem o corte de 0,05 s): um
     // engasgo de 40 ms é exatamente o que precisa reduzir a vazão, e o corte
     // esconderia o problema. A chamada é uma média móvel de duas multiplicações.
@@ -2081,6 +2084,8 @@ function animate() {
         // Dormindo, o corpo fica parado: quem manda na câmera é `updateSleep`,
         // e o jogador não anda, não cava e não come.
         if (!sleep.active) updatePhysics(dt);
+    }
+    if (ambientWorldRunning) {
         // O Mofim é bicho de noite: o céu diz a hora (1 = noite fechada) e ele
         // aparece ao anoitecer / vai embora ao amanhecer.
         mobFramePlayer.pos=player.pos;mobFramePlayer.vel=player.vel;mobFramePlayer.crouching=isCrouching;
@@ -2361,7 +2366,7 @@ function animate() {
             swimCamera.updateMatrixWorld();visualCamera=swimCamera;
         }
     }
-    if (worldRunning && !dead && !document.hidden) {
+    if (ambientWorldRunning && !dead && !document.hidden) {
         const quality = typeof gfx.mode === 'number' ? gfx.mode : gfx.scale;
         // Folhas desligadas: qualidade 0 é o modo "sem folhas" do sistema —
         // as que estão no ar são apagadas no próprio quadro.
@@ -2381,11 +2386,11 @@ function animate() {
             rain.weather.stormIntensity);
     }
     let sheltered = false;
-    if (intensity > 0 && worldRunning) {
+    if (intensity > 0 && ambientWorldRunning) {
         rain.ceilings.center(eye.x, eye.z);
         sheltered = rain.ceilings.get(Math.floor(eye.x), Math.floor(eye.z)) > eye.y;
     }
-    audio.setRainLevel(worldRunning && !dead && !document.hidden ? intensity : 0, sheltered);
+    audio.setRainLevel(ambientWorldRunning && !dead && !document.hidden ? intensity : 0, sheltered);
     fxaa.begin();
     renderer.clear();
     renderer.render(scene, visualCamera);
