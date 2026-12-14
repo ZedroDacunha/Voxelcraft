@@ -95,49 +95,23 @@ function isSolidBlockForCraftingCamera(x, y, z) {
 }
 
 function openCraftingTableCamera(stationData) {
-    let tableX = stationData?.x;
-    let tableY = stationData?.y;
-    let tableZ = stationData?.z;
-    if (typeof tableX !== 'number' || typeof tableY !== 'number' || typeof tableZ !== 'number') {
-        // Fallback: bancada mirado no momento da abertura.
-        const hit = currentHit;
-        if (hit && world?.getBlock(hit.x, hit.y, hit.z) === ID.CRAFTING_TABLE) {
-            tableX = hit.x; tableY = hit.y; tableZ = hit.z;
-        } else {
-            return false;
-        }
+    const candidates = [stationData, currentHit, station];
+    let tableX, tableY, tableZ;
+    for (const candidate of candidates) {
+        if (typeof candidate?.x !== 'number' || typeof candidate?.y !== 'number' || typeof candidate?.z !== 'number') continue;
+        if (candidate === currentHit && world?.getBlock(candidate.x,candidate.y,candidate.z) !== ID.CRAFTING_TABLE) continue;
+        if (candidate === station && candidate?.type && candidate.type !== 'crafting') continue;
+        tableX=candidate.x; tableY=candidate.y; tableZ=candidate.z; break;
     }
-    const fromPose = currentCraftingTablePose();
-    // homePose = posição atual dos olhos + look.yaw/pitch original (destino de retorno).
-    const homePose = currentFirstPersonPose();
-    const target = computeCraftingCameraTarget({
-        tableX, tableY, tableZ,
-        playerX: player.pos.x,
-        playerY: player.pos.y,
-        playerZ: player.pos.z,
-        playerEye: player.eye,
-        playerYaw: look.yaw,
-        isSolidAt: isSolidBlockForCraftingCamera,
-    });
-    const tableStation = { x: tableX, y: tableY, z: tableZ };
-    craftingCamera.open({
-        table: tableStation,
-        fromPose,
-        homePose,
-        toPose: createPose({
-            x: target.position.x,
-            y: target.position.y,
-            z: target.position.z,
-            yaw: target.yaw,
-            pitch: target.pitch,
-        }),
-    });
-    craftingTableOpen = craftingCamera.isCraftingViewActive();
-    craftingTableStation = craftingTableOpen ? tableStation : null;
-    if (!craftingTableOpen) {
-        craftingCamera.cancel();
-        return false;
-    }
+    if(typeof tableX!=='number'||typeof tableY!=='number'||typeof tableZ!=='number')return false;
+    const fromPose=currentCraftingTablePose(), homePose=currentFirstPersonPose();
+    const target=computeCraftingCameraTarget({tableX,tableY,tableZ,playerX:player.pos.x,playerY:player.pos.y,playerZ:player.pos.z,playerEye:player.eye,playerYaw:look.yaw,isSolidAt:isSolidBlockForCraftingCamera});
+    const tableStation={x:tableX,y:tableY,z:tableZ};
+    craftingCamera.open({table:tableStation,fromPose,homePose,toPose:createPose({x:target.position.x,y:target.position.y,z:target.position.z,yaw:target.yaw,pitch:target.pitch})});
+    camera.updateMatrixWorld();
+    craftingTableOpen=craftingCamera.isCraftingViewActive();
+    craftingTableStation=craftingTableOpen?tableStation:null;
+    if(!craftingTableOpen){craftingCamera.cancel();return false;}
     return true;
 }
 
@@ -1757,6 +1731,7 @@ function updateDebug(rawDt) {
     const frameSample = debugFrameSamples.summary();
     const meshStats=world.meshQueue?.stats;
     const meshText=meshStats?`Mesher workers: ${meshStats.busy}/${meshStats.workers} ocupados | HIGH ${meshStats.high} (+${meshStats.highReady} prontas) | NORMAL ${meshStats.normal} (+${meshStats.normalReady} prontas) | obsoletas ${meshStats.stale} | média ${meshStats.averageMs.toFixed(1)} ms`:'Mesher síncrono';
+    const craftingMode = getCraftingCamera().mode || 'idle';
     const sampleText = frameSample ? `${frameSample.frames} quadros / ${frameSample.seconds.toFixed(1)} s | FPS médio ${frameSample.fps.toFixed(1)} | p95 ${frameSample.p95.toFixed(1)} ms | >50 ms: ${frameSample.slow}` : 'aguardando quadros';
     // Linha do coordenador: núcleos, workers ativos/alvo, modo de vazão e
     // quantos jobs NORMAL foram adiados. Compacta para caber no F3.
@@ -1797,6 +1772,7 @@ Item na mão: ${selectedItemText()}
 Vida ${health} | Fome ${hunger} | Fôlego ${breath} | Saturação ${saturation.toFixed(1)} | Exaustão ${exhaustion.toFixed(2)}
 CPU/quadro: média ${perf.avg.toFixed(1)} ms | pior ${perf.worstShown.toFixed(1)} ms | mesherMs ${world.lastMeshMs.toFixed(1)} ms | luz ${world.lastLightMs.toFixed(1)} ms | último save: ${perf.buildMs.toFixed(1)} ms
 Última pausa >60 ms: ${perf.lastLong}
+Bancada cam: ${craftingMode}
 ${workerLine}
 Desenho: ${renderer.info.render.calls} chamadas | ${(renderer.info.render.triangles / 1000).toFixed(0)}k triângulos | escala de render ${gfx.scale.toFixed(2)} (${gfx.auto ? 'auto' : 'manual'}) · resolução ${resolutionLabel(resolutionMode)} · F4 muda`;
 }
