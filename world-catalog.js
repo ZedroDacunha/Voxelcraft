@@ -24,6 +24,10 @@ export const TILE = { GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, WOOD: 4, C
                // enum para não renumerar os tiles do mundo; os `iconTile` dos
                // itens são derivados em runtime (`nextTile`), não persistidos.
                CRAFT_BOTTOM: 60,
+               // Face frontal da bancada (ferramentas). Antes a bancada usava a
+               // mesma face lateral nos quatro lados; a frente ganha um tile
+               // próprio para combinar com a nova arte.
+               CRAFT_FRONT: 54,
                // Cascalho: granulado mineral (seixos + grãos), desenhado em
                // src/textures/block-textures.js.
                GRAVEL: 46,
@@ -175,7 +179,7 @@ export const BLOCKS = {
     [ID.PLANKS]: { name: 'Tábuas',     hardness: 2.0, drop: ID.PLANKS, tool: 'axe',    tiles: allFaces(TILE.PLANKS) },
     [ID.LEAVES]: { name: 'Folhas',     hardness: 0.2, drop: ID.APPLE, dropChance: 0.06, tool: null, render: 'cutout', tiles: allFaces(TILE.LEAVES) },
     [ID.CRAFTING_TABLE]: { name: 'Bancada',    hardness: 2.5, drop: ID.CRAFTING_TABLE, tool: 'axe', station: 'crafting',
-         tiles: { top: TILE.CRAFT_TOP, side: TILE.CRAFT_SIDE, bottom: TILE.CRAFT_BOTTOM } },
+         tiles: { top: TILE.CRAFT_TOP, side: TILE.CRAFT_SIDE, front: TILE.CRAFT_FRONT, bottom: TILE.CRAFT_BOTTOM } },
     [ID.FURNACE]: { name: 'Forno',      hardness: 3.5, drop: ID.FURNACE, tool: 'pickaxe', requiresTool: true, minTier: 1, station: 'furnace',
          tiles: { top: TILE.FURNACE_TOP, side: TILE.FURNACE_SIDE, front: TILE.FURNACE_FRONT, bottom: TILE.COBBLE } },
     [ID.CHEST]: { name: 'Baú',     hardness: 2.5, drop: ID.CHEST, tool: 'axe', station: 'chest',
