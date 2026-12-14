@@ -107,87 +107,43 @@ export function pullCameraOutOfSolids(focus, desired, isSolidAt, minDistance = C
 /**
  * Calcula a pose alvo da câmera sobre o ombro direito olhando para o tampo.
  */
-export function computeCraftingCameraTarget({
-    tableX, tableY, tableZ,
-    playerX, playerY, playerZ,
-    playerEye = 1.62,
-    playerYaw = 0,
-    backDistance = CRAFTING_CAMERA_BACK_DISTANCE,
-    shoulderOffset = CRAFTING_CAMERA_SHOULDER_OFFSET,
-    heightOffset = CRAFTING_CAMERA_HEIGHT_OFFSET,
-    minDistance = CRAFTING_CAMERA_MIN_DISTANCE,
-    minPitchDeg = CRAFTING_CAMERA_MIN_PITCH_DEG,
-    maxPitchDeg = CRAFTING_CAMERA_MAX_PITCH_DEG,
-    isSolidAt = null,
-}) {
+export function computeCraftingCameraTarget({ tableX, tableY, tableZ, playerX, playerY, playerZ, playerEye = 1.62, playerYaw = 0, minDistance = 0.55, isSolidAt = null }) {
     const focus = craftingTableFocus(tableX, tableY, tableZ);
     const eye = { x: playerX, y: playerY + playerEye, z: playerZ };
-
-    // Direção horizontal do jogador para a mesa.
-    let dx = focus.x - eye.x;
-    let dz = focus.z - eye.z;
-    const flatLen = Math.hypot(dx, dz);
-    let forwardX;
-    let forwardZ;
-    if (flatLen < 0.0001) {
-        forwardX = -Math.sin(playerYaw);
-        forwardZ = -Math.cos(playerYaw);
-    } else {
-        forwardX = dx / flatLen;
-        forwardZ = dz / flatLen;
-    }
-
-    // Vetor para a direita do jogador quando ele olha para a mesa.
-    const rightX = -forwardZ;
-    const rightZ = forwardX;
-
-    // Câmera fica atrás e levemente à DIREITA do jogador (ombro direito),
-    // acima e atrás, mirando o centro do tampo da bancada.
-    let desired = {
-        x: eye.x - forwardX * backDistance + rightX * shoulderOffset,
-        y: eye.y + heightOffset,
-        z: eye.z - forwardZ * backDistance + rightZ * shoulderOffset,
+    const dx = focus.x - eye.x, dz = focus.z - eye.z, len = Math.hypot(dx, dz);
+    const fx = len < 0.0001 ? -Math.sin(playerYaw) : dx / len;
+    const fz = len < 0.0001 ? -Math.cos(playerYaw) : dz / len;
+    const rx = -fz, rz = fx;
+    const candidates = [
+        { mode: 'right-standard', back: 1.15, side: 0.68, height: 0.62 },
+        { mode: 'right-low', back: 1.05, side: 0.68, height: 0.25 },
+        { mode: 'left-standard', back: 1.15, side: -0.68, height: 0.62 },
+        { mode: 'left-low', back: 1.05, side: -0.68, height: 0.25 },
+        { mode: 'front-diagonal', back: -0.38, side: 0.72, height: 0.88 },
+    ];
+    const distEye = p => Math.hypot(p.x-eye.x,p.y-eye.y,p.z-eye.z);
+    const clear = (from,to) => {
+        if (typeof isSolidAt !== 'function') return true;
+        const vx=to.x-from.x, vy=to.y-from.y, vz=to.z-from.z;
+        const n=Math.max(1,Math.ceil(Math.hypot(vx,vy,vz)/0.1));
+        for(let i=1;i<=n;i++){const t=i/n;if(isSolidAt(Math.floor(from.x+vx*t),Math.floor(from.y+vy*t),Math.floor(from.z+vz*t)))return false;}
+        return true;
     };
-
-    // Ajuste simples para manter o pitch na faixa pedida (42°..52° para baixo).
-    // O ajuste é feito só na altura para preservar o "ombro direito".
-    const desiredLook = () => lookAngles(desired, focus);
-    let look = desiredLook();
-    let pitchDeg = -look.pitch / DEG_TO_RAD;
-    if (pitchDeg < minPitchDeg) {
-        desired.y += Math.tan(minPitchDeg * DEG_TO_RAD) * Math.max(0.5, Math.hypot(focus.x - desired.x, focus.z - desired.z)) * 0.15;
-        look = desiredLook();
-        pitchDeg = -look.pitch / DEG_TO_RAD;
+    let chosen=null;
+    for(const c of candidates){
+        const p={x:eye.x-fx*c.back+rx*c.side,y:eye.y+c.height,z:eye.z-fz*c.back+rz*c.side};
+        if(distEye(p)<minDistance)continue;
+        if(typeof isSolidAt==='function'&&(isSolidAt(Math.floor(p.x),Math.floor(p.y),Math.floor(p.z))||!clear(focus,p)))continue;
+        chosen={...c,position:p};break;
     }
-    if (pitchDeg > maxPitchDeg) {
-        desired.y -= Math.tan((pitchDeg - maxPitchDeg) * DEG_TO_RAD) * Math.max(0.5, Math.hypot(focus.x - desired.x, focus.z - desired.z)) * 0.35;
-        look = desiredLook();
+    if(!chosen){
+        const c=candidates[4],p={x:eye.x+fx*0.38+rx*c.side,y:eye.y+c.height,z:eye.z+fz*0.38+rz*c.side};
+        if(distEye(p)<minDistance)p.y=eye.y+minDistance;
+        chosen={...c,mode:'fallback-front',position:p};
     }
-
-    desired = pullCameraOutOfSolids(focus, desired, isSolidAt, minDistance);
-    look = lookAngles(desired, focus);
-
-    // Se a colisão empurrou a câmera para muito perto, tenta um pouco mais alto.
-    const finalDist = Math.hypot(desired.x - focus.x, desired.y - focus.y, desired.z - focus.z);
-    if (finalDist < minDistance + 0.05 && typeof isSolidAt === 'function') {
-        const raised = { x: desired.x, y: desired.y + 0.4, z: desired.z };
-        const raisedSafe = pullCameraOutOfSolids(focus, raised, isSolidAt, minDistance);
-        const raisedLook = lookAngles(raisedSafe, focus);
-        const raisedPitch = -raisedLook.pitch / DEG_TO_RAD;
-        if (raisedPitch >= minPitchDeg - 8 && raisedPitch <= maxPitchDeg + 10) {
-            desired = raisedSafe;
-            look = raisedLook;
-        }
-    }
-
-    return {
-        position: desired,
-        focus,
-        yaw: look.yaw,
-        pitch: look.pitch,
-    };
+    const look=lookAngles(chosen.position,focus);
+    return {position:chosen.position,focus,yaw:look.yaw,pitch:look.pitch,mode:chosen.mode,eyeDistance:distEye(chosen.position)};
 }
-
 export function createPose({ x, y, z, yaw, pitch }) {
     return {
         x: Number(x) || 0,
