@@ -2044,9 +2044,12 @@ function animate() {
     applyLook();
     // Não cancela no unlock transitório de pointer lock ao abrir bancada/inventário.
     // Cancela só em saída real/morte/pausa externa com inventário já fechado.
+    // Durante "leaving" o retorno à 1ª pessoa já está em curso; não interromper por pause menu espúrio.
     const craftingCam = getCraftingCamera();
-    if (craftingCam.isCraftingViewActive() && (dead || !world || (pauseMenuShown && !inventoryOpen))) {
-        cancelCraftingTableCamera({ snapToHome: false });
+    if (craftingCam.isCraftingViewActive()) {
+        const realExit = dead || !world;
+        const externalPause = pauseMenuShown && !inventoryOpen && craftingCam.mode !== 'leaving';
+        if (realExit || externalPause) cancelCraftingTableCamera({ snapToHome: false });
     }
     const craftingCamPose = craftingCam.update(dt * 1000);
     if (craftingCam.mode === 'entering' || craftingCam.mode === 'leaving') resetInputFlags();
@@ -2296,9 +2299,11 @@ function animate() {
     renderer.info.reset();
     if (online) updateOnlinePlay(now, dt);
     // Física/sleep podem ter reposicionado a câmera no olho; reaplica a pose da bancada antes de renderizar.
-    applyCraftingCamPose(craftingCamPose);
+    // allowIdle=true cobre o frame de conclusão (update() já retornou para idle mas ainda devolveu a pose final).
+    applyCraftingCamPose(craftingCamPose, { allowIdle: true });
     const craftingViewActive = craftingCam.isCraftingViewActive();
-    const thirdViewActive = updateThirdPerson();
+    // Durante a bancada a câmera é a pose de ombro (1ª pessoa deslocada). Não usar 3ª pessoa.
+    const thirdViewActive = !craftingViewActive && updateThirdPerson();
     playerModel.root.visible = craftingViewActive
         ? true
         : thirdViewActive

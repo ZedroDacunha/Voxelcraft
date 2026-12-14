@@ -68,6 +68,7 @@ let lastCraftGridSnapshot = null;
 let pendingCraftGridAction = null;
 
 function currentCraftingTablePose() {
+    // Mantém posição real da câmera; yaw/pitch vêm do look (fonte de verdade da 1ª pessoa).
     return createPose({
         x: camera.position.x,
         y: camera.position.y,
@@ -148,7 +149,18 @@ function closeCraftingTableCamera({ onArrive = null } = {}) {
         yaw: home.yaw,
         pitch: home.pitch,
     }) : currentFirstPersonPose();
-    craftingCamera.close({ toPose, onArrive });
+    // Sincroniza o início da saída com a pose real da câmera para evitar salto (ex.: câmera visual divergiu).
+    if (camera?.quaternion && camera?.rotation?.setFromQuaternion) {
+        camera.rotation.setFromQuaternion(camera.quaternion, camera.rotation.order || 'YXZ');
+    }
+    const realCameraPose = createPose({
+        x: camera.position.x,
+        y: camera.position.y,
+        z: camera.position.z,
+        yaw: camera.rotation.y,
+        pitch: camera.rotation.x,
+    });
+    craftingCamera.close({ toPose, onArrive, fromPose: realCameraPose });
 }
 
 function cancelCraftingTableCamera({ snapToHome = true } = {}) {
