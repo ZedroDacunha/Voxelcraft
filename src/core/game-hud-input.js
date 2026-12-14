@@ -1126,7 +1126,6 @@ function closeInventory(relock) {
     const shouldRelock = Boolean(relock) && !touchMode;
 
     const finishCraftingClose = () => {
-        document.body.classList.remove('crafting-table-open');
         if (touchMode) {
             syncPauseMenu();
             return;
@@ -1135,14 +1134,20 @@ function closeInventory(relock) {
             syncPauseMenu({ locked: true });
             return;
         }
+        const keepHudVisible = () => {
+            document.body.classList.remove('is-paused');
+            const menu = document.getElementById('menu');
+            if (menu) menu.style.display = 'none';
+        };
         if (shouldRelock) {
-            // Fallback: se o lock imediato falhou/expirou, tenta de novo.
+            // O pedido imediato já ocorreu no gesto do usuário; esta segunda
+            // tentativa recupera o lock se a primeira terminou durante o leaving.
             requestLock().then(ok => {
-                if (!ok) syncPauseMenu({ locked: false });
-            });
+                if (!ok) keepHudVisible();
+            }).catch(keepHudVisible);
             return;
         }
-        syncPauseMenu({ locked: false });
+        keepHudVisible();
     };
 
     if (wasCraftingTable) {
