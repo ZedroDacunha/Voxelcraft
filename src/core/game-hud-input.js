@@ -119,8 +119,14 @@ function openCraftingTableCamera(stationData) {
 function closeCraftingTableCamera({ onArrive = null } = {}) {
     const cam = craftingCamera;
     const camActive = cam.isCraftingViewActive();
-    if (!craftingTableOpen && !camActive) {
+    // O estado visual da bancada precisa permanecer até syncPauseMenu observar
+    // craftingLeaving no callback; só então a classe pode sair do body.
+    const finishClose = () => {
         if (typeof onArrive === 'function') onArrive();
+        document.body.classList.remove('crafting-table-open');
+    };
+    if (!craftingTableOpen && !camActive) {
+        finishClose();
         return;
     }
     craftingTableOpen = false;
@@ -129,7 +135,7 @@ function closeCraftingTableCamera({ onArrive = null } = {}) {
     // Câmera não está ativa/em transição: limpa estado sem iniciar leaving (evita salto).
     if (!camActive || cam.mode === 'idle') {
         cam.cancel();
-        if (typeof onArrive === 'function') onArrive();
+        finishClose();
         return;
     }
 
@@ -153,7 +159,7 @@ function closeCraftingTableCamera({ onArrive = null } = {}) {
         yaw: camera.rotation.y,
         pitch: camera.rotation.x,
     });
-    cam.close({ toPose, onArrive, fromPose: realCameraPose });
+    cam.close({ toPose, onArrive: finishClose, fromPose: realCameraPose });
 }
 
 function cancelCraftingTableCamera({ snapToHome = true } = {}) {
@@ -1126,7 +1132,6 @@ function closeInventory(relock) {
     const shouldRelock = Boolean(relock) && !touchMode;
 
     const finishCraftingClose = () => {
-        document.body.classList.remove('crafting-table-open');
         if (touchMode) {
             syncPauseMenu();
             return;
@@ -1135,14 +1140,20 @@ function closeInventory(relock) {
             syncPauseMenu({ locked: true });
             return;
         }
+        const keepHudVisible = () => {
+            document.body.classList.remove('is-paused');
+            const menu = document.getElementById('menu');
+            if (menu) menu.style.display = 'none';
+        };
         if (shouldRelock) {
-            // Fallback: se o lock imediato falhou/expirou, tenta de novo.
+            // O pedido imediato já ocorreu no gesto do usuário; esta segunda
+            // tentativa recupera o lock se a primeira terminou durante o leaving.
             requestLock().then(ok => {
-                if (!ok) syncPauseMenu({ locked: false });
-            });
+                if (!ok) keepHudVisible();
+            }).catch(keepHudVisible);
             return;
         }
-        syncPauseMenu({ locked: false });
+        keepHudVisible();
     };
 
     if (wasCraftingTable) {
