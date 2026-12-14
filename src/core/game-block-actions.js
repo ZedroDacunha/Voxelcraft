@@ -129,7 +129,7 @@ function spillChest(x, y, z) {
 }
 
 function openStation(type, hit) {
-    if (type === 'crafting') { openInventory({ type }); return; }
+    if (type === 'crafting') { openInventory({ type, x: hit.x, y: hit.y, z: hit.z }); return; }
     if (type === 'chest') {
         const ckey = `${hit.x},${hit.y},${hit.z}`;
         let c = chests.get(ckey);

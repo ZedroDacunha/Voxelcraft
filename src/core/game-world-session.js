@@ -43,7 +43,7 @@ import { buildChunkMeshBuffers, createDirtyMeshSelector, createMeshFrameBudget, 
 import { createPlacedTorches } from '../world/world-placed-torches.js';
 import { suffocationTextures } from './game-suffocation-feedback.js';
 import { applyOnlineContainer, bedPair, chunkVisibleForMeshing, pendingDropPickups, removeItemEntity, selectionCenter, selectionGlow, spillChest, spillFurnace } from './game-block-actions.js';
-import { LIE_PITCH, LOOK_SENSITIVITY, LOOK_SPEED, MAX_EVENT_DELTA, addExhaustion, chatNow, clearSuffocationFeedback, closeInventory, playFootsteps, takeDamage, updateHotbarUI } from './game-hud-input.js';
+import { LIE_PITCH, LOOK_SENSITIVITY, LOOK_SPEED, MAX_EVENT_DELTA, addExhaustion, chatNow, clearSuffocationFeedback, cancelCraftingTableCamera, closeInventory, playFootsteps, takeDamage, updateHotbarUI } from './game-hud-input.js';
 import {
     MAX_PITCH, applyLook, bedHoldsSpawn, bedSpawn, breakParticles, cameraView, cancelEating, chat, chests,
     clearBedSpawn, dead, furnaces, haptic, hunger, inventory, inventoryOpen, isCrouching, isSprinting,
@@ -1746,6 +1746,7 @@ function trySleep(hit) {
     sleep.lookBefore = { yaw: look.yaw, pitch: look.pitch };
     sleep.lying.set(head.x + 0.5, hit.y + 0.62, head.z + 0.5);
     if (inventoryOpen) closeInventory(false);
+    else cancelCraftingTableCamera({ snapToHome: false });
     cancelEating();
     resetInputFlags();
     audio.play('place-wool', { gainScale: 0.5, rate: 0.9 });

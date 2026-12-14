@@ -100,3 +100,109 @@
 #creative-catalog { margin: 4px 0 8px; }
 #creative-search { box-sizing: border-box; width: 100%; margin-bottom: 5px; padding: 5px; background: #333; color: #fff; border: 2px solid #777; }
 #creative-items { display: grid; grid-template-columns: repeat(9, var(--inv-slot-size)); gap: var(--inv-gap); max-height: calc(var(--inv-slot-size) * 3.3); overflow-y: auto; }
+
+/* -------------------------------------------------------------------------- */
+/* Modo compacto da Mesa de Trabalho (câmera sobre o ombro)                  */
+/* -------------------------------------------------------------------------- */
+body.crafting-table-compact-mode #inventory {
+    background: linear-gradient(90deg, rgba(0,0,0,0.0) 0%, rgba(0,0,0,0.06) 45%, rgba(0,0,0,0.38) 100%);
+    justify-content: flex-end;
+    align-items: flex-start;
+    padding: 14px 16px 14px 12px;
+}
+body.crafting-table-compact-mode #inv-panel {
+    --inv-slot-size: clamp(24px, calc((40vw - 64px) / 9), 38px);
+    --inv-gap: 3px;
+    width: min(430px, 42vw);
+    max-width: min(430px, calc(100vw - 24px));
+    padding: 10px 10px 8px;
+    max-height: calc(100dvh - 28px);
+    overflow-y: auto;
+    background: rgba(34, 34, 34, 0.94);
+    border-color: #141414;
+    outline-color: #6a6a6a;
+}
+body.crafting-table-compact-mode .inv-titlebar {
+    margin-bottom: 6px;
+    min-height: 34px;
+    gap: 8px;
+}
+body.crafting-table-compact-mode .inv-title {
+    font-size: 12px;
+}
+body.crafting-table-compact-mode .craft-row {
+    justify-content: flex-start;
+    gap: 10px;
+    margin-bottom: 8px;
+    flex-wrap: nowrap;
+}
+body.crafting-table-compact-mode .craft-arrow {
+    font-size: 18px;
+}
+body.crafting-table-compact-mode #inv-player,
+body.crafting-table-compact-mode #inv-armor {
+    display: none !important;
+}
+body.crafting-table-compact-mode .inv-sep {
+    height: 8px;
+}
+body.crafting-table-compact-mode .recipe-book {
+    max-width: 100%;
+}
+body.crafting-table-compact-mode .recipe-book-list {
+    max-height: min(24vh, 200px);
+}
+body.crafting-table-compact-mode #inv-touch-held {
+    top: 34px;
+}
+body.crafting-table-compact-mode .recipe-book-toggle {
+    padding: 4px 8px;
+    font-size: 10px;
+}
+
+/* Mobile / telas menores: painel fica embaixo, deixando a bancada visível acima. */
+@media (max-width: 900px) {
+    body.crafting-table-compact-mode #inventory {
+        justify-content: center;
+        align-items: flex-end;
+        padding: 8px;
+        background: linear-gradient(180deg, rgba(0,0,0,0.0) 0%, rgba(0,0,0,0.05) 35%, rgba(0,0,0,0.40) 100%);
+    }
+    body.crafting-table-compact-mode #inv-panel {
+        --inv-slot-size: clamp(24px, calc((100vw - 72px) / 9), 40px);
+        width: min(560px, calc(100vw - 16px));
+        max-width: calc(100vw - 16px);
+        max-height: min(56dvh, 440px);
+    }
+}
+@media (max-width: 560px) {
+    body.crafting-table-compact-mode #inv-panel {
+        --inv-slot-size: clamp(22px, calc((100vw - 52px) / 9), 34px);
+        width: calc(100vw - 12px);
+        max-width: calc(100vw - 12px);
+        padding: 8px;
+    }
+    body.crafting-table-compact-mode .craft-row {
+        gap: 8px;
+    }
+}
+
+/* Livro de receitas em modo compacto: popover fixo no lado direito (não cobre a bancada). */
+body.crafting-table-compact-mode #inv-recipes {
+    position: fixed;
+    top: 56px;
+    right: 10px;
+    left: auto;
+    bottom: auto;
+    max-height: min(50vh, 420px);
+    width: min(300px, 34vw);
+    z-index: 30;
+}
+@media (max-width: 700px) {
+    body.crafting-table-compact-mode #inv-recipes {
+        right: 8px;
+        top: 8px;
+        width: min(58vw, 320px);
+        max-height: 42vh;
+    }
+}

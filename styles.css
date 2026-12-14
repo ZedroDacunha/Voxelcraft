@@ -45,6 +45,7 @@
     body.is-paused #hud-bottom, body.is-paused #crosshair { display: none; }
     /* Na vista frontal, as ações continuam na direção do personagem, não da câmera. */
     body.camera-front #crosshair { display: none; }
+    body.crafting-table-open #crosshair { display: none; }
     /* Menu de pausa: um cartão no padrão de botões clássico do jogo (sem raio,
        borda 2px) em vez do texto solto que existia antes. */
     .pause-card {
