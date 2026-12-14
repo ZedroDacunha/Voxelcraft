@@ -172,259 +172,216 @@ function cobblePixel(x, y, variant) {
 // ---------------------------------------------------------------------------
 // Bancada de carpinteiro (CRAFTING_TABLE).
 //
-// A paleta parte das **tábuas do jogo** (§14 do GUIA-DE-ARTE: veio `#7b5b33`,
-// sombra `#977443`, claro `#caa66a`) e desce para a madeira envelhecida de uma
-// bancada: mais escura que a tábua crua, porque a bancada é madeira tratada e
-// usada, não uma pilha de tábuas novas. Nenhum tom é cor pura — nem preto nem
-// branco (§13.2).
+// A arte da bancada agora é pixel-art autoral (32×32 por face), mantida como
+// paleta + mapa de índices para ficar fiel ao desenho e leve no código. A
+// decodificação é determinística e segue o mesmo contrato dos outros tiles:
+// a função devolve [r, g, b] por coordenada.
 // ---------------------------------------------------------------------------
 export const CRAFT_PALETTE = Object.freeze({
-    // Estrutura
-    escuro: [58, 39, 23],        // sombra de junção, marrom-madeira (nunca #000)
-    sombra: [86, 60, 36],
-    estrutura: [112, 79, 46],    // travessa, perna
+    // Estrutura / moldura
+    escuro: [61, 44, 28],
+    sombra: [83, 57, 31],
+    estrutura: [90, 61, 35],
     // Tampo e painéis
-    madeira: [154, 111, 65],
-    madeiraClara: [181, 138, 88],
-    madeiraTopo: [196, 152, 99], // tampo, o mais iluminado do bloco
-    // Realces e ferragem
-    chanfro: [214, 173, 118],    // micro-chanfro iluminado (topo-esquerda)
-    metal: [166, 176, 174],      // aço controlado, sem brilho especular
-    metalEscuro: [104, 116, 118],
-    couro: [92, 62, 41],         // faixa de couro que prende as ferramentas
-    couroClaro: [124, 88, 59],
+    madeira: [161, 113, 63],
+    madeiraClara: [180, 130, 74],
+    madeiraTopo: [192, 145, 86],
+    // Realces e detalhes
+    chanfro: [146, 112, 74],
+    metal: [194, 207, 198],
+    metalEscuro: [140, 156, 155],
+    couro: [89, 66, 35],
+    couroClaro: [149, 105, 59],
 });
 
-/** PRNG determinístico por coordenada, com o seed do material. */
-function craftNoise(x, y, seed) {
-    return hash2(x, y, seed);
-}
+const CRAFT_PIXEL_ART_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
-/**
- * Fibra de madeira: ondulação longitudinal + grão fino.
- *
- * A direção natural da madeira (§13.3) é o **veio longitudinal**. Aqui ele é
- * levemente ondulado (`sin`) para não sair um veio reto artificial, e o grão
- * fino vem de um segundo hash em escala menor. Devolve um deslocamento em
- * unidades de tom, pronto para somar no canal.
- */
-function craftGrain(x, y, seed, horizontal = true) {
-    const aoLongo = horizontal ? x : y;
-    const atraves = horizontal ? y : x;
-    const onda = Math.sin((aoLongo * 0.42 + atraves * 0.55) + seed * 0.7) * 2.2;
-    const fino = (craftNoise(aoLongo, atraves, seed) - 0.5) * 5;
-    const veio = (craftNoise(Math.floor(aoLongo / 6), atraves, seed + 977) - 0.5) * 4;
-    return onda + fino + veio;
-}
-
-/** Cor da paleta com grão aplicado e canais presos na faixa segura. */
-function craftTint(base, grain, extra = 0) {
-    return [
-        Math.max(1, Math.min(254, Math.round(base[0] + grain + extra))),
-        Math.max(1, Math.min(254, Math.round(base[1] + grain * 0.86 + extra))),
-        Math.max(1, Math.min(254, Math.round(base[2] + grain * 0.64 + extra))),
-    ];
-}
-
-/**
- * Face superior: tampo de bancada com moldura e grade 3×3 entalhada.
- *
- * Estrutura, de fora para dentro:
- *  - moldura perimetral de madeira maciça (4 px), com **micro-chanfro
- *    iluminado** no topo-esquerda e sombra de junção no resto;
- *  - canal de encaixe (1 px) entre moldura e miolo;
- *  - miolo 3×3: nove quadrantes, cada um com tonalidade e orientação de veio
- *    próprias (tampo marchetado) e uma marca discreta de uso no centro;
- *  - sulcos entalhados (2 px) separando os quadrantes, com fundo escuro e
- *    realce de borda, para ler como rebaixo e não como traço.
- */
-function craftingTopPixel(x, y, seed) {
-    const P = CRAFT_PALETTE;
-    const borda = x < 3 || x > 28 || y < 3 || y > 28;
-    if (borda) {
-        // Chanfro iluminado só nas duas arestas externas de topo e esquerda.
-        const chanfro = (x === 0 || y === 0) && !(x === 0 && y === 0);
-        const interna = x === 2 || x === 28 || y === 2 || y === 28;
-        const g = craftGrain(x, y, seed + 11);
-        if (chanfro) return craftTint(P.chanfro, g * 0.7);
-        if (interna) return craftTint(P.estrutura, g * 0.8);
-        return craftTint(P.sombra, g);
+function decodePixelArt(palette, rows) {
+    const indexByCode = new Uint8Array(128);
+    for (let i = 0; i < CRAFT_PIXEL_ART_ALPHABET.length; i++) {
+        indexByCode[CRAFT_PIXEL_ART_ALPHABET.charCodeAt(i)] = i;
     }
-    // Canal de encaixe entre a moldura e o miolo.
-    if (x === 3 || x === 28 || y === 3 || y === 28) {
-        return craftTint(P.escuro, craftGrain(x, y, seed + 23) * 0.5);
-    }
-
-    // Miolo útil: 4..27 = 24 px. Nove quadrantes de **8 px exatos** (3 colunas
-    // de 8 = 24), com o sulco ocupando a última coluna/linha de cada quadrante.
-    // A versão anterior dividia em 8/9/11 px e `dentroX` chegava a 8, então a
-    // coluna central perdia a marca de uso e ganhava a tonalidade errada.
-    const mx = x - 4, my = y - 4;
-    const col = Math.floor(mx / 8), row = Math.floor(my / 8);
-    const dentroX = mx - col * 8, dentroY = my - row * 8;
-    // Sulco entalhado: a última coluna/linha de cada quadrante é o rebaixo,
-    // com realce de um lado (luz do canto) para ler como entalhe e não traço.
-    const sulcoX = dentroX === 7;
-    const sulcoY = dentroY === 7;
-    if (sulcoX || sulcoY) {
-        // O realce fica no primeiro pixel depois do sulco (lado iluminado).
-        const realce = (dentroX === 0 && sulcoY) || (dentroY === 0 && sulcoX);
-        const g = craftGrain(x, y, seed + 31) * 0.6;
-        return realce ? craftTint(P.estrutura, g) : craftTint(P.escuro, g);
-    }
-
-    // Cada quadrante tem sua tábua: tonalidade e orientação de veio próprias,
-    // como um tampo marchetado de verdade (nunca os nove iguais).
-    const q = row * 3 + col;
-    const tons = [P.madeiraTopo, P.madeira, P.madeiraClara, P.madeira,
-        P.madeiraTopo, P.madeiraClara, P.madeiraClara, P.madeira, P.madeiraTopo];
-    const base = tons[q];
-    // Metade dos quadrantes tem o veio na horizontal, metade na vertical — o
-    // olho lê peças encaixadas, não uma chapa só.
-    const horizontal = (q % 2 === 0);
-    const g = craftGrain(x, y, seed + q * 131, horizontal);
-    // Marca discreta de uso: **cada quadrante tem a sua**, com posição,
-    // comprimento e orientação próprios. Marcar os nove no mesmo ponto vira o
-    // mesmo risco repetido nove vezes — lê como numeração, não como desgaste.
-    const sementeQ = seed + q * 197;
-    const riscoX = 1 + Math.floor(craftNoise(q, 1, sementeQ) * 5);
-    const riscoY = 1 + Math.floor(craftNoise(q, 2, sementeQ) * 5);
-    const comprimento = 1 + Math.floor(craftNoise(q, 3, sementeQ) * 2);
-    const vertical = craftNoise(q, 4, sementeQ) > 0.5;
-    const noRisco = vertical
-        ? (dentroX === riscoX && dentroY >= riscoY && dentroY <= riscoY + comprimento)
-        : (dentroY === riscoY && dentroX >= riscoX && dentroX <= riscoX + comprimento);
-    if (noRisco) return craftTint(P.sombra, g * 0.6);
-    // Micro-chanfro no topo-esquerda de cada quadrante.
-    if (dentroX === 0 && dentroY === 0) return craftTint(P.chanfro, g * 0.6);
-    if (dentroX === 0 || dentroY === 0) return craftTint(P.madeiraClara, g * 0.8);
-    return craftTint(base, g);
-}
-
-/**
- * Face frontal: bancada de marcenaria com travessa, pernas com cavilhas e as
- * ferramentas autorais presas numa faixa de couro.
- *
- * A silhueta é do Voxelcraft: serrote de mão curto e um formão com cabo de
- * tábua, presos por uma faixa de couro horizontal — nada da grade de
- * ferramentas do ícone comercial clássico (§12, originalidade).
- */
-function craftingSidePixel(x, y, seed) {
-    const P = CRAFT_PALETTE;
-    // Estrutura: pernas nos cantos, travessa superior reforçada.
-    const perna = x < 3 || x > 28;
-    const travessa = y < 5;
-    if (travessa) {
-        const g = craftGrain(x, y, seed + 41, true);
-        if (y === 0) return craftTint(P.chanfro, g * 0.7);
-        if (y === 4) return craftTint(P.estrutura, g * 0.8);
-        return craftTint(P.madeira, g);
-    }
-    if (perna) {
-        const g = craftGrain(x, y, seed + 53, false);
-        // Cavilha de madeira a cada 8 px na perna: o encaixe aparece.
-        if ((y - 6) % 8 === 0 && (x === 1 || x === 30)) return craftTint(P.escuro, g * 0.4);
-        if (x === 0) return craftTint(P.chanfro, g * 0.6);
-        if (x === 2 || x === 29) return craftTint(P.estrutura, g * 0.7);
-        return craftTint(P.sombra, g);
-    }
-    // Painel interno: tábuas unidas na vertical.
-    const g = craftGrain(x, y, seed + 67, false);
-    const junta = (x - 3) % 9 === 0;
-    if (junta) return craftTint(P.sombra, g * 0.6);
-
-    // Faixa de couro prendendo as ferramentas (y 20..23).
-    if (y >= 20 && y <= 23) {
-        const cg = craftGrain(x, y, seed + 79, true);
-        if (y === 20) return craftTint(P.couroClaro, cg * 0.5);
-        if (y === 23) return craftTint(P.escuro, cg * 0.4);
-        // Rebite de metal da faixa.
-        if ((x - 6) % 8 === 0 && y === 21) return craftTint(P.metal, cg * 0.5);
-        return craftTint(P.couro, cg);
-    }
-
-    // --- Serrote de mão (esquerda): cabo alto + lâmina horizontal dentada ---
-    // Silhueta autoral: cabo curto de tábua em pé e a lâmina saindo para a
-    // direita, com dentes embaixo. Não é a serra de arco dos ícones clássicos.
-    if (y >= 9 && y <= 11 && x >= 7 && x <= 16) {
-        const sg = craftGrain(x, y, seed + 83, true);
-        if (y === 9) return craftTint(P.metal, sg * 0.6);       // fio claro
-        if (y === 11) return craftTint(P.metalEscuro, sg * 0.5); // dorso/sombra
-        return craftTint(P.metal, sg * 0.4);
-    }
-    // Dentes da lâmina, um pixel a cada dois.
-    if (y === 12 && x >= 8 && x <= 16 && (x % 2 === 0)) {
-        return craftTint(P.metalEscuro, craftGrain(x, y, seed + 84) * 0.4);
-    }
-    // Cabo do serrote: bloco de tábua com contorno escuro.
-    if (x >= 5 && x <= 8 && y >= 8 && y <= 14) {
-        const cg = craftGrain(x, y, seed + 89, false);
-        if (x === 5 || x === 8 || y === 8 || y === 14) return craftTint(P.escuro, cg * 0.5);
-        if (x === 6) return craftTint(P.madeiraClara, cg * 0.6);
-        return craftTint(P.madeira, cg);
-    }
-
-    // --- Formão (direita): cabo de tábua, virola escura, lâmina larga ---
-    if (x >= 21 && x <= 25 && y >= 8 && y <= 19) {
-        const fg = craftGrain(x, y, seed + 97, false);
-        if (y <= 14) {
-            // Cabo: contorno escuro + tábua com veio vertical.
-            if (x === 21 || x === 25 || y === 8) return craftTint(P.escuro, fg * 0.5);
-            if (x === 22) return craftTint(P.madeiraClara, fg * 0.6);
-            return craftTint(P.madeira, fg);
+    const decoded = rows.map((row) => {
+        const out = new Array(row.length);
+        for (let i = 0; i < row.length; i++) {
+            const color = palette[indexByCode[row.charCodeAt(i)]];
+            out[i] = color;
         }
-        if (y === 15) return craftTint(P.escuro, fg * 0.4);       // virola
-        // Lâmina: aço com fio iluminado à esquerda.
-        if (x === 21 || x === 25) return craftTint(P.metalEscuro, fg * 0.4);
-        if (x === 22) return craftTint(P.metal, fg * 0.30);
-        return craftTint(P.metalEscuro, fg * 0.30);
-    }
-
-    // --- Malhete (centro): cabeça de madeira larga sobre cabo curto ---
-    if (x >= 15 && x <= 20 && y >= 13 && y <= 17) {
-        const mg = craftGrain(x, y, seed + 101, true);
-        if (y === 13) return craftTint(P.madeiraClara, mg * 0.6);
-        if (y === 17 || x === 15 || x === 20) return craftTint(P.escuro, mg * 0.5);
-        return craftTint(P.madeira, mg);
-    }
-    if (x >= 17 && x <= 18 && y >= 8 && y <= 12) {
-        const mg = craftGrain(x, y, seed + 103, false);
-        if (x === 17) return craftTint(P.madeiraClara, mg * 0.6);
-        return craftTint(P.madeira, mg);
-    }
-    return craftTint(P.madeira, g);
+        return out;
+    });
+    return (x, y) => {
+        const cy = y < 0 ? 0 : (y > 31 ? 31 : y | 0);
+        const cx = x < 0 ? 0 : (x > 31 ? 31 : x | 0);
+        return decoded[cy][cx];
+    };
 }
 
-/**
- * Face inferior: encaixe das tábuas e travessas de sustentação.
- *
- * Antes esta face era literalmente o tile `PLANKS`: vista de baixo, a bancada
- * virava um bloco de tábuas comuns. Agora mostra a estrutura — duas travessas
- * cruzadas, cavilhas nos cruzamentos e o painel de tábuas entre elas.
- */
-function craftingBottomPixel(x, y, seed) {
-    const P = CRAFT_PALETTE;
-    const borda = x < 2 || x > 29 || y < 2 || y > 29;
-    if (borda) {
-        const g = craftGrain(x, y, seed + 107, true);
-        if (x === 2 || x === 29 || y === 2 || y === 29) return craftTint(P.estrutura, g * 0.7);
-        return craftTint(P.sombra, g);
-    }
-    // Travessas estruturais: uma horizontal, uma vertical, cruzando no centro.
-    const travessaH = y >= 14 && y <= 17;
-    const travessaV = x >= 14 && x <= 17;
-    if (travessaH || travessaV) {
-        const g = craftGrain(x, y, seed + 109, travessaH);
-        // Cavilha no cruzamento.
-        if (travessaH && travessaV) return craftTint(P.escuro, g * 0.4);
-        if (y === 14 || x === 14) return craftTint(P.chanfro, g * 0.5);
-        return craftTint(P.estrutura, g);
-    }
-    // Painel de tábuas entre as travessas.
-    const g = craftGrain(x, y, seed + 113, false);
-    const junta = (x - 2) % 7 === 0;
-    if (junta) return craftTint(P.sombra, g * 0.5);
-    return craftTint(P.madeira, g * 0.9);
+const CRAFT_TOP_ART = decodePixelArt(
+    [[61,44,28],[83,57,31],[192,145,86],[180,130,74],[146,112,74],[59,45,32],[170,119,66],[161,113,63],[108,72,39],[48,36,25],[142,96,52],[128,86,47],[90,61,35],[117,80,46],[87,75,58],[106,86,61]],
+    [
+        'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB',
+        'ACCCCCCCCCCCCCCCCCCCCCCCCCCCCCCB',
+        'ADEFGDDDDGGGGHHHHHHHHHHDDDDEFDIB',
+        'ADFJFKKKHHHHHLLLLLLLLLLHHHHFJFIB',
+        'ADLHMBBBBBBBBBBBBBBBBBBBBBBBDDIB',
+        'ADLHMBBBBBBBBBBBBBBBBBBBBBBBDDIB',
+        'ADLHMBKKKKKKBKKKKKKBKKKKKKBBKDIB',
+        'ADLHMBKHHHLLBKHDHLHBKHHHHHBBKDIB',
+        'ADLHMBKLNKHKBKHDNLHBKDDDNDBBKDIB',
+        'ADLHMBKGGGHDBKHDGLHBKHHHHHBBKDIB',
+        'ADLHMBKDDDDHBKHDGLHBKLLLLLBBKDIB',
+        'ADLHMBKHGGGGBKHDGLHBKGGGGGBBKDIB',
+        'ADLNMBBBBBBBBBBBBBBBBBBBBBBBKDIB',
+        'ADKLMBKNDDDDBKHDHKLBKDDDDHBBHDIB',
+        'ADKLMBKGGGGGBKHDHHHBKHHHHHBBDHIB',
+        'ADKLMBKLLNLLBKHDGNHBKLNKLLBBDHIB',
+        'ADKLMBKLLNLLBKHDGNHBKLNKLLBBDHIB',
+        'ADKLMBKHHHHHBKHDGHLBKKHHHHBBDHIB',
+        'ADKLMBKDDDDDBKHGGGGBKDDDDDBBDHIB',
+        'ADKLMBBBBBBBBBBBBBBBBBBBBBBBDKIB',
+        'ADKLMBKKKKKKBKKKKKKBKKKKKKBBDLIB',
+        'ADKLMBKDHHGGBKHDGLHBKLLLLLBBDLIB',
+        'ADKLMBKHHHHHBKHDGLHBKDDDDDBBGLIB',
+        'ADHLMBKNLLLLBKHDGHLBKGGGGGBBGLIB',
+        'ADHLMBKHGGGGBKHDDHLBKLGGGGBBGLIB',
+        'ADHLMBBBBBBBBBBBBBBBBBBBBBBBGHIB',
+        'ADEFDDDDDDDDDDDDDDDDDDDDDDDEFDIB',
+        'ADEFDDDDDDDDDDDDDDDDDDDDDDDEFDIB',
+        'ADFJFHHHHHHHHHHHHHHHHHHHHHKFJFIB',
+        'ADLFLDDDDDDDDDDDDDHHKKKDDDDLFLIB',
+        'AHBBBBBBBBBBBBBBBBBBBBBBBBBBBBHB',
+        'OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOP',
+    ]
+);
+
+const CRAFT_FRONT_ART = decodePixelArt(
+    [[61,44,28],[54,47,29],[192,150,88],[83,57,31],[51,44,26],[43,39,26],[61,70,38],[138,156,79],[39,34,20],[131,94,51],[171,125,69],[163,119,66],[149,118,76],[66,55,36],[112,80,43],[123,141,72],[88,101,53],[23,24,16],[42,36,21],[145,103,55],[121,88,50],[56,46,30],[47,40,23],[30,28,17],[95,70,39],[181,135,76],[28,27,16],[86,64,36],[89,66,35],[63,43,28],[112,81,45],[56,65,62],[194,145,84],[194,207,198],[140,156,155],[89,104,105],[174,126,72],[227,232,215],[160,119,69],[143,103,57],[192,136,74],[113,69,40],[162,107,58],[149,105,59]],
+    [
+        'ABBBBBCCCCCCCCCCCCCCCCCCCCCCCCCD',
+        'AEFGHIJJJKKKKLLLLLLLLJJJJJJMNJOD',
+        'AEPQRSTTTTUULJJJJJJJJTTLLLLNVNOD',
+        'AEWRXXYYYYYYYYYYYYYYYYYYYYYYNZOD',
+        'AEWEXabbbbbbbbbbbbbbbbbbbbbcJLOD',
+        'AZLZYddddefffffffffffffffffcJLOD',
+        'AZLZYdggddfhhhhhhhhhhhhiiijcJLOD',
+        'AZLZYdkebdjhlhhhhhlhhhhhlhhcJLOD',
+        'AZLZYdkebdiiiiiiiiiiiiiiiiicJLOD',
+        'AZLZYdkebdjiiiijiiiijiiiijicJLOD',
+        'AZTZYdkkddfffffffffffffffffcJLOD',
+        'AZTZYddddmfjfmfjfmfjfmfjfnfcJLOD',
+        'AZTZYddddmfjfmfjfmfjfmfjfnfcJLOD',
+        'AZTLYennnnmmmmmmmeeeeeeeeeJcJLOD',
+        'AZTLYehhhhhddddddddddddfifJcJLOD',
+        'AZTLYehniofoooooooooooofifJcJLOD',
+        'AZZLYehefifpppdppdppdppfhfJcTLOD',
+        'AZZLYehmmqfqqqqqqpqqqqqfifJcTJOD',
+        'AZZTYehffffddddddddddddfifJcTJOD',
+        'AZZUYeeeeemeeeeemeeeeeeeeeJcTJOD',
+        'AZZUYeeeeemeeeeemeeeeeeeeeJcTJOD',
+        'AZZUYemmdddddnfiffffffffnnJcTJOD',
+        'AZZLYengkkkkgkfiiiiiliiileJcTJOD',
+        'AZZLYemrrrrrrrfijjjjjjjjfmJcTJOD',
+        'AZZLYenndddddefiffffffffnnJcTJOD',
+        'AZZZYebeeeeebbbbbbbbbbbbbbecTJOD',
+        'AZMNJZZZZZZZZZZZZZZZZZZZZZZMNJOD',
+        'AZNVNKKKLLLLLLLLLLLLLLLLLLZNVNOD',
+        'AZNVNKKKLLLLLLLLLLLLLLLLLLZNVNOD',
+        'AZZNZLLLJJJJJJJJJJJJTTTJJJLZNZOD',
+        'ATccccccccccccccccccccccccccccLD',
+        'DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD',
+    ]
+);
+
+const CRAFT_SIDE_ART = decodePixelArt(
+    [[61,44,28],[83,57,31],[192,145,86],[180,130,74],[146,112,74],[59,45,32],[161,113,63],[170,119,66],[128,86,47],[142,96,52],[108,72,39],[48,36,25],[117,80,46],[90,61,35],[87,75,58],[106,86,61]],
+    [
+        'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB',
+        'ACCCCCCCCCCCCCCCCCCCCCCCCCCCCCCB',
+        'ADEFGGGGGHHHHIIIIIIIIIIIIGGEFJKB',
+        'ADFLFDDDDDDDDGGGGGGGGGGGGDDFLFKB',
+        'ADDMNMGDGNHIGDNIJDGNIGJDNDGBJGKB',
+        'ADDMNMGDGNHIGDNIJDGNIGJDNDGBJGKB',
+        'ADDDNIGDGNHIGDNIJDGNIGDEFHGBIGKB',
+        'ADGDNGGDGNHIGDNIJDGNIGDFLFGBIGKB',
+        'ADDDNGDDGNHIGDNIJDGNIGDHFBDBIGKB',
+        'ADDDNGMGINHIGDNIMDGNIDGIBMDBIGKB',
+        'ADDDNGJGINHIGDNIJDGNDGJBNJDBIGKB',
+        'ADDGNHDGINGIGDNGJDGDGJBGNGDBIGKB',
+        'ADDGNHDGINDJIGNHDDDGJBDGNGDBIGKB',
+        'ADJJNGGFLFGGGGHEFGIBIIIFLFIBIGKB',
+        'ADJJNBBBFBBBBBBFLFBBBBBBFBBBIGKB',
+        'ADJJNHDGINDJMGDHFBINIHMGNGDBIGKB',
+        'ADJJNHDGINDJMGDHFBINIHMGNGDBIGKB',
+        'ADDGNHDGINDJJDHIBJINIHJDNGDBIGKB',
+        'ADHGNHDGGNDJDHIBDJINMIJDNGDBIGKB',
+        'ADHINGJDGNDDIIBDGGINMIJDNGDBGIKB',
+        'ADHINIJDGNDIGBNDHIGNGIJDNGDBGIKB',
+        'ADHINIJDGDIJBGNDHIGNGIJDNGDBGIKB',
+        'ADHGNIJFLFBGIHNDHIGNGIJDNDHBGIKB',
+        'ADDGNIDIFBHIGDNDHGINGIGGNDGBGIKB',
+        'ADDGNIIGBNHIGDNDDGINGGGGNDGBGIKB',
+        'ADDGNIJBGNGIGDNGDGINGGJGNDGBGIKB',
+        'ADEFIDDDDDDDDDDDDDDDDDDDDDDEFHKB',
+        'ADEFIDDDDDDDDDDDDDDDDDDDDDDEFHKB',
+        'ADFLFDDDDDDDDDGGGGGJJJJJJJJFLFKB',
+        'ADDFDGGGGGGGGGIIIIIIJJJIIIIGFGKB',
+        'AGBBBBBBBBBBBBBBBBBBBBBBBBBBBBIB',
+        'OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOP',
+    ]
+);
+
+const CRAFT_BOTTOM_ART = decodePixelArt(
+    [[61,44,28],[161,113,63],[83,57,31],[128,86,47],[146,112,74],[59,45,32],[108,72,39],[48,36,25],[90,61,35],[142,96,52],[117,80,46]],
+    [
+        'ABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBC',
+        'ADEFBBBBBDDDDBBDDDDDDDDBBBBEFDGC',
+        'ADFHFDDDDDDDGGBBBBBBBBBBDDDFHFGC',
+        'ADDFIIIIIIIIIIIIIIIIIIIIIIIIFDGC',
+        'ADDFIIIIIIIIIIIIIIIIIIIIIIIIFDGC',
+        'ADDDIDBDDCDDBGCGBDDCDDBDCBDCGBGC',
+        'ADDDIDBDDCDDBBCGBDDCDDBDCBDCGBGC',
+        'ADDDDDDDDDDDDDDDDDDDDDDDDDDDBBGC',
+        'ADDDIBBEFBBBBBBEFBBBBBDEFDDCBDGC',
+        'ADGDICCCFCCCCCCCFCCCCCCCFCCCBDGC',
+        'ADGDIGBDDCGDDBCGBDDCDGBDCBGCBDGC',
+        'ADGDIGBDDCGDDBCDBDDCDDBDCBGCBDGC',
+        'ADGDIGBDDCGDDBCDBDDCDDBDCBGCBDGC',
+        'ADJDIGBDDCGDDBCDBBDCBDBDCBGCBDGC',
+        'ADJDIGBDDCGDKBCDBBDCDDKDCBDCBDGC',
+        'ADJDIGBDDCGDCBCBBBDCDDCDCBBCBDGC',
+        'ADJDIGBDDCGDDBCBDDDCDGKDCBBCBBGC',
+        'ADDGIGBDDCGDDBCBDDDCDGKDCDBCDBGC',
+        'ADDGIDBBDCDDDBCBGDDCDGBDCBBCGBGC',
+        'ADDGIDBBDCDDBBCBGDDCDGBDCBGCGDGC',
+        'ADDGIDBBDCDDBBCBGDDCDGBDCBGCGDGC',
+        'ADDGIDKBDCDDBBCBKDDCDGBDCKGCGDGC',
+        'ADDGDDDDDDDDDDDDDDDDDDDDDDDDGDGC',
+        'ADDGIDDEFDDDDDDEFDBBBBBEFDDCGDGC',
+        'ADDGIDDFHFDDDDDFHFDDDDDFHFDCDDGC',
+        'ADDGICCCFCCCCCCCFCCCCCCCFCCCDDGC',
+        'ADDGIDBBDCDGBDCDBBDCDGBBCBDCDDGC',
+        'ADFHFDDDDDDDDDDDDDDDDDDDDDDFHFGC',
+        'ADFHFDDDDDDDDDDDDDDDDDDDDDDFHFGC',
+        'ADDFDDDDDDDDDDDDBBBBJJJBBBBDFDGC',
+        'AGCCCCCCCCCCCCCCCCCCCCCCCCCCCCDC',
+        'CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC',
+    ]
+);
+
+function craftingTopPixel(x, y) {
+    return CRAFT_TOP_ART(x, y);
+}
+
+function craftingSidePixel(x, y) {
+    return CRAFT_SIDE_ART(x, y);
+}
+
+function craftingFrontPixel(x, y) {
+    return CRAFT_FRONT_ART(x, y);
+}
+
+function craftingBottomPixel(x, y) {
+    return CRAFT_BOTTOM_ART(x, y);
 }
 
 export function createTilePixelSource() {
@@ -493,11 +450,13 @@ export function createTilePixelSource() {
                 return base.map(channel => channel + variation + j(2));
             }
             case TILE.CRAFT_TOP:
-                return craftingTopPixel(x, y, 8091);
+                return craftingTopPixel(x, y);
             case TILE.CRAFT_SIDE:
-                return craftingSidePixel(x, y, 8713);
+                return craftingSidePixel(x, y);
+            case TILE.CRAFT_FRONT:
+                return craftingFrontPixel(x, y);
             case TILE.CRAFT_BOTTOM:
-                return craftingBottomPixel(x, y, 9341);
+                return craftingBottomPixel(x, y);
             case TILE.FURNACE_FRONT:
             case TILE.FURNACE_FRONT_ON: {
                 const lit = tile === TILE.FURNACE_FRONT_ON;
