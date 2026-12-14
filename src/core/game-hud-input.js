@@ -107,6 +107,7 @@ function openCraftingTableCamera(stationData) {
     const fromPose=currentCraftingTablePose(), homePose=currentFirstPersonPose();
     const target=computeCraftingCameraTarget({tableX,tableY,tableZ,playerX:player.pos.x,playerY:player.pos.y,playerZ:player.pos.z,playerEye:player.eye,playerYaw:look.yaw,isSolidAt:isSolidBlockForCraftingCamera});
     const tableStation={x:tableX,y:tableY,z:tableZ};
+    craftingCamera.cameraMode = target.mode;
     craftingCamera.open({table:tableStation,fromPose,homePose,toPose:createPose({x:target.position.x,y:target.position.y,z:target.position.z,yaw:target.yaw,pitch:target.pitch})});
     camera.updateMatrixWorld();
     craftingTableOpen=craftingCamera.isCraftingViewActive();
@@ -1731,7 +1732,8 @@ function updateDebug(rawDt) {
     const frameSample = debugFrameSamples.summary();
     const meshStats=world.meshQueue?.stats;
     const meshText=meshStats?`Mesher workers: ${meshStats.busy}/${meshStats.workers} ocupados | HIGH ${meshStats.high} (+${meshStats.highReady} prontas) | NORMAL ${meshStats.normal} (+${meshStats.normalReady} prontas) | obsoletas ${meshStats.stale} | média ${meshStats.averageMs.toFixed(1)} ms`:'Mesher síncrono';
-    const craftingMode = getCraftingCamera().mode || 'idle';
+    const craftingCamState = getCraftingCamera();
+    const craftingMode = craftingCamState.cameraMode || craftingCamState.mode || 'idle';
     const sampleText = frameSample ? `${frameSample.frames} quadros / ${frameSample.seconds.toFixed(1)} s | FPS médio ${frameSample.fps.toFixed(1)} | p95 ${frameSample.p95.toFixed(1)} ms | >50 ms: ${frameSample.slow}` : 'aguardando quadros';
     // Linha do coordenador: núcleos, workers ativos/alvo, modo de vazão e
     // quantos jobs NORMAL foram adiados. Compacta para caber no F3.
