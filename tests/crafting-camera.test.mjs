@@ -17,6 +17,25 @@ function approx(actual, expected, eps = 1e-6) {
     assert.ok(Math.abs(actual - expected) <= eps, `esperado ${expected}, recebeu ${actual}`);
 }
 
+test('câmera escolhe posição rebaixada sob teto de três blocos sem colapsar no olho', () => {
+    const target=computeCraftingCameraTarget({tableX:0,tableY:0,tableZ:0,playerX:0.5,playerY:0,playerZ:1.8,playerEye:1.62,playerYaw:0,isSolidAt:(x,y,z)=>y>=3});
+    assert.equal(target.mode,'right-low');
+    assert.ok(target.eyeDistance>=0.55);
+    assert.ok(target.position.y<3);
+});
+
+test('câmera procura ombro esquerdo ou vista frontal quando parede bloqueia o lado direito', () => {
+    const target=computeCraftingCameraTarget({tableX:0,tableY:0,tableZ:0,playerX:0.5,playerY:0,playerZ:1.8,playerEye:1.62,playerYaw:0,isSolidAt:(x,y,z)=>x>=1});
+    assert.match(target.mode,/left|front|fallback/);
+    assert.ok(target.eyeDistance>=0.55);
+});
+
+test('bancada junto à parede traseira mantém distância mínima da cabeça', () => {
+    const target=computeCraftingCameraTarget({tableX:0,tableY:0,tableZ:0,playerX:0.5,playerY:0,playerZ:1.8,playerEye:1.62,playerYaw:0,isSolidAt:(x,y,z)=>z>=2});
+    assert.ok(target.eyeDistance>=0.55);
+    assert.ok(Number.isFinite(target.position.x+target.position.y+target.position.z));
+});
+
 test('foco da bancada é o centro do tampo 3x3', () => {
     const focus = craftingTableFocus(10, 5, -3);
     assert.deepEqual(focus, { x: 10.5, y: 6.0, z: -2.5 });
