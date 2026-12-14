@@ -115,9 +115,9 @@ export function computeCraftingCameraTarget({ tableX, tableY, tableZ, playerX, p
     const fz = len < 0.0001 ? -Math.cos(playerYaw) : dz / len;
     const rx = -fz, rz = fx;
     const candidates = [
-        { mode: 'right-standard', back: 1.15, side: 0.68, height: 0.62 },
-        { mode: 'right-low', back: 1.05, side: 0.68, height: 0.25 },
-        { mode: 'left-standard', back: 1.15, side: -0.68, height: 0.62 },
+        { mode: 'right-standard', back: 0.85, side: 0.72, height: 0.45 },
+        { mode: 'right-low', back: 0.82, side: 0.72, height: 0.22 },
+        { mode: 'left-standard', back: 0.85, side: -0.72, height: 0.45 },
         { mode: 'left-low', back: 1.05, side: -0.68, height: 0.25 },
         { mode: 'front-diagonal', back: -0.38, side: 0.72, height: 0.88 },
     ];
