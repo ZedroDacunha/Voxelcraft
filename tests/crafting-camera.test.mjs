@@ -227,3 +227,108 @@ test('close usa a pose FPP original mesmo que o yaw atual tenha sido contaminado
     assert.equal(sawHome, true);
     assert.deepEqual(last, fromFpp);
 });
+
+test('continua ativo e aplica pose de ombro enquanto inventoryOpen === true e playing() === false', () => {
+    // Simula a condição real do bug: abrir bancada desabilita pointer lock.
+    // O controller é puro e não deve se auto-cancelar por estado externo do jogo.
+    const controller = createCraftingCameraController({ durationMs: 100 });
+    const fromFpp = createPose({ x: 0, y: 1.62, z: 0, yaw: 0.25, pitch: -0.1 });
+    const shoulder = createPose({ x: 1.4, y: 2.5, z: 1.1, yaw: 1.1, pitch: -0.8 });
+
+    let inventoryOpen = true;
+    let playing = false; // pointer lock liberado pelo unlock do inventário
+
+    controller.open({ table: { x: 5, y: 4, z: 5 }, fromPose: fromFpp, toPose: shoulder });
+    const early = controller.update(16);
+    assert.equal(inventoryOpen, true);
+    assert.equal(playing, false);
+    assert.equal(controller.isCraftingViewActive(), true);
+    assert.ok(early.x !== fromFpp.x || early.y !== fromFpp.y || early.z !== fromFpp.z, 'deve sair da 1a pessoa mesmo sem pointer lock');
+
+    let pose = early;
+    for (let i = 0; i < 20; i++) pose = controller.update(16);
+    assert.equal(controller.mode, 'active');
+    assert.equal(controller.isCraftingViewActive(), true);
+    assert.deepEqual(pose, shoulder);
+    assert.deepEqual(controller.update(16), shoulder);
+});
+
+test('close() inicia a volta da pose atual real da câmera, sem pular para ombro ao fechar', () => {
+    const controller = createCraftingCameraController({ durationMs: 100 });
+    const fromFpp = createPose({ x: 0, y: 1.62, z: 0, yaw: 0.25, pitch: -0.1 });
+    const shoulder = createPose({ x: 2.0, y: 3.0, z: 2.0, yaw: 1.2, pitch: -0.8 });
+
+    controller.open({ table: { x: 1, y: 1, z: 1 }, fromPose: fromFpp, toPose: shoulder });
+    for (let i = 0; i < 20; i++) controller.update(20);
+    assert.equal(controller.mode, 'active');
+    assert.deepEqual(controller.getPose(), shoulder);
+
+    // Bug original: a câmera real ficou na 1ª pessoa (render não aplicou a pose),
+    // mas o estado interno avançou até o ombro. close() deve partir da pose real.
+    const realCameraPoseNow = createPose(fromFpp);
+    controller.close({ fromPose: realCameraPoseNow, toPose: fromFpp });
+    const first = controller.update(10);
+    assert.equal(controller.mode, 'leaving');
+    assert.ok(Math.abs(first.x - fromFpp.x) < 0.3, `x pulou para ombro: ${first.x}`);
+    assert.ok(Math.abs(first.y - fromFpp.y) < 0.3, `y pulou para ombro: ${first.y}`);
+    assert.ok(Math.abs(first.z - fromFpp.z) < 0.3, `z pulou para ombro: ${first.z}`);
+    assert.ok(Math.abs(first.yaw - fromFpp.yaw) < 0.2, `yaw pulou: ${first.yaw}`);
+    assert.ok(Math.abs(first.pitch - fromFpp.pitch) < 0.2, `pitch pulou: ${first.pitch}`);
+
+    let last = first;
+    for (let i = 0; i < 20; i++) {
+        const p = controller.update(20);
+        if (p) last = p;
+    }
+    assert.equal(controller.mode, 'idle');
+    assert.deepEqual(last, fromFpp);
+});
+
+test('não altera look.yaw/pitch do player durante abertura, permanência e fechamento da bancada', () => {
+    const look = { yaw: 0.4, pitch: -0.2 };
+    const lookSnapshot = { ...look };
+    const fromFpp = createPose({ x: 0, y: 1.62, z: 0, yaw: look.yaw, pitch: look.pitch });
+    const shoulder = createPose({ x: 1.0, y: 2.4, z: 1.0, yaw: 1.2, pitch: -0.85 });
+    const controller = createCraftingCameraController({ durationMs: 100 });
+
+    controller.open({ table: { x: 0, y: 0, z: 0 }, fromPose: fromFpp, toPose: shoulder });
+    for (let i = 0; i < 10; i++) controller.update(16);
+    assert.deepEqual(look, lookSnapshot);
+
+    controller.close({ fromPose: fromFpp, toPose: fromFpp });
+    for (let i = 0; i < 20; i++) controller.update(16);
+    assert.deepEqual(look, lookSnapshot);
+});
+
+test('contrato de integração: render não cancela por !playing() e reaplica pose da bancada', async () => {
+    const fs = await import('node:fs');
+    const game = fs.readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    const hud = fs.readFileSync(new URL('../src/core/game-hud-input.js', import.meta.url), 'utf8');
+
+    // Não pode cancelar crafting cam só porque !playing() (pointer lock solto no inventário).
+    assert.doesNotMatch(
+        game,
+        /isCraftingViewActive\(\)\s*&&\s*\(!playing\(\)/,
+        'não pode cancelar crafting cam por !playing()'
+    );
+    // Deve cancelar apenas em saída real / pausa externa com inventário fechado.
+    assert.match(game, /pauseMenuShown\s*&&\s*!inventoryOpen/, 'cancelamento deve respeitar inventoryOpen');
+
+    // Reaplica a pose da bancada após atualizações de 1ª pessoa (física/sleep) antes do render.
+    assert.match(game, /applyCraftingCamPose\(craftingCamPose,\s*\{\s*allowIdle:\s*true\s*\}\);/);
+
+    // A aplicação da pose não pode escrever no look do player.
+    assert.match(game, /NÃO corrompe look\.yaw\/pitch do jogador/);
+    const fnMatch = game.match(/const applyCraftingCamPose[\s\S]*?\n    \};/);
+    assert.ok(fnMatch, 'applyCraftingCamPose deve existir');
+    assert.doesNotMatch(fnMatch[0], /look\.(yaw|pitch)\s*=/, 'applyCraftingCamPose não deve escrever look.yaw/pitch');
+    assert.doesNotMatch(fnMatch[0], /applyLook\(\)/, 'applyCraftingCamPose não deve chamar applyLook()');
+
+    // close deve sincronizar início com pose real da câmera.
+    assert.match(hud, /fromPose:\s*realCameraPose/);
+    assert.match(hud, /camera\.position\.x[\s\S]*camera\.rotation\.y/);
+
+    // openStation deve passar coords.
+    const actions = fs.readFileSync(new URL('../src/core/game-block-actions.js', import.meta.url), 'utf8');
+    assert.match(actions, /openInventory\(\{\s*type,\s*x:\s*hit\.x,\s*y:\s*hit\.y,\s*z:\s*hit\.z\s*\}\)/);
+});

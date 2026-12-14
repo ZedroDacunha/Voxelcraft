@@ -237,12 +237,13 @@ export function createCraftingCameraController({ durationMs = CRAFTING_CAMERA_DU
             this.onArrive = typeof onArrive === 'function' ? onArrive : null;
         },
 
-        close({ toPose, onArrive = null }) {
+        close({ toPose, onArrive = null, fromPose = null }) {
             if (!this.active && this.mode === 'idle') {
                 if (typeof onArrive === 'function') onArrive();
                 return;
             }
-            const current = this.pose ? createPose(this.pose) : (this.to ? createPose(this.to) : createPose(toPose || this.homePose || this.from));
+            // Permite sincronizar com a pose real da câmera (evita salto se a câmera visual divergiu).
+            const current = fromPose ? createPose(fromPose) : (this.pose ? createPose(this.pose) : (this.to ? createPose(this.to) : createPose(toPose || this.homePose || this.from)));
             const target = createPose(toPose || this.homePose || this.from || current);
             this.active = true;
             this.mode = 'leaving';
