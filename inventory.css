@@ -105,7 +105,8 @@
 /* Modo compacto da Mesa de Trabalho (câmera sobre o ombro)                  */
 /* -------------------------------------------------------------------------- */
 body.crafting-table-compact-mode #inventory {
-    background: linear-gradient(90deg, rgba(0,0,0,0.0) 0%, rgba(0,0,0,0.06) 45%, rgba(0,0,0,0.38) 100%);
+    /* Overlay transparente: a cena 3D (bancada) fica visível; só o painel compacto é opaco. */
+    background: transparent;
     justify-content: flex-end;
     align-items: flex-start;
     padding: 14px 16px 14px 12px;

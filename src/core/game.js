@@ -1576,7 +1576,16 @@ async function init() {
         if (code === bindingCode('jump')) { if (!event.repeat) pressJump(); setJumpHeld(true); return; }
         if (code === bindingCode('drop')) { dropSelectedItem(); return; }
         if (code === bindingCode('toggleThirdPerson')) { if (!event.repeat) toggleThirdPerson(); return; }
-        if (code === bindingCode('inventory')) { if (!event.repeat) openInventory(null, { focusFirst: true }); return; }
+        if (code === bindingCode('inventory')) {
+            if (!event.repeat) {
+                const craftingHit = !isCrouching && currentHit && world?.getBlock(currentHit.x, currentHit.y, currentHit.z) === ID.CRAFTING_TABLE
+                    ? { type: 'crafting', x: currentHit.x, y: currentHit.y, z: currentHit.z }
+                    : null;
+                if (craftingHit) openInventory(craftingHit, { focusFirst: true });
+                else openInventory(null, { focusFirst: true });
+            }
+            return;
+        }
         // T abre o chat vazio; a barra abre já com o `/`, para comando.
         if (code === bindingCode('chat')) { if (!event.repeat) { event.preventDefault(); openChat(); } return; }
         if (code === bindingCode('command')) { if (!event.repeat) { event.preventDefault(); openChat(COMMAND_PREFIX); } return; }
@@ -1904,7 +1913,12 @@ async function init() {
                 else if (id === 'crouch') {
                     setWantToCrouch(!wantToCrouch);
                     pressButton(id, wantToCrouch);
-                } else if (id === 'inventory') openInventory(null);
+                } else if (id === 'inventory') {
+                    const craftingHit = !isCrouching && currentHit && world?.getBlock(currentHit.x, currentHit.y, currentHit.z) === ID.CRAFTING_TABLE
+                        ? { type: 'crafting', x: currentHit.x, y: currentHit.y, z: currentHit.z }
+                        : null;
+                    openInventory(craftingHit);
+                }
                 else if (id === 'chat') openChat();
                 else if (id === 'camera') toggleThirdPerson();
                 else if (id === 'pause') pauseTouchPlay();
@@ -2028,18 +2042,26 @@ function animate() {
     setPrevTime(now);
     const dt = Math.min(rawDt, 0.05);
     applyLook();
-    if (!playing() && getCraftingCamera().isCraftingViewActive()) cancelCraftingTableCamera({ snapToHome: false });
-
+    // Não cancela no unlock transitório de pointer lock ao abrir bancada/inventário.
+    // Cancela só em saída real/morte/pausa externa com inventário já fechado.
     const craftingCam = getCraftingCamera();
-    const craftingCamPose = craftingCam.update(dt * 1000);
-    if (craftingCamPose) {
-        camera.position.set(craftingCamPose.x, craftingCamPose.y, craftingCamPose.z);
-        camera.rotation.order = 'YXZ';
-        camera.rotation.set(craftingCamPose.pitch, craftingCamPose.yaw, 0);
-        camera.updateMatrixWorld();
-        look.yaw = craftingCamPose.yaw;
-        look.pitch = craftingCamPose.pitch;
+    if (craftingCam.isCraftingViewActive() && (dead || !world || (pauseMenuShown && !inventoryOpen))) {
+        cancelCraftingTableCamera({ snapToHome: false });
     }
+    const craftingCamPose = craftingCam.update(dt * 1000);
+    if (craftingCam.mode === 'entering' || craftingCam.mode === 'leaving') resetInputFlags();
+    const applyCraftingCamPose = (pose, { allowIdle = false } = {}) => {
+        if (!pose) return;
+        // Se a câmera foi cancelada no meio do frame, não reaplicar pose obsoleta.
+        if (!allowIdle && !craftingCam.isCraftingViewActive()) return;
+        // Aplica só na câmera de renderização; NÃO corrompe look.yaw/pitch do jogador.
+        camera.position.set(pose.x, pose.y, pose.z);
+        camera.rotation.order = 'YXZ';
+        camera.rotation.set(pose.pitch, pose.yaw, 0);
+        camera.updateMatrixWorld();
+    };
+    // Aplica cedo (inclui frame de conclusão); reaplica após física/sleep.
+    applyCraftingCamPose(craftingCamPose, { allowIdle: true });
 
     // Com o chat aberto o mundo continua rodando (como no Minecraft): o sol
     // anda, a água corre, os bichos vivem. Só o jogador é que fica parado,
@@ -2273,6 +2295,8 @@ function animate() {
     }
     renderer.info.reset();
     if (online) updateOnlinePlay(now, dt);
+    // Física/sleep podem ter reposicionado a câmera no olho; reaplica a pose da bancada antes de renderizar.
+    applyCraftingCamPose(craftingCamPose);
     const craftingViewActive = craftingCam.isCraftingViewActive();
     const thirdViewActive = updateThirdPerson();
     playerModel.root.visible = craftingViewActive
