@@ -132,6 +132,10 @@ export function computeCraftingCameraTarget({ tableX, tableY, tableZ, playerX, p
     let chosen=null;
     for(const c of candidates){
         const p={x:eye.x-fx*c.back+rx*c.side,y:eye.y+c.height,z:eye.z-fz*c.back+rz*c.side};
+        if(c.mode.endsWith('standard')){
+            const horizontal=Math.hypot(focus.x-p.x,focus.z-p.z);
+            p.y=Math.max(p.y,focus.y+horizontal*Math.tan(CRAFTING_CAMERA_MIN_PITCH_DEG*Math.PI/180));
+        }
         if(distEye(p)<minDistance)continue;
         if(typeof isSolidAt==='function'&&(isSolidAt(Math.floor(p.x),Math.floor(p.y),Math.floor(p.z))||!clear(focus,p)))continue;
         chosen={...c,position:p};break;
