@@ -18,10 +18,10 @@ function approx(actual, expected, eps = 1e-6) {
 }
 
 test('câmera escolhe posição rebaixada sob teto de três blocos sem colapsar no olho', () => {
-    const target=computeCraftingCameraTarget({tableX:0,tableY:0,tableZ:0,playerX:0.5,playerY:0,playerZ:1.8,playerEye:1.62,playerYaw:0,isSolidAt:(x,y,z)=>y>=3});
+    const target=computeCraftingCameraTarget({tableX:0,tableY:0,tableZ:0,playerX:0.5,playerY:0,playerZ:1.8,playerEye:1.62,playerYaw:0,isSolidAt:(x,y,z)=>y>=2});
     assert.equal(target.mode,'right-low');
     assert.ok(target.eyeDistance>=0.55);
-    assert.ok(target.position.y<3);
+    assert.ok(target.position.y<2);
 });
 
 test('câmera procura ombro esquerdo ou vista frontal quando parede bloqueia o lado direito', () => {
