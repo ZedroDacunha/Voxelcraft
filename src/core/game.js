@@ -201,7 +201,7 @@ import { getWorkerCoordinator } from './worker-coordinator.js';
 import { setHurtFlash, setInputBindings, setInventoryUnlockPending, setInvuln, setLastPointerKind,
     hurtFlash, inventoryUnlockPending, lastPointerKind } from './game-hud-input.js';
 import { isCraftingTableOpen } from './game-hud-input.js';
-import { getCraftingTableStation, setCraftingGridChangeHandler } from './game-hud-input.js';
+import { getCraftingTableStation, setCraftingGridChangeHandler, updateCraftingTableLook } from './game-hud-input.js';
 import {
     NO_FURNACES, createCrackAssets, dropSelectedItem, lightWorldObject, meshFrustum, meshViewProjection, openStation, placeBed, placeWoodDoor, selectionCenter, selectionGlow, strikeCreature, toggleWoodDoor, updateContactShadows, updateCrackVisual, updateCreatureLightsFromVoxels, updateFurnaces, updateItemEntities, updateMining, updateTarget,
 } from './game-block-actions.js';
@@ -244,6 +244,17 @@ function initCraftingTableItems() {
         lightObject: lightWorldObject,
     });
     setCraftingGridChangeHandler(handleCraftingGridChange);
+    // Bancada que já estava aberta quando o display nasceu (o mundo pode ter
+    // sido montado no meio da sessão com o painel aberto): posiciona a
+    // estação e desenha a grade na hora, sem esperar a próxima mudança nem o
+    // pop-in — o item precisa estar no tampo já no primeiro quadro.
+    if (isCraftingTableOpen() && inventoryOpen) {
+        const activeStation = getCraftingTableStation();
+        if (activeStation && world?.getBlock(activeStation.x, activeStation.y, activeStation.z) === ID.CRAFTING_TABLE) {
+            craftingTableItems.setStation(activeStation, { playerX: player.pos.x, playerZ: player.pos.z });
+            craftingTableItems.syncSlots(craftInv.slots, { animate: false });
+        }
+    }
     return craftingTableItems;
 }
 
@@ -2108,6 +2119,9 @@ function animate() {
     // jogador bloqueados pelo inventário aberto. A câmera não se move.
     const craftingAmbient = isCraftingTableOpen() && inventoryOpen && !pauseMenuShown && !dead && !sleep.active && !onlineGuest;
     const ambientWorldRunning = worldRunning || craftingAmbient;
+    // Olhar da bancada: o yaw/pitch gira suave para o tampo ao abrir e volta
+    // ao ponto de origem ao fechar (~150 ms); nunca toca em camera.position.
+    updateCraftingTableLook(dt);
     // Itens 3D do tampo da bancada: sincroniza a grade 3x3, o pop-in e a luz
     // enquanto o painel compacto está aberto; fora dele (ou sem a bancada no
     // mundo) o display é limpo na hora.

@@ -12,6 +12,12 @@ function approx(actual, expected, eps = 1e-6) {
     assert.ok(Math.abs(actual - expected) <= eps, `esperado ${expected}, recebeu ${actual}`);
 }
 
+/** O nome está no bloco `export { ... }` do fim do módulo? */
+function exportBlockHas(source, name) {
+    const block = source.slice(source.lastIndexOf('export {'));
+    return new RegExp(`\\b${name}\\b`).test(block);
+}
+
 test('o módulo da bancada guarda só utilitários puros (sem controlador de câmera)', () => {
     assert.deepEqual(
         Object.keys(craftModule).sort(),
@@ -98,18 +104,49 @@ test('contrato de integração: bancada abre e fecha sem mover a câmera em 1ª 
     assert.match(openPanel[0], /lastCraftGridSnapshot = snapshotCraftingGrid\(craftInv\.slots, craftN\);/);
     assert.match(openPanel[0], /document\.body\.classList\.add\('crafting-table-compact-mode'\)/);
     assert.match(openPanel[0], /document\.body\.classList\.add\('crafting-table-open'\)/);
+    assert.match(openPanel[0], /focusCraftingTableLook\(tableStation\);/,
+        'abrir a bancada enquadra o olhar no tampo (tween suave)');
     assert.doesNotMatch(openPanel[0], /camera\.(position|rotation|quaternion)|applyLook\(|look\.(yaw|pitch)\s*=/,
-        'abrir a bancada não pode mexer na câmera nem no olhar');
+        'abrir a bancada não pode mexer na câmera nem atribuir o olhar direto');
 
-    // Fechar: limpa estado e classes na hora, sem animação de retorno.
+    // Fechar: limpa estado e classes na hora e devolve o olhar de origem.
     const closePanel = hud.match(/function closeCraftingTablePanel\(\) \{[\s\S]*?\n\}/);
     assert.ok(closePanel, 'closeCraftingTablePanel deve existir');
     assert.match(closePanel[0], /craftingTableOpen = false;/);
     assert.match(closePanel[0], /craftingTableStation = null;/);
     assert.match(closePanel[0], /document\.body\.classList\.remove\('crafting-table-open'\)/);
     assert.match(closePanel[0], /document\.body\.classList\.remove\('crafting-table-compact-mode'\)/);
+    assert.match(closePanel[0], /restoreCraftingTableLook\(\);/,
+        'fechar a bancada devolve o olhar de onde o jogador abriu');
     assert.doesNotMatch(closePanel[0], /camera\.(position|rotation|quaternion)|applyLook\(|look\.(yaw|pitch)\s*=/,
-        'fechar a bancada não pode mexer na câmera nem no olhar');
+        'fechar a bancada não pode mexer na câmera nem atribuir o olhar direto');
+
+    // Enquadramento do olhar: mira o centro do tampo, impõe a inclinação mínima
+    // para baixo (~27,5°) e respeita MAX_PITCH, sem tocar em camera.position.
+    assert.match(hud, /const CRAFTING_LOOK_DURATION = 0\.15;/);
+    assert.match(hud, /const CRAFTING_LOOK_MIN_DOWN = 0\.48;/);
+    const lookTarget = hud.match(/function craftingLookTargetFor\(table\) \{[\s\S]*?\n\}/);
+    assert.ok(lookTarget, 'craftingLookTargetFor deve existir');
+    assert.match(lookTarget[0], /table\.x \+ 0\.5 - player\.pos\.x/);
+    assert.match(lookTarget[0], /table\.y \+ 1\.0 - \(player\.pos\.y \+ player\.eye\)/);
+    assert.match(lookTarget[0], /table\.z \+ 0\.5 - player\.pos\.z/);
+    assert.match(lookTarget[0], /Math\.atan2\(-dx, -dz\)/, 'yaw segue a convenção do Three (frente -sin/-cos)');
+    assert.match(lookTarget[0], /Math\.max\(-MAX_PITCH, Math\.min\(-CRAFTING_LOOK_MIN_DOWN, aim\)\)/);
+    const lookUpdate = hud.match(/function updateCraftingTableLook\(dt\) \{[\s\S]*?\n\}/);
+    assert.ok(lookUpdate, 'updateCraftingTableLook deve existir');
+    assert.match(lookUpdate[0], /look\.yaw = /, 'o tween gira o olhar (yaw)');
+    assert.match(lookUpdate[0], /look\.pitch = /, 'o tween gira o olhar (pitch)');
+    assert.match(lookUpdate[0], /applyLook\(\);/);
+    const lookBlock = hud.slice(hud.indexOf('let savedCraftingLook'), hud.indexOf('function isCraftingTableOpen'));
+    assert.ok(lookBlock.includes('updateCraftingTableLook'), 'bloco do enquadramento isolado');
+    const lookCode = lookBlock
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^\s*\/\/[^\n]*$/gm, '');
+    assert.doesNotMatch(lookCode, /camera\.(position|rotation|quaternion)/,
+        'o enquadramento da bancada nunca toca na câmera (só em look + applyLook)');
+    assert.doesNotMatch(openPanel[0] + closePanel[0], /camera\.(position|rotation|quaternion)/,
+        'abrir/fechar a bancada não toca na câmera');
+    assert.ok(exportBlockHas(hud, 'updateCraftingTableLook'), 'o laço principal importa o passo do tween');
 
     // openInventory / closeInventory usam o painel, não a câmera.
     assert.match(hud, /if \(st && st\.type === 'crafting'\) \{(?:\s*\/\/[^\n]*)*\s*if \(!openCraftingTablePanel\(st\)\) closeCraftingTablePanel\(\);/);
@@ -120,7 +157,7 @@ test('contrato de integração: bancada abre e fecha sem mover a câmera em 1ª 
 
     // Gancho da grade preservado para a etapa futura de itens 3D sobre a mesa.
     const exportBlock = hud.slice(hud.lastIndexOf('export {'));
-    for (const name of ['isCraftingTableOpen', 'getCraftingTableStation', 'setCraftingGridChangeHandler']) {
+    for (const name of ['isCraftingTableOpen', 'getCraftingTableStation', 'setCraftingGridChangeHandler', 'updateCraftingTableLook']) {
         assert.ok(exportBlock.includes(name), `${name} continua exportado pelo HUD`);
     }
     for (const gone of ['getCraftingCamera', 'openCraftingTableCamera', 'closeCraftingTableCamera', 'cancelCraftingTableCamera']) {
@@ -144,6 +181,18 @@ test('contrato de integração: bancada abre e fecha sem mover a câmera em 1ª 
     assert.match(game, /const thirdViewActive = updateThirdPerson\(\);/);
     // A mão em 1ª pessoa continua aparecendo na bancada (sem ramo de câmera sobre o ombro).
     assert.match(game, /if \(!pauseMenuShown && !sleep\.active && !thirdViewActive\) renderer\.render\(handScene, handCamera\);/);
+
+    // O laço principal roda o tween do olhar todo quadro, antes do display 3D.
+    assert.match(game, /updateCraftingTableLook\(dt\);\s*\/\/[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*updateCraftingTableItems\(dt\);/,
+        'animate() avança o enquadramento do olhar e os itens 3D do tampo');
+    assert.match(game, /import \{[^}]*updateCraftingTableLook[^}]*\} from '\.\/game-hud-input\.js';/);
+
+    // Init com a bancada já aberta: estação e grade entram na hora, sem pop-in.
+    const initItems = game.match(/function initCraftingTableItems\(\) \{[\s\S]*?\n\}/);
+    assert.ok(initItems, 'initCraftingTableItems deve existir');
+    assert.match(initItems[0], /if \(isCraftingTableOpen\(\) && inventoryOpen\) \{/);
+    assert.match(initItems[0], /craftingTableItems\.setStation\(activeStation, \{ playerX: player\.pos\.x, playerZ: player\.pos\.z \}\);/);
+    assert.match(initItems[0], /craftingTableItems\.syncSlots\(craftInv\.slots, \{ animate: false \}\);/);
 
     // Mundo ambiente continua com a bancada aberta (craftingAmbient) e a física fica em worldRunning.
     assert.match(game, /const craftingAmbient = isCraftingTableOpen\(\) && inventoryOpen && !pauseMenuShown && !dead && !sleep\.active && !onlineGuest;/);
@@ -270,9 +319,11 @@ camera.position.set(HOME.x, HOME.y + HOME.eye, HOME.z);
 estado.applyLook();
 camera.updateMatrixWorld();
 const expectedQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(HOME.pitch, HOME.yaw, 0, 'YXZ'));
+const currentQuat = () => new THREE.Quaternion().setFromEuler(new THREE.Euler(estado.look.pitch, estado.look.yaw, 0, 'YXZ'));
 const snapshotCamera = () => ({
     pos: camera.position.toArray(),
     quatError: camera.quaternion.angleTo(expectedQuat),
+    lookQuatError: camera.quaternion.angleTo(currentQuat()),
     look: { yaw: estado.look.yaw, pitch: estado.look.pitch },
 });
 const baseline = snapshotCamera();
@@ -375,7 +426,25 @@ const closedByDeath = {
     camera: snapshotCamera(),
 };
 
-console.log(JSON.stringify({ planksId: ID.PLANKS, baseline, plainOpen, plainClosed, opened, gridAfter, gridEvents, closeEvents, invalidOpen, closed, closedByDeath }));
+// 6) Enquadramento do olhar: abrir mira o tampo sem mover a câmera; fechar devolve o olhar.
+controlsStub.isLocked = true;
+estado.syncPauseMenu({ locked: true });
+hud.openInventory({ type: 'crafting', x: table.x, y: table.y, z: table.z });
+const lookJustOpen = snapshotCamera();
+hud.updateCraftingTableLook(0.075); // metade do tween (~150 ms)
+const lookMid = { yaw: estado.look.yaw, pitch: estado.look.pitch };
+hud.updateCraftingTableLook(0.5);
+const lookAimed = snapshotCamera();
+hud.closeInventory(false);
+controlsStub.isLocked = true;
+estado.syncPauseMenu({ locked: true });
+hud.updateCraftingTableLook(0.075);
+const lookRestoring = { yaw: estado.look.yaw, pitch: estado.look.pitch };
+hud.updateCraftingTableLook(0.5);
+const lookRestored = snapshotCamera();
+
+console.log(JSON.stringify({ planksId: ID.PLANKS, baseline, plainOpen, plainClosed, opened, gridAfter, gridEvents, closeEvents, invalidOpen, closed, closedByDeath,
+    lookJustOpen, lookMid, lookAimed, lookRestoring, lookRestored }));
 `);
 
         const run = spawnSync(process.execPath, [runner], { encoding: 'utf8', timeout: 60_000 });
@@ -470,6 +539,39 @@ console.log(JSON.stringify({ planksId: ID.PLANKS, baseline, plainOpen, plainClos
         assert.equal(r.closedByDeath.openClass, false);
         approx(r.closedByDeath.camera.pos[0], r.baseline.pos[0], 1e-6);
         assert.ok(r.closedByDeath.camera.quatError < 1e-6);
+
+        // 6) Enquadramento do olhar da bancada: o tampo é o alvo, a câmera fica parada.
+        // Abrir só guarda o estado: o olhar só muda quando o laço principal avança o tween.
+        approx(r.lookJustOpen.look.yaw, r.baseline.look.yaw, 1e-12);
+        approx(r.lookJustOpen.look.pitch, r.baseline.look.pitch, 1e-12);
+        approx(r.lookJustOpen.pos[0], r.baseline.pos[0], 1e-6);
+        approx(r.lookJustOpen.pos[1], r.baseline.pos[1], 1e-6);
+        approx(r.lookJustOpen.pos[2], r.baseline.pos[2], 1e-6);
+        // Alvo: jogador em (0.5, 0, 2) olhando para o centro do tampo (0.5, 1.0, 0.5).
+        // yaw = atan2(-0, 1.5) = 0; pitch bruto ~ -22.4° é forçado ao mínimo -0.48 rad.
+        approx(r.lookAimed.look.yaw, 0, 1e-9, 'mira o centro do tampo no eixo Z: ');
+        approx(r.lookAimed.look.pitch, -0.48, 1e-12, 'inclinação mínima para baixo: ');
+        // Metade do tween fica estritamente entre o olhar de casa e o alvo
+        // (em qualquer sentido, sem passar do alvo).
+        const between = (mid, from, to) => Math.min(from, to) < mid && mid < Math.max(from, to);
+        assert.ok(between(r.lookMid.yaw, r.baseline.look.yaw, r.lookAimed.look.yaw),
+            `meio do enquadramento em transição (yaw ${r.lookMid.yaw})`);
+        assert.ok(between(r.lookMid.pitch, r.baseline.look.pitch, r.lookAimed.look.pitch),
+            `meio do enquadramento em transição (pitch ${r.lookMid.pitch})`);
+        // A câmera visual acompanha o olhar, mas continua no mesmo ponto dos olhos.
+        approx(r.lookAimed.pos[0], r.baseline.pos[0], 1e-6);
+        approx(r.lookAimed.pos[1], r.baseline.pos[1], 1e-6);
+        approx(r.lookAimed.pos[2], r.baseline.pos[2], 1e-6);
+        assert.ok(r.lookAimed.lookQuatError < 1e-6, 'quaternion = olhar enquadrado; ' + JSON.stringify(r.lookAimed));
+        // Fechar devolve suavemente o olhar de onde a bancada abriu.
+        assert.ok(between(r.lookRestoring.pitch, r.lookAimed.look.pitch, r.baseline.look.pitch),
+            'retorno em transição');
+        approx(r.lookRestored.look.yaw, r.baseline.look.yaw, 1e-12, 'olhar restaurado (yaw): ');
+        approx(r.lookRestored.look.pitch, r.baseline.look.pitch, 1e-12, 'olhar restaurado (pitch): ');
+        approx(r.lookRestored.pos[0], r.baseline.pos[0], 1e-6);
+        approx(r.lookRestored.pos[1], r.baseline.pos[1], 1e-6);
+        approx(r.lookRestored.pos[2], r.baseline.pos[2], 1e-6);
+        assert.ok(r.lookRestored.quatError < 1e-6, 'câmera de volta ao olhar de casa');
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }

@@ -39,9 +39,11 @@ const { spritePixels } = createTextureTools(THREE);
 function makeMaterials() {
     return {
         solid: new THREE.MeshLambertMaterial({ color: 0xffffff }),
-        cutout: new THREE.MeshLambertMaterial({ color: 0xffffff, alphaTest: 0.5, side: THREE.DoubleSide }),
-        liquid: new THREE.MeshLambertMaterial({ color: 0x3366cc, transparent: true, opacity: 0.75 }),
-        tallGrass: new THREE.MeshLambertMaterial({ color: 0x44aa22, side: THREE.DoubleSide }),
+        // Como no mundo real (`world.itemCutoutMaterial`): o material do
+        // terreno tem `vertexColors: true` para pintar luz por vértice.
+        cutout: new THREE.MeshLambertMaterial({ color: 0xffffff, alphaTest: 0.5, side: THREE.DoubleSide, vertexColors: true }),
+        liquid: new THREE.MeshLambertMaterial({ color: 0x3366cc, transparent: true, opacity: 0.75, vertexColors: true }),
+        tallGrass: new THREE.MeshLambertMaterial({ color: 0x44aa22, side: THREE.DoubleSide, vertexColors: true }),
         sprite: new THREE.MeshLambertMaterial({ vertexColors: true }),
     };
 }
@@ -405,6 +407,80 @@ test('materiais clonados: iluminar o tampo não altera os materiais globais do m
     assert.equal(stick.userData.craftingTableItemMaterial, 'sprite');
     const plank = slotStack(display.root, 0).children[0].material;
     assert.equal(plank.userData.craftingTableItemMaterial, 'solid');
+    display.dispose();
+});
+
+test('clones do tampo desligam vertexColors onde a geometria não tem cor e não são descartados por culling', () => {
+    const materials = makeMaterials();
+    // Água não é item do catálogo: entra um item sintético apontando para o
+    // bloco líquido para exercitar a família `liquid`.
+    const items = { ...ITEMS, 902: { name: 'Bloco líquido', maxStack: 64, block: ID.WATER } };
+    const { display } = makeDisplay({ materials, items });
+    display.setStation({ x: 0, y: 0, z: 0 }, { playerX: 0.5, playerZ: 4.5 });
+    const slots = Array(9).fill(null);
+    slots[0] = { id: ID.PLANKS, count: 1 };          // cubo (solid)
+    slots[1] = { id: ID.LEAVES, count: 1 };          // cubo cutout (terreno tem vertexColors)
+    slots[2] = { id: ID.STICK, count: 1 };           // sprite (cor por vértice)
+    slots[3] = { id: 902, count: 1 };                // cubo liquid (terreno tem vertexColors)
+    display.syncSlots(slots);
+
+    const cubeGeo = slotStack(display.root, 0).children[0].geometry;
+    const cutoutGeo = slotStack(display.root, 1).children[0].geometry;
+    assert.equal(cubeGeo.attributes.color, undefined, 'buildCubeGeo não gera atributo color');
+    assert.equal(cutoutGeo.attributes.color, undefined, 'o cubo de folhas também não tem color');
+
+    for (const [slot, expected, key] of [[0, false, 'solid'], [1, false, 'cutout'], [3, false, 'liquid'], [2, true, 'sprite']]) {
+        const mesh = slotStack(display.root, slot).children[0];
+        assert.equal(mesh.material.userData.craftingTableItemMaterial, key);
+        assert.equal(mesh.material.vertexColors, expected,
+            `${key}: vertexColors ${expected ? 'mantido (cor por vértice)' : 'desligado (sem atributo color)'}`);
+        // O material global correspondente fica intocado.
+        if (key !== 'solid') assert.equal(materials[key].vertexColors, true, `${key}: material global intacto`);
+        else assert.equal(materials[key].vertexColors, false, 'solid: material global sem vertexColors como veio');
+    }
+
+    // `needsUpdate` recompila o programa: a versão do clone sobe frente à origem.
+    const leafClone = slotStack(display.root, 1).children[0].material;
+    assert.ok(leafClone.version > materials.cutout.version - 1, 'material clonado marcado para recompilar');
+
+    // Nenhuma malha do tampo confia no culling por esfera do frustum.
+    const meshes = meshesOf(display.root);
+    assert.ok(meshes.length >= 4);
+    for (const mesh of meshes) assert.equal(mesh.frustumCulled, false, 'mini-item do tampo nunca é descartado por culling');
+
+    // A geometria de sprite TEM atributo color (buildSpriteGeo) e mantém vertexColors.
+    const spriteGeo = slotStack(display.root, 2).children[0].geometry;
+    assert.ok(spriteGeo.attributes.color, 'sprite gera cor por vértice');
+    display.dispose();
+});
+
+test('syncSlots com animate:false desenha em escala cheia (sem pop-in) e o pop-in normal continua', () => {
+    const { display } = makeDisplay();
+    display.setStation({ x: 0, y: 0, z: 0 }, { playerX: 0.5, playerZ: 4.5 });
+    const slots = Array(9).fill(null);
+    slots[4] = { id: ID.PLANKS, count: 1 };
+    display.syncSlots(slots, { animate: false });
+    const stack = slotStack(display.root, 4);
+    approx(stack.scale.x, 1, 1e-12, 'animate:false nasce em escala cheia: ');
+    approx(stack.scale.y, 1, 1e-12);
+    approx(stack.scale.z, 1, 1e-12);
+    // Um update curto não mexe na escala: não há animação pendente.
+    display.update(0.016, slots);
+    approx(stack.scale.x, 1, 1e-12, 'sem pop-in pendente: ');
+
+    // Troca normal (animate:true padrão) volta a nascer pequena e crescer.
+    slots[4] = { id: ID.PLANKS, count: 2 };
+    display.syncSlots(slots);
+    approx(stack.scale.x, 0.35, 1e-12, 'padrão continua animando: ');
+    display.update(0.2, slots);
+    approx(stack.scale.x, 1, 1e-12, 'e assenta em 1.0: ');
+
+    // A opção também vale para o quadrante vazio (sem malha) e para sprites.
+    slots[4] = null;
+    slots[0] = { id: ID.STICK, count: 1 };
+    display.syncSlots(slots, { animate: false });
+    assert.equal(slotStack(display.root, 4).visible, false);
+    approx(slotStack(display.root, 0).scale.x, 1, 1e-12, 'sprite com animate:false: ');
     display.dispose();
 });
 

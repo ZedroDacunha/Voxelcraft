@@ -69,6 +69,17 @@ const QUADRANT_TILT = Object.freeze([
 const SLOT_COUNT = 9;
 const MATERIAL_KEYS = ['solid', 'cutout', 'liquid', 'tallGrass', 'sprite'];
 
+/**
+ * Famílias cuja geometria tem atributo `color` e depende dele para a cor:
+ *  - `sprite`: o ícone não usa `map`; o RGB vem todo de `buildSpriteGeo`
+ *    (atributo `color`), então `vertexColors` precisa ficar ligado;
+ *  - `tallGrass`: `createTallGrassGeometry` grava a tint do capim em `color`.
+ * As famílias de cubo (`solid`, `cutout`, `liquid`) usam `buildCubeGeo`, que
+ * só gera `position/normal/uv`: ligar `vertexColors` nelas faz o WebGL ler o
+ * atributo ausente como preto — foi o que apagou folhas e vidro no tampo.
+ */
+const VERTEX_COLOR_MATERIALS = new Set(['sprite', 'tallGrass']);
+
 /** Scratch reutilizado por `getSlotWorldPosition` (sem alocar por chamada). */
 const _slotScratch = { x: 0, y: 0, z: 0 };
 
@@ -179,8 +190,17 @@ export function createCraftingTableItemDisplay({
         if (source && typeof source.clone === 'function') {
             clone = source.clone();
         } else {
-            clone = new THREE.MeshLambertMaterial({ vertexColors: key === 'sprite' || key === 'tallGrass' });
+            clone = new THREE.MeshLambertMaterial();
         }
+        // O material global de folhas/água (`itemCutoutMaterial`, água) tem
+        // `vertexColors: true` porque o chunk pinta luz por vértice. O cubo do
+        // tampo (`buildCubeGeo`) não tem atributo `color`: com a flag ligada o
+        // GL lê o atributo ausente como (0,0,0) e a cor sai preta (folhas,
+        // vidro e líquidos sumiam). Só as famílias com cor de vértice de
+        // verdade mantêm a flag; `needsUpdate` recompila o programa sem
+        // `USE_COLOR` para as demais.
+        clone.vertexColors = VERTEX_COLOR_MATERIALS.has(key);
+        clone.needsUpdate = true;
         // `userData` novo (o clone do Three copia via JSON e não carrega
         // referências): marca a origem para diagnóstico e nunca contamina o
         // material de origem.
@@ -260,7 +280,7 @@ export function createCraftingTableItemDisplay({
         stack.scale.setScalar(1);
     }
 
-    function rebuildSlot(i, slot, signature) {
+    function rebuildSlot(i, slot, signature, animate = true) {
         const state = slotState[i];
         const stack = slotStacks[i];
         for (const mesh of state.meshes) stack.remove(mesh);
@@ -284,6 +304,10 @@ export function createCraftingTableItemDisplay({
         const layers = stackLayers(slot.count);
         for (let layer = 0; layer < layers; layer++) {
             const mesh = new THREE.Mesh(geometry, material);
+            // O mini-item vive dentro do tampo (grupo pequeno, filho de um
+            // bloco): o culling por esfera do frustum só serve para esconder
+            // o item em ângulos rasantes em que ele ainda aparece na tela.
+            mesh.frustumCulled = false;
             if (isBlock) {
                 // Bloco apoiado no tampo: centro da camada base em 0.0825+0.002.
                 mesh.position.set(0, CUBE_HALF_EDGE + BASE_LIFT + layer * CUBE_LAYER_STEP, 0);
@@ -298,10 +322,10 @@ export function createCraftingTableItemDisplay({
             state.meshes.push(mesh);
         }
         stack.visible = true;
-        stack.scale.setScalar(POP_START_SCALE);
+        stack.scale.setScalar(animate ? POP_START_SCALE : 1);
         state.signature = signature;
-        state.pop = 0;
-        state.animating = true;
+        state.pop = animate ? 0 : 1;
+        state.animating = animate;
     }
 
     function applyLight() {
@@ -340,7 +364,15 @@ export function createCraftingTableItemDisplay({
         return api;
     }
 
-    function syncSlots(slots) {
+    /**
+     * Sincroniza os nove quadrantes com `slots`.
+     *
+     * `animate: false` monta os itens já em escala cheia (sem o pop-in): é o
+     * caminho da sincronização imediata quando o display nasce com a bancada
+     * já aberta — o item precisa aparecer no primeiro quadro, não crescer
+     * depois.
+     */
+    function syncSlots(slots, { animate = true } = {}) {
         if (disposed || !station) return api;
         const source = Array.isArray(slots) ? slots : [];
         let contentChanged = false;
@@ -350,7 +382,7 @@ export function createCraftingTableItemDisplay({
             const state = slotState[i];
             if (state.signature === signature) continue;
             const hadContent = state.meshes.length > 0;
-            rebuildSlot(i, slot, signature);
+            rebuildSlot(i, slot, signature, animate !== false);
             if (hadContent || state.meshes.length > 0) contentChanged = true;
         }
         if (contentChanged) refreshLightingRegistration();
@@ -423,7 +455,10 @@ export function createCraftingTableItemDisplay({
         root,
         /** Posiciona/gira o grupo no tampo; `null`/inválido limpa o display. */
         setStation,
-        /** Sincroniza os nove quadrantes com a grade real `slots` (craftInv). */
+        /**
+         * Sincroniza os nove quadrantes com a grade real `slots` (craftInv).
+         * `{ animate: false }` desenha já em escala cheia, sem pop-in.
+         */
         syncSlots,
         /**
          * Um quadro do display: sincroniza a grade (se veio), avança o pop-in
