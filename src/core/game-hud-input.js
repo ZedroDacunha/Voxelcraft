@@ -44,7 +44,7 @@ import { DAY_LENGTH, INVULN_TIME, WATER_LEVEL } from '../world/world-constants.j
 import { createSuffocationFeedback } from './game-suffocation-feedback.js';
 import { applyTouchPositions, armorSlots, breath, breathTimer, cancelEating, chat, chests, clearTouchAim, craftInv, currentHit, cursorHeld, dead, eat, exhaustion, fingerAimEnabled, furnaces, gfx, haptic, haptics, health, heldFlameMesh, heldId, heldMesh, hintTouchPortrait, hunger, inventory, inventoryOpen, isCrouching, isSprinting, itemEntities, mining, pendingAppleCrumbBites, perf, player, playerLighting, playing, publishLocalContainer, readObjectLight, refreshHeldItem, requestLock, resetInputFlags, resolutionMode, respawnOrigin, saturation, saveGame, saveManager, selectedSlot, setChestOpen, showToast, showTouchCollisionStatus, spawnItemEntity, startPlay, stopSleep, syncPauseMenu, syncTouchUi, tmpDir, touchActive, touchAim, touchAimMode, touchEditing, touchImmersive, touchMode, touchPositions, touchSafeBounds, touchStandalone, updateFurnaceBars, updateSky, updateTouchHotbar, viewportSize, visibleTouchPieces, waitForWorldRegion, worldClock, worldSaveReady, setInventoryOpen, setTouchPositions, setTouchEditingState, setTouchAimMode, setExhaustion, setHealth, setHunger, setSaturation, setBreath, setBreathTimer, setDead, setTouchActive, GAME_SETTINGS, HELD_TOOL_KINDS, SEED, camera, isCreative, online, onlineGuest, playerArmor, renderer, setFurnaceDirty, setGameMode, setStation, worldSky, EAT_TIME, world, audio, creativeFlight, station, worldClouds, THREE , setRefreshHotbarAfterDamage, controls} from './game-state.js';
 import { readRainCeiling } from '../world/world-rain.js';
-import { look, applyLook } from './game-state.js';
+import { look, applyLook, cameraView, setCameraView, setPauseMenuShown } from './game-state.js';
 import { computeCraftingCameraTarget, createCraftingCameraController, createPose, snapshotCraftingGrid, craftingGridChanged, buildCraftingGridChange } from '../player/crafting-camera.js';
 
 const craftingCamera = createCraftingCameraController();
@@ -150,8 +150,22 @@ function openCraftingTableCamera(stationData) {
 function closeCraftingTableCamera({ onArrive = null } = {}) {
     const cam = craftingCamera;
     const camActive = cam.isCraftingViewActive();
-    if (!craftingTableOpen && !camActive) {
+    const home = cam.homePose || currentFirstPersonPose();
+    const arriveHome = () => {
+        // Retorno concluído: estado de câmera explícito em 1ª pessoa (olhos + olhar original).
+        if (cameraView !== 'first') {
+            setCameraView('first');
+            document.body.classList.remove('camera-front');
+        }
+        camera.position.set(player.pos.x, player.pos.y + player.eye, player.pos.z);
+        look.yaw = home.yaw;
+        look.pitch = home.pitch;
+        applyLook();
+        camera.updateMatrixWorld();
         if (typeof onArrive === 'function') onArrive();
+    };
+    if (!craftingTableOpen && !camActive) {
+        arriveHome();
         return;
     }
     craftingTableOpen = false;
@@ -160,19 +174,18 @@ function closeCraftingTableCamera({ onArrive = null } = {}) {
     // Câmera não está ativa/em transição: limpa estado sem iniciar leaving (evita salto).
     if (!camActive || cam.mode === 'idle') {
         cam.cancel();
-        if (typeof onArrive === 'function') onArrive();
+        arriveHome();
         return;
     }
 
-    const home = cam.homePose || currentFirstPersonPose();
     // Mantém a direção original do olhar, mas ancora na posição atual do jogador (caso física tenha deslocado levemente).
-    const toPose = home ? createPose({
+    const toPose = createPose({
         x: player.pos.x,
         y: player.pos.y + player.eye,
         z: player.pos.z,
         yaw: home.yaw,
         pitch: home.pitch,
-    }) : currentFirstPersonPose();
+    });
     // Passa também a pose real da câmera como fallback defensivo; o controller usa this.pose atual.
     if (camera?.quaternion && camera?.rotation?.setFromQuaternion) {
         camera.rotation.setFromQuaternion(camera.quaternion, camera.rotation.order || 'YXZ');
@@ -184,7 +197,7 @@ function closeCraftingTableCamera({ onArrive = null } = {}) {
         yaw: camera.rotation.y,
         pitch: camera.rotation.x,
     });
-    cam.close({ toPose, onArrive, fromPose: realCameraPose });
+    cam.close({ toPose, onArrive: arriveHome, fromPose: realCameraPose });
 }
 
 function cancelCraftingTableCamera({ snapToHome = true } = {}) {
@@ -198,10 +211,15 @@ function cancelCraftingTableCamera({ snapToHome = true } = {}) {
     document.body.classList.remove('crafting-table-open');
     document.body.classList.remove('crafting-table-compact-mode');
     if (snapToHome && wasActive && home) {
+        if (cameraView !== 'first') {
+            setCameraView('first');
+            document.body.classList.remove('camera-front');
+        }
         camera.position.set(player.pos.x, player.pos.y + player.eye, player.pos.z);
         look.yaw = home.yaw;
         look.pitch = home.pitch;
         applyLook();
+        camera.updateMatrixWorld();
     }
 }
 
@@ -1157,23 +1175,20 @@ function closeInventory(relock) {
     const shouldRelock = Boolean(relock) && !touchMode;
 
     const finishCraftingClose = () => {
+        // Chegada do retorno: limpa o modo imersivo e qualquer resquício de pausa.
         document.body.classList.remove('crafting-table-open');
-        if (touchMode) {
-            syncPauseMenu();
-            return;
-        }
-        if (controls?.isLocked) {
+        document.body.classList.remove('crafting-table-compact-mode');
+        document.body.classList.remove('is-paused');
+        if (touchMode || controls?.isLocked) {
             syncPauseMenu({ locked: true });
             return;
         }
-        if (shouldRelock) {
-            // Fallback: se o lock imediato falhou/expirou, tenta de novo.
-            requestLock().then(ok => {
-                if (!ok) syncPauseMenu({ locked: false });
-            });
-            return;
-        }
-        syncPauseMenu({ locked: false });
+        // O cooldown do Esc pode ter recusado o pointer lock pedido no gesto:
+        // nesse caso o jogador volta já à 1ª pessoa, sem menu de pausa — o lock
+        // é recuperado no próximo clique no canvas.
+        setPauseMenuShown(false);
+        const menu = document.getElementById('menu');
+        if (menu) menu.style.display = 'none';
     };
 
     if (wasCraftingTable) {

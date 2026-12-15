@@ -597,11 +597,15 @@ function syncPauseMenu(overrides = {}) {
     syncTouchUi();
     const state = { locked: playing(), inventoryOpen, dead, chatOpen: chat.open, ...overrides };
     pauseMenuShown = shouldShowPauseMenu(state);
-    // Durante retorno da câmera da bancada (leaving), não exibir pause menu/is-paused.
+    // Durante retorno da câmera da bancada (leaving), não exibir pause menu/is-paused:
+    // a câmera já está voltando para a 1ª pessoa e a mira/HUD não podem sumir.
     const craftingLeaving = typeof document !== 'undefined'
         && document.body?.classList?.contains('crafting-table-open')
         && !inventoryOpen;
-    if (craftingLeaving) pauseMenuShown = false;
+    if (craftingLeaving) {
+        pauseMenuShown = false;
+        document.body.classList.remove('is-paused');
+    }
     if (pauseMenuShown) resetInputFlags();
     const displayState = craftingLeaving ? { ...state, locked: true } : state;
     document.getElementById('menu').style.display = pauseMenuDisplay(displayState);
@@ -1239,6 +1243,7 @@ export function setBreath(valor) { breath = valor; }
 export function setBreathTimer(valor) { breathTimer = valor; }
 export function setCameraGaitRoll(valor) { cameraGaitRoll = valor; }
 export function setCameraView(valor) { cameraView = valor; }
+export function setPauseMenuShown(valor) { pauseMenuShown = valor; }
 export function setCurrentHit(valor) { currentHit = valor; }
 export function setDead(valor) { dead = valor; }
 export function setDeviceDpr(valor) { deviceDpr = valor; }

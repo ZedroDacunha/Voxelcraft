@@ -43,7 +43,7 @@ import { buildChunkMeshBuffers, createDirtyMeshSelector, createMeshFrameBudget, 
 import { createPlacedTorches } from '../world/world-placed-torches.js';
 import { suffocationTextures } from './game-suffocation-feedback.js';
 import { applyOnlineContainer, bedPair, chunkVisibleForMeshing, pendingDropPickups, removeItemEntity, selectionCenter, selectionGlow, spillChest, spillFurnace } from './game-block-actions.js';
-import { LIE_PITCH, LOOK_SENSITIVITY, LOOK_SPEED, MAX_EVENT_DELTA, addExhaustion, chatNow, clearSuffocationFeedback, cancelCraftingTableCamera, closeInventory, playFootsteps, takeDamage, updateHotbarUI } from './game-hud-input.js';
+import { LIE_PITCH, LOOK_SENSITIVITY, LOOK_SPEED, MAX_EVENT_DELTA, addExhaustion, chatNow, clearSuffocationFeedback, cancelCraftingTableCamera, closeInventory, getCraftingCamera, playFootsteps, takeDamage, updateHotbarUI } from './game-hud-input.js';
 import {
     MAX_PITCH, applyLook, bedHoldsSpawn, bedSpawn, breakParticles, cameraView, cancelEating, chat, chests,
     clearBedSpawn, dead, furnaces, haptic, hunger, inventory, inventoryOpen, isCrouching, isSprinting,
@@ -1821,6 +1821,9 @@ function updateSleep(dt) {
 function onLookMove(e) {
     if (!controls || !controls.isLocked) return;
     e.stopImmediatePropagation();
+    // Durante o retorno da câmera da bancada o olhar original manda: movimento
+    // residual do mouse não pode contaminar look.yaw/look.pitch antes da chegada.
+    if (getCraftingCamera().mode === 'leaving') return;
     const mx = e.movementX || 0, my = e.movementY || 0;
     const big = Math.max(Math.abs(mx), Math.abs(my));
     if (big > look.maxDelta) look.maxDelta = big;
