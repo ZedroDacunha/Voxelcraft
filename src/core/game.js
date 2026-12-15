@@ -1,5 +1,6 @@
 import { beginAiSensorFrame } from '../entities/ai-sensor-budget.js';
 import { createFirstPersonBody } from '../player/player-first-person-body.js';
+import { createCraftingTableItemDisplay } from '../player/crafting-table-items.js';
 
 
 import { clamp01, hash2, mulberry32, Noise2D, smoothstep } from '../../world-math.js';
@@ -166,7 +167,7 @@ import { canPlantGlowMushroom, isGlowMushroom } from '../world/world-cave-featur
 // e a entrada, o render/ambiente e a sessão do mundo importam dele e daqui.
 import {
     CONTACT_SHADOW_MAX, MAX_PITCH, applyLook, applyTouchPositions, armorSlots, breakParticles, cameraView,
-    cancelEating, chat, chests, clearBedSpawn, clearTouchAim, currentHit, deviceDpr, deviceScreenWidth, eat,
+    cancelEating, chat, chests, clearBedSpawn, clearTouchAim, craftInv, currentHit, deviceDpr, deviceScreenWidth, eat,
     fingerAimEnabled, furnaces, gfx, handAnim, handCamera, handScene, haptic, heldAnchor, heldFlameMesh, heldId,
     heldMesh, heldMushroomModels, heldTorchTP, hintTouchPortrait, intersectsPlayer, inventory, inventoryOpen,
     isCrouching, particleSceneLights, pauseMenuShown, pendingAppleCrumbBites, perf, player, playing, pressedKeys,
@@ -179,7 +180,7 @@ import {
     inventoryAssets, GAME_SETTINGS, audio, RENDER_DISTANCE, START_LOAD_RADIUS, SEED, online, onlineGuest,
     FORCED_PIXEL_RATIO, HELD_TOOL_KINDS, camera, swimCamera, thirdCamera, playerModel, playerArmor, playerHeldItem,
     scene, renderer, controls, world, creatureSystem, sheepSystem, fallingLeaves, tallGrassMaterial,
-    tallGrassMaterials, look, setWorldSky, setWaterSystem, setScene, setCamera, setSwimCamera, setThirdCamera,
+    tallGrassMaterials, textureTools, look, setWorldSky, setWaterSystem, setScene, setCamera, setSwimCamera, setThirdCamera,
     setPlayerModel, setPlayerArmor, setPlayerHeldItem, setFirstPersonBody, setRenderer, setTallGrassMaterials,
     setTallGrassMaterial, setWorld, setFallingLeaves, setCreatureSystem, setSheepSystem, setControls,
     setSaveIndicator, selectedSlot, hemiLight, sunLight, playerLighting, worldSky, TERRAIN_CONFIG, WaterSystem,
@@ -200,8 +201,9 @@ import { getWorkerCoordinator } from './worker-coordinator.js';
 import { setHurtFlash, setInputBindings, setInventoryUnlockPending, setInvuln, setLastPointerKind,
     hurtFlash, inventoryUnlockPending, lastPointerKind } from './game-hud-input.js';
 import { isCraftingTableOpen } from './game-hud-input.js';
+import { getCraftingTableStation, setCraftingGridChangeHandler } from './game-hud-input.js';
 import {
-    NO_FURNACES, createCrackAssets, dropSelectedItem, meshFrustum, meshViewProjection, openStation, placeBed, placeWoodDoor, selectionCenter, selectionGlow, strikeCreature, toggleWoodDoor, updateContactShadows, updateCrackVisual, updateCreatureLightsFromVoxels, updateFurnaces, updateItemEntities, updateMining, updateTarget,
+    NO_FURNACES, createCrackAssets, dropSelectedItem, lightWorldObject, meshFrustum, meshViewProjection, openStation, placeBed, placeWoodDoor, selectionCenter, selectionGlow, strikeCreature, toggleWoodDoor, updateContactShadows, updateCrackVisual, updateCreatureLightsFromVoxels, updateFurnaces, updateItemEntities, updateMining, updateTarget,
 } from './game-block-actions.js';
 import {
     World, collides, dropBedWhenUnsupported, gait, loadGame, onLookMove, pauseTouchPlay, peerAvatar, setBedSpawn, setWorldLoadProgress, showWorldLoadError, startOnlinePlay, swimState, trySleep, unstickPlayer, updateOnlinePlay, updatePhysics, updateSleep,
@@ -216,6 +218,59 @@ const mesher = createMesher(THREE, {
     BLOCKS, FACES, atlasUV, ATLAS_UV_PAD_PX, tileForBlockFace, DEFAULT_BLOCK_FACING, bedHandGeometry,
 });
 const { buildCubeGeo, buildSpriteGeo, buildHeldBedGeo } = mesher;
+
+// Itens 3D sobre o tampo da bancada (Parte 2 da bancada imersiva): o display
+// vive entre o mesher (geometrias), o estado (materiais/grade) e a cena. A
+// criação fica preguiçosa porque os materiais do mundo (`world.material`,
+// `world.itemCutoutMaterial`, `world.water.material`) só existem depois que a
+// sessão do mundo montou o `World`.
+let craftingTableItems = null;
+
+function initCraftingTableItems() {
+    if (craftingTableItems) return craftingTableItems;
+    if (!world) return null;
+    craftingTableItems = createCraftingTableItemDisplay({
+        THREE, scene, items: ITEMS, blocks: BLOCKS,
+        buildCubeGeo, buildSpriteGeo,
+        spritePixels: textureTools.spritePixels,
+        createTallGrassGeometry,
+        materials: {
+            solid: world.material,
+            cutout: world.itemCutoutMaterial,
+            liquid: world.water.material,
+            tallGrass: tallGrassMaterial,
+            sprite: spriteMaterial,
+        },
+        lightObject: lightWorldObject,
+    });
+    setCraftingGridChangeHandler(handleCraftingGridChange);
+    return craftingTableItems;
+}
+
+function handleCraftingGridChange(change) {
+    if (!craftingTableItems) return;
+    if (!change || change.action === 'close' || !change.station) {
+        craftingTableItems.clear();
+        return;
+    }
+    craftingTableItems.setStation(change.station, { playerX: player.pos.x, playerZ: player.pos.z });
+    if (Array.isArray(change.slots)) craftingTableItems.syncSlots(change.slots);
+}
+
+function updateCraftingTableItems(dt) {
+    if (!craftingTableItems) return;
+    const station = isCraftingTableOpen() && inventoryOpen ? getCraftingTableStation() : null;
+    // O bloco pode ter sido quebrado/trocado com o painel aberto: sem a
+    // bancada no mundo o display some na hora, sem esperar o fechamento.
+    const active = Boolean(station)
+        && world?.getBlock(station.x, station.y, station.z) === ID.CRAFTING_TABLE;
+    if (!active) {
+        craftingTableItems.clear();
+        return;
+    }
+    craftingTableItems.setStation(station, { playerX: player.pos.x, playerZ: player.pos.z });
+    craftingTableItems.update(dt, craftInv.slots);
+}
 
 // O relâmpago é lido em dois lugares (o passo do tempo aqui e o desenho no
 // `updateSky`, via estado). `currentStorm()` devolve o sistema criado ao entrar
@@ -637,6 +692,7 @@ function initGameplayAssets() {
     createCrackAssets();
     buildInventoryUI();
     buildRecipeList();
+    initCraftingTableItems();
     
     
     updateHotbarUI();
@@ -2052,6 +2108,10 @@ function animate() {
     // jogador bloqueados pelo inventário aberto. A câmera não se move.
     const craftingAmbient = isCraftingTableOpen() && inventoryOpen && !pauseMenuShown && !dead && !sleep.active && !onlineGuest;
     const ambientWorldRunning = worldRunning || craftingAmbient;
+    // Itens 3D do tampo da bancada: sincroniza a grade 3x3, o pop-in e a luz
+    // enquanto o painel compacto está aberto; fora dele (ou sem a bancada no
+    // mundo) o display é limpo na hora.
+    updateCraftingTableItems(dt);
     // Tempo do mundo, jogador, drops e fornalhas também mudam sem editar voxel.
     if (worldRunning || inventoryOpen || sleep.active) saveManager.markDirty();
     debugFrameSamples.record(rawDt * 1000, debugVisible && (worldRunning || craftingAmbient) && !document.hidden);
