@@ -2070,8 +2070,10 @@ function animate() {
         const externalPause = pauseMenuShown && !inventoryOpen && craftingCam.mode !== 'leaving';
         if (realExit || externalPause) cancelCraftingTableCamera({ snapToHome: false });
     }
+    const craftingCamWasLeaving = craftingCam.mode === 'leaving';
     const craftingCamPose = craftingCam.update(dt * 1000);
     if (craftingCam.mode === 'entering' || craftingCam.mode === 'leaving') resetInputFlags();
+    const craftingCamArrived = craftingCamWasLeaving && craftingCam.mode === 'idle' && Boolean(craftingCamPose);
     const applyCraftingCamPose = (pose, { allowIdle = false } = {}) => {
         if (!pose) return;
         // Se a câmera foi cancelada no meio do frame, não reaplicar pose obsoleta.
@@ -2084,6 +2086,15 @@ function animate() {
     };
     // Aplica cedo (inclui frame de conclusão); reaplica após física/sleep.
     applyCraftingCamPose(craftingCamPose, { allowIdle: true });
+    if (craftingCamArrived) {
+        // Frame exato da chegada (leaving -> idle): o olhar do jogador assume a pose
+        // final para o primeiro quadro pós-transição em 1ª pessoa (corpo, mão e câmera)
+        // continuar exatamente da mesma pose, sem salto visual.
+        look.yaw = craftingCamPose.yaw;
+        look.pitch = craftingCamPose.pitch;
+        applyLook();
+        camera.updateMatrixWorld();
+    }
 
     // Com o chat aberto o mundo continua rodando (como no Minecraft): o sol
     // anda, a água corre, os bichos vivem. Só o jogador é que fica parado,

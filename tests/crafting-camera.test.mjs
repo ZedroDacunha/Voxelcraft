@@ -528,4 +528,261 @@ test('contrato de integração: render não cancela por !playing() e reaplica po
     assert.match(game, /craftingAmbient/);
     assert.match(game, /ambientWorldRunning/);
     assert.match(game, /if \(worldRunning\) \{\s*\/\/ Dormindo[\s\S]*?if \(!sleep\.active\) updatePhysics\(dt\);\s*\}/);
+
+    // Retorno concluído/cancelado devolve explicitamente o estado de 1ª pessoa.
+    const cancelMatch = hud.match(/function cancelCraftingTableCamera[\s\S]*?\n\}/);
+    assert.ok(cancelMatch, 'cancelCraftingTableCamera deve existir');
+    assert.match(cancelMatch[0], /if \(cameraView !== 'first'\) \{/, 'cancelar o retorno volta para 1ª pessoa');
+    assert.match(cancelMatch[0], /setCameraView\('first'\)/, 'cameraView volta para first');
+    assert.match(cancelMatch[0], /document\.body\.classList\.remove\('camera-front'\)/, 'remove a classe de vista frontal');
+    assert.match(cancelMatch[0], /camera\.position\.set\(player\.pos\.x, player\.pos\.y \+ player\.eye, player\.pos\.z\)/);
+    assert.match(cancelMatch[0], /look\.yaw = home\.yaw/);
+    assert.match(cancelMatch[0], /look\.pitch = home\.pitch/);
+    assert.match(cancelMatch[0], /applyLook\(\)/);
+    assert.match(cancelMatch[0], /camera\.updateMatrixWorld\(\)/);
+
+    const closeMatch = hud.match(/function closeCraftingTableCamera[\s\S]*?\n\}/);
+    assert.ok(closeMatch, 'closeCraftingTableCamera deve existir');
+    assert.match(closeMatch[0], /x: player\.pos\.x,[\s\S]*?y: player\.pos\.y \+ player\.eye,[\s\S]*?z: player\.pos\.z,[\s\S]*?yaw: home\.yaw,[\s\S]*?pitch: home\.pitch,/, 'toPose ancora nos olhos + olhar original');
+    assert.match(closeMatch[0], /if \(cameraView !== 'first'\) \{/, 'chegada do retorno volta para 1ª pessoa');
+    assert.match(closeMatch[0], /setCameraView\('first'\)/);
+    assert.match(closeMatch[0], /document\.body\.classList\.remove\('camera-front'\)/);
+    assert.match(closeMatch[0], /camera\.position\.set\(player\.pos\.x, player\.pos\.y \+ player\.eye, player\.pos\.z\)/);
+    assert.match(closeMatch[0], /look\.yaw = home\.yaw/);
+    assert.match(closeMatch[0], /look\.pitch = home\.pitch/);
+    assert.match(closeMatch[0], /applyLook\(\)/);
+    assert.match(closeMatch[0], /camera\.updateMatrixWorld\(\)/);
+
+    // finishCraftingClose não pede lock de novo (sem gesto do usuário) nem abre pausa no cooldown do Esc.
+    const finishMatch = hud.match(/const finishCraftingClose = \(\) => \{[\s\S]*?\n    \};/);
+    assert.ok(finishMatch, 'finishCraftingClose deve existir');
+    assert.doesNotMatch(finishMatch[0], /requestLock\(/, 'nada de requestLock assíncrono no callback do rAF');
+    assert.doesNotMatch(finishMatch[0], /syncPauseMenu\(\{ locked: false \}\)/, 'cooldown do Esc não pode abrir pausa');
+    assert.match(finishMatch[0], /document\.body\.classList\.remove\('crafting-table-open'\)/);
+    assert.match(finishMatch[0], /document\.body\.classList\.remove\('crafting-table-compact-mode'\)/);
+    assert.match(finishMatch[0], /document\.body\.classList\.remove\('is-paused'\)/);
+    assert.match(finishMatch[0], /if \(touchMode \|\| controls\?\.isLocked\) \{[\s\S]*?syncPauseMenu\(\{ locked: true \}\)/);
+
+    // Loop: durante leaving os inputs ficam resetados; na chegada a pose final vira look+applyLook.
+    const leavingMatch = game.match(/if \(craftingCam\.mode === 'entering' \|\| craftingCam\.mode === 'leaving'\) resetInputFlags\(\);/);
+    assert.ok(leavingMatch, 'leaving mantém resetInputFlags ativo');
+    assert.match(game, /const craftingCamWasLeaving = craftingCam\.mode === 'leaving';/);
+    assert.match(game, /const craftingCamArrived = craftingCamWasLeaving && craftingCam\.mode === 'idle'/);
+    assert.match(game, /look\.yaw = craftingCamPose\.yaw;\s*look\.pitch = craftingCamPose\.pitch;\s*applyLook\(\);/,
+        'frame de chegada sincroniza look e applyLook');
+
+    // syncPauseMenu respeita o retorno da bancada: sem is-paused nem #menu.
+    assert.match(stateSrc, /if \(craftingLeaving\) \{\s*pauseMenuShown = false;\s*document\.body\.classList\.remove\('is-paused'\);\s*\}/);
+
+    // game-world-session também ignora mouse residual durante leaving.
+    const sessionSrc = fs.readFileSync(new URL('../src/core/game-world-session.js', import.meta.url), 'utf8');
+    const lookMoveMatch = sessionSrc.match(/function onLookMove\(e\) \{[\s\S]*?\n\}/);
+    assert.ok(lookMoveMatch, 'onLookMove deve existir');
+    assert.match(lookMoveMatch[0], /getCraftingCamera\(\)\.mode === 'leaving'/, 'mouse residual não contamina o retorno');
+});
+
+test('fechar a bancada sem lock imediato (Esc) restaura a 1ª pessoa sem abrir o menu de pausa', async () => {
+    const { spawnSync } = await import('node:child_process');
+    const { readFileSync, writeFileSync, mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { fileURLToPath } = await import('node:url');
+    const path = await import('node:path');
+
+    const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '');
+
+    const STUB = `
+const makeClassList = () => {
+    const classes = new Set();
+    return {
+        add(...names) { for (const name of names) classes.add(name); },
+        remove(...names) { for (const name of names) classes.delete(name); },
+        toggle(name, force) {
+            const next = force === undefined ? !classes.has(name) : Boolean(force);
+            if (next) classes.add(name); else classes.delete(name);
+            return next;
+        },
+        contains(name) { return classes.has(name); },
+    };
+};
+const makeEl = (id = '') => ({
+    id,
+    style: { setProperty() {}, removeProperty() {}, display: '' },
+    hidden: false, textContent: '', innerHTML: '', value: '',
+    dataset: {},
+    classList: makeClassList(),
+    addEventListener() {}, removeEventListener() {},
+    appendChild() {}, append() {}, replaceChildren() {},
+    setAttribute() {}, getAttribute: () => null,
+    querySelector: () => null, querySelectorAll: () => [],
+    closest: () => null, contains: () => false,
+    setSelectionRange() {}, focus() {}, blur() {},
+    getBoundingClientRect: () => ({ width: 1, height: 1, left: 0, top: 0, right: 1, bottom: 1 }),
+});
+const elements = new Map();
+const el = (id) => {
+    if (!elements.has(id)) elements.set(id, makeEl(id));
+    return elements.get(id);
+};
+const body = el('body');
+globalThis.__elements = elements;
+globalThis.window = {
+    ACTIVE_WORLD: { seed: 1, saveKey: 'teste', online: null },
+    addEventListener() {}, innerWidth: 800, innerHeight: 600, devicePixelRatio: 1,
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+};
+globalThis.document = {
+    getElementById: el, addEventListener() {}, removeEventListener() {},
+    createElement: () => makeEl(''), createTextNode: () => makeEl(''),
+    body, documentElement: el('html'), hidden: false, fullscreenElement: null,
+    querySelector: () => null, querySelectorAll: () => [],
+    exitPointerLock() {},
+    pointerLockElement: null, visibilityState: 'visible',
+};
+globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+globalThis.location = { search: '', href: 'http://localhost/' };
+globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
+globalThis.requestAnimationFrame = () => 0;
+`;
+
+    const dir = mkdtempSync(path.join(tmpdir(), 'vc-craft-close-'));
+    try {
+        const core = path.join(ROOT, 'src/core');
+        const rewrite = text => text
+            // `./game-state.js` fica relativo: as duas cópias no diretório temporário
+            // precisam compartilhar o MESMO módulo de estado.
+            .replace(/from '\.\/([\w-]+\.js)'/g, (m, name) =>
+                name === 'game-state.js' ? "from './game-state.js'" : `from '${core}/${name}'`)
+            .replace(/^import ([^\n]*) from '\.\.\/\.\.\/([^']+)';$/gm, `import $1 from '${ROOT}/$2';`)
+            .replace(/^import ([^\n]*) from '\.\.\/([^']+)';$/gm, `import $1 from '${ROOT}/src/$2';`)
+            .replace(/^import ([^\n]*) from 'three';$/gm, `import $1 from '${ROOT}/vendor/three/three.module.js'`);
+        for (const name of ['game-state.js', 'game-hud-input.js']) {
+            const texto = rewrite(readFileSync(path.join(core, name), 'utf8'))
+                .split('../../vendor/').join(ROOT + '/vendor/');
+            writeFileSync(path.join(dir, name), texto);
+        }
+
+        const runner = path.join(dir, 'runner.mjs');
+        writeFileSync(runner, `${STUB}
+const estado = await import('./game-state.js');
+const hud = await import('./game-hud-input.js');
+const THREE = await import('${ROOT}/vendor/three/three.module.js');
+const { ID } = await import('${ROOT}/world-catalog.js');
+
+const camera = new THREE.PerspectiveCamera();
+estado.setCamera(camera);
+estado.setControls({ isLocked: false });
+
+// Mundo mínimo: o tampo da bancada é o único bloco sólido (o entorno é livre).
+const table = { x: 0, y: 0, z: 0 };
+estado.setWorld({
+    getBlock: (x, y, z) => (x === table.x && y === table.y && z === table.z ? ID.CRAFTING_TABLE : 0),
+    isSolidForPhysics: (x, y, z, type) => type === ID.CRAFTING_TABLE && x === table.x && y === table.y && z === table.z,
+});
+
+// Jogador em 1ª pessoa olhando para a bancada.
+const HOME = { x: 0.5, y: 0, z: 2, eye: estado.player.eye, yaw: 0.42, pitch: -0.17 };
+estado.player.pos.set(HOME.x, HOME.y, HOME.z);
+estado.look.yaw = HOME.yaw;
+estado.look.pitch = HOME.pitch;
+camera.position.set(HOME.x, HOME.y + HOME.eye, HOME.z);
+estado.applyLook();
+camera.updateMatrixWorld();
+
+// Abre a bancada (câmera de ombro) e deixa a transição terminar.
+estado.setInventoryOpen(true);
+document.body.classList.add('crafting-table-open');
+document.body.classList.add('crafting-table-compact-mode');
+const opened = hud.openCraftingTableCamera({ x: table.x, y: table.y, z: table.z });
+const cam = hud.getCraftingCamera();
+cam.update(1000);
+const openedMode = cam.mode;
+
+// Simula vista em 3ª pessoa frontal antes de fechar e contaminação do look.
+estado.setCameraView('front');
+document.body.classList.add('camera-front');
+estado.look.yaw = 1.23;
+estado.look.pitch = -0.91;
+
+// Simula o cooldown do Esc: requestPointerLock rejeita e nunca trava o mouse.
+let lockRequests = 0;
+document.body.requestPointerLock = () => {
+    lockRequests++;
+    return Promise.reject(Object.assign(new Error('cooldown do Esc'), { name: 'SecurityError' }));
+};
+// O menu pode ter ficado visível num frame anterior de pausa; o fechamento não pode deixá-lo aparecer.
+document.getElementById('menu').style.display = 'grid';
+document.body.classList.add('is-paused');
+
+hud.closeInventory(true);
+const leavingMode = cam.mode;
+// Avança o retorno até a chegada (leaving -> idle).
+const finalPose = cam.update(1000);
+const arrivedMode = cam.mode;
+
+// Espera a rejeição do requestLock do gesto assentar.
+await new Promise(resolve => setTimeout(resolve, 0));
+const expectedQuat = camera.quaternion.clone();
+const expectedEuler = new THREE.Euler(HOME.pitch, HOME.yaw, 0, 'YXZ');
+expectedQuat.setFromEuler(expectedEuler);
+
+const result = {
+    opened,
+    openedMode,
+    leavingMode,
+    arrivedMode,
+    finalPose,
+    cameraPos: camera.position.toArray(),
+    expectedPos: [HOME.x, HOME.y + HOME.eye, HOME.z],
+    look: { yaw: estado.look.yaw, pitch: estado.look.pitch },
+    home: HOME,
+    quatError: camera.quaternion.angleTo(expectedQuat),
+    cameraView: estado.cameraView,
+    cameraFrontClass: document.body.classList.contains('camera-front'),
+    craftingOpenClass: document.body.classList.contains('crafting-table-open'),
+    craftingCompactClass: document.body.classList.contains('crafting-table-compact-mode'),
+    pausedClass: document.body.classList.contains('is-paused'),
+    pauseMenuShown: estado.pauseMenuShown,
+    menuDisplay: document.getElementById('menu').style.display,
+    inventoryOpen: estado.inventoryOpen,
+    lockRequests,
+};
+console.log(JSON.stringify(result));
+`);
+
+        const run = spawnSync(process.execPath, [runner], { encoding: 'utf8', timeout: 60_000 });
+        const linha = (run.stdout || '').trim().split('\n').pop();
+        let r;
+        try {
+            r = JSON.parse(linha);
+        } catch {
+            assert.fail(`o harness da bancada quebrou: ${run.stderr?.slice(-1500)}`);
+        }
+
+        assert.equal(r.opened, true, 'bancada abriu com câmera de ombro');
+        assert.equal(r.openedMode, 'active');
+        assert.equal(r.leavingMode, 'leaving', 'fechar inicia a transição de retorno');
+        assert.equal(r.arrivedMode, 'idle', 'a transição conclui em idle');
+        assert.ok(r.finalPose, 'update devolve a pose final no frame de conclusão');
+
+        // Pose final em 1ª pessoa: olhos do jogador + olhar original.
+        approx(r.cameraPos[0], r.expectedPos[0], 1e-4);
+        approx(r.cameraPos[1], r.expectedPos[1], 1e-4);
+        approx(r.cameraPos[2], r.expectedPos[2], 1e-4);
+        approx(r.look.yaw, r.home.yaw, 1e-9);
+        approx(r.look.pitch, r.home.pitch, 1e-9);
+        assert.ok(r.quatError < 1e-4, `orientação da câmera deve bater com applyLook(): ${r.quatError}`);
+        assert.equal(r.cameraView, 'first', 'cameraView volta para first');
+        assert.equal(r.cameraFrontClass, false, 'classe camera-front removida');
+
+        // UI/pausa: sem classes da bancada, sem menu de pausa aparecendo sobre a câmera.
+        assert.equal(r.craftingOpenClass, false);
+        assert.equal(r.craftingCompactClass, false);
+        assert.equal(r.pausedClass, false, 'is-paused não pode sobrar');
+        assert.equal(r.pauseMenuShown, false, 'pause menu não aparece no cooldown do Esc');
+        assert.equal(r.menuDisplay, 'none', '#menu deve ficar oculto');
+        assert.equal(r.inventoryOpen, false);
+        assert.equal(r.lockRequests, 1, 'só o pedido imediato no gesto do usuário');
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 });
