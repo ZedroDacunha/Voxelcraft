@@ -13,8 +13,10 @@ export const CRAFTING_CAMERA_BACK_DISTANCE = 1.15;
 export const CRAFTING_CAMERA_SHOULDER_OFFSET = 0.68;
 export const CRAFTING_CAMERA_HEIGHT_OFFSET = 0.62;
 export const CRAFTING_CAMERA_MIN_DISTANCE = 0.55;
+export const CRAFTING_CAMERA_MIN_PLAYER_DISTANCE = 0.55;
 
 const DEG_TO_RAD = Math.PI / 180;
+const CAMERA_COLLISION_STEP = 0.1;
 
 export function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
@@ -60,6 +62,30 @@ export function craftingTableFocus(tableX, tableY, tableZ) {
     return { x: tableX + 0.5, y: tableY + 1.0, z: tableZ + 0.5 };
 }
 
+function distanceBetween(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+function hasClearCameraPath(focus, position, isSolidAt) {
+    if (typeof isSolidAt !== 'function') return true;
+    const dx = position.x - focus.x;
+    const dy = position.y - focus.y;
+    const dz = position.z - focus.z;
+    const distance = Math.hypot(dx, dy, dz);
+    if (!Number.isFinite(distance) || distance < 0.0001) return false;
+
+    const steps = Math.max(1, Math.ceil(distance / CAMERA_COLLISION_STEP));
+    for (let i = 1; i <= steps; i++) {
+        const t = distance * (i / steps);
+        if (isSolidAt(
+            Math.floor(focus.x + (dx / distance) * t),
+            Math.floor(focus.y + (dy / distance) * t),
+            Math.floor(focus.z + (dz / distance) * t),
+        )) return false;
+    }
+    return true;
+}
+
 /**
  * Marcha simples do foco até a posição desejada e recua a câmera para antes do
  * primeiro voxel sólido encontrado (evita atravessar parede/teto).
@@ -70,84 +96,158 @@ export function pullCameraOutOfSolids(focus, desired, isSolidAt, minDistance = C
     const dy = desired.y - focus.y;
     const dz = desired.z - focus.z;
     const dist = Math.hypot(dx, dy, dz);
-    if (dist < 0.0001) return { x: desired.x, y: desired.y, z: desired.z };
+    if (!Number.isFinite(dist) || dist < 0.0001) return { x: desired.x, y: desired.y, z: desired.z };
 
     const nx = dx / dist;
     const ny = dy / dist;
     const nz = dz / dist;
-    const step = 0.2;
-    let safeT = Math.min(minDistance, dist);
+    const step = CAMERA_COLLISION_STEP;
+    const steps = Math.max(1, Math.ceil(dist / step));
+    let lastSafeT = 0;
 
-    for (let t = minDistance; t <= dist + 0.001; t += step) {
-        const clampedT = Math.min(t, dist);
-        const x = focus.x + nx * clampedT;
-        const y = focus.y + ny * clampedT;
-        const z = focus.z + nz * clampedT;
+    for (let i = 1; i <= steps; i++) {
+        const t = dist * (i / steps);
+        const x = focus.x + nx * t;
+        const y = focus.y + ny * t;
+        const z = focus.z + nz * t;
         if (isSolidAt(Math.floor(x), Math.floor(y), Math.floor(z))) {
-            const back = Math.max(minDistance, clampedT - step - 0.2);
+            const back = Math.max(0, t - step * 1.5);
+            const preferred = Math.min(Math.max(0, minDistance), lastSafeT);
+            const safeT = Math.max(preferred, Math.min(lastSafeT, back));
             return {
-                x: focus.x + nx * back,
-                y: focus.y + ny * back,
-                z: focus.z + nz * back,
+                x: focus.x + nx * safeT,
+                y: focus.y + ny * safeT,
+                z: focus.z + nz * safeT,
             };
         }
-        safeT = clampedT;
-        if (clampedT >= dist) break;
-    }
-
-    // Verifica também o ponto final (quando o passo cai exatamente fora).
-    if (isSolidAt(Math.floor(desired.x), Math.floor(desired.y), Math.floor(desired.z))) {
-        const back = Math.max(minDistance, safeT - 0.2);
-        return { x: focus.x + nx * back, y: focus.y + ny * back, z: focus.z + nz * back };
+        lastSafeT = t;
     }
 
     return { x: desired.x, y: desired.y, z: desired.z };
 }
 
-/**
- * Calcula a pose alvo da câmera sobre o ombro direito olhando para o tampo.
- */
-export function computeCraftingCameraTarget({ tableX, tableY, tableZ, playerX, playerY, playerZ, playerEye = 1.62, playerYaw = 0, minDistance = 0.55, isSolidAt = null }) {
+/** Seleciona a primeira pose sem colisão que mantém o tampo visível. */
+export function computeCraftingCameraTarget({
+    tableX, tableY, tableZ,
+    playerX, playerY, playerZ,
+    playerEye = 1.62,
+    playerYaw = 0,
+    backDistance = CRAFTING_CAMERA_BACK_DISTANCE,
+    shoulderOffset = CRAFTING_CAMERA_SHOULDER_OFFSET,
+    heightOffset = CRAFTING_CAMERA_HEIGHT_OFFSET,
+    minDistance = CRAFTING_CAMERA_MIN_DISTANCE,
+    minPlayerDistance = CRAFTING_CAMERA_MIN_PLAYER_DISTANCE,
+    minPitchDeg = CRAFTING_CAMERA_MIN_PITCH_DEG,
+    maxPitchDeg = CRAFTING_CAMERA_MAX_PITCH_DEG,
+    isSolidAt = null,
+}) {
     const focus = craftingTableFocus(tableX, tableY, tableZ);
     const eye = { x: playerX, y: playerY + playerEye, z: playerZ };
-    const dx = focus.x - eye.x, dz = focus.z - eye.z, len = Math.hypot(dx, dz);
-    const fx = len < 0.0001 ? -Math.sin(playerYaw) : dx / len;
-    const fz = len < 0.0001 ? -Math.cos(playerYaw) : dz / len;
-    const rx = -fz, rz = fx;
+
+    // Direção horizontal do jogador para a mesa.
+    let dx = focus.x - eye.x;
+    let dz = focus.z - eye.z;
+    const flatLen = Math.hypot(dx, dz);
+    let forwardX;
+    let forwardZ;
+    if (flatLen < 0.0001) {
+        forwardX = -Math.sin(playerYaw);
+        forwardZ = -Math.cos(playerYaw);
+    } else {
+        forwardX = dx / flatLen;
+        forwardZ = dz / flatLen;
+    }
+
+    // Vetor para a direita do jogador quando ele olha para a mesa.
+    const rightX = -forwardZ;
+    const rightZ = forwardX;
+
+    // Tenta ombros, alturas e a vista frontal antes de recuar por colisão.
     const candidates = [
-        { mode: 'right-standard', back: 0.85, side: 0.72, height: 0.45 },
-        { mode: 'right-low', back: 0.82, side: 0.72, height: 0.22 },
-        { mode: 'left-standard', back: 0.85, side: -0.72, height: 0.45 },
-        { mode: 'left-low', back: 1.05, side: -0.68, height: 0.25 },
-        { mode: 'front-diagonal', back: -0.38, side: 0.72, height: 0.88 },
+        { mode: 'right-standard', backDistance, shoulderOffset, heightOffset, adjustPitch: true },
+        { mode: 'right-low', backDistance: 1.05, shoulderOffset: 0.68, heightOffset: 0.25 },
+        { mode: 'left-standard', backDistance, shoulderOffset: -0.68, heightOffset, adjustPitch: true },
+        { mode: 'left-low', backDistance: 1.05, shoulderOffset: -0.68, heightOffset: 0.25 },
+        { mode: 'front-diagonal', backDistance: -0.45, shoulderOffset: 0.52, heightOffset: 0.72 },
     ];
-    const distEye = p => Math.hypot(p.x-eye.x,p.y-eye.y,p.z-eye.z);
-    const clear = (from,to) => {
-        if (typeof isSolidAt !== 'function') return true;
-        const vx=to.x-from.x, vy=to.y-from.y, vz=to.z-from.z;
-        const n=Math.max(1,Math.ceil(Math.hypot(vx,vy,vz)/0.1));
-        for(let i=1;i<=n;i++){const t=i/n;if(isSolidAt(Math.floor(from.x+vx*t),Math.floor(from.y+vy*t),Math.floor(from.z+vz*t)))return false;}
-        return true;
+    const requestedEyeDistance = Number.isFinite(minPlayerDistance) ? minPlayerDistance : CRAFTING_CAMERA_MIN_PLAYER_DISTANCE;
+    const requestedFocusDistance = Number.isFinite(minDistance) ? minDistance : CRAFTING_CAMERA_MIN_DISTANCE;
+    const requiredEyeDistance = Math.max(CRAFTING_CAMERA_MIN_PLAYER_DISTANCE, requestedEyeDistance);
+    const requiredFocusDistance = Math.max(CRAFTING_CAMERA_MIN_DISTANCE, requestedFocusDistance);
+
+    const candidatePosition = (candidate) => ({
+        x: eye.x - forwardX * candidate.backDistance + rightX * candidate.shoulderOffset,
+        y: eye.y + candidate.heightOffset,
+        z: eye.z - forwardZ * candidate.backDistance + rightZ * candidate.shoulderOffset,
+    });
+    const isValidPosition = (position) =>
+        distanceBetween(position, eye) + 1e-6 >= requiredEyeDistance
+        && distanceBetween(position, focus) + 1e-6 >= requiredFocusDistance
+        && hasClearCameraPath(focus, position, isSolidAt);
+    const makeTarget = (position, mode, { fallback = false, lineOfSight = true } = {}) => {
+        const look = lookAngles(position, focus);
+        return {
+            position,
+            focus,
+            yaw: look.yaw,
+            pitch: look.pitch,
+            mode,
+            fallback,
+            lineOfSight,
+            distanceToEye: distanceBetween(position, eye),
+        };
     };
-    let chosen=null;
-    for(const c of candidates){
-        const p={x:eye.x-fx*c.back+rx*c.side,y:eye.y+c.height,z:eye.z-fz*c.back+rz*c.side};
-        if(c.mode.endsWith('standard')){
-            const horizontal=Math.hypot(focus.x-p.x,focus.z-p.z);
-            p.y=Math.max(p.y,focus.y+horizontal*Math.tan(CRAFTING_CAMERA_MIN_PITCH_DEG*Math.PI/180));
+
+    for (const candidate of candidates) {
+        const base = candidatePosition(candidate);
+        if (!isValidPosition(base)) continue;
+
+        let selected = base;
+        if (candidate.adjustPitch) {
+            let adjusted = { ...base };
+            let look = lookAngles(adjusted, focus);
+            let pitchDeg = -look.pitch / DEG_TO_RAD;
+            const horizontal = Math.max(0.5, Math.hypot(focus.x - adjusted.x, focus.z - adjusted.z));
+            if (pitchDeg < minPitchDeg) {
+                adjusted.y += Math.tan(minPitchDeg * DEG_TO_RAD) * horizontal * 0.15;
+                look = lookAngles(adjusted, focus);
+                pitchDeg = -look.pitch / DEG_TO_RAD;
+            }
+            if (pitchDeg > maxPitchDeg) {
+                adjusted.y -= Math.tan((pitchDeg - maxPitchDeg) * DEG_TO_RAD) * horizontal * 0.35;
+            }
+            if (isValidPosition(adjusted)) selected = adjusted;
         }
-        if(distEye(p)<minDistance)continue;
-        if(typeof isSolidAt==='function'&&(isSolidAt(Math.floor(p.x),Math.floor(p.y),Math.floor(p.z))||!clear(focus,p)))continue;
-        chosen={...c,position:p};break;
+        return makeTarget(selected, candidate.mode);
     }
-    if(!chosen){
-        const c=candidates[4],p={x:eye.x+fx*0.38+rx*c.side,y:eye.y+c.height,z:eye.z+fz*0.38+rz*c.side};
-        if(distEye(p)<minDistance)p.y=eye.y+minDistance;
-        chosen={...c,mode:'fallback-front',position:p};
+
+    // Último recurso: recua um candidato bloqueado, sem entrar na zona da cabeça.
+    if (typeof isSolidAt === 'function') {
+        for (const candidate of candidates) {
+            const desired = candidatePosition(candidate);
+            const receded = pullCameraOutOfSolids(focus, desired, isSolidAt, requiredFocusDistance);
+            if (isValidPosition(receded)) {
+                return makeTarget(receded, `${candidate.mode}-receded`, { fallback: true });
+            }
+        }
     }
-    const look=lookAngles(chosen.position,focus);
-    return {position:chosen.position,focus,yaw:look.yaw,pitch:look.pitch,mode:chosen.mode,eyeDistance:distEye(chosen.position)};
+
+    // Sem nenhuma posição livre, mantém a câmera afastada e expõe o modo degradado.
+    const emergency = candidates
+        .map(candidate => ({ candidate, position: candidatePosition(candidate) }))
+        .filter(({ position }) => distanceBetween(position, eye) + 1e-6 >= requiredEyeDistance)
+        .sort((a, b) => distanceBetween(b.position, eye) - distanceBetween(a.position, eye))[0];
+    const fallbackPosition = emergency?.position || {
+        x: eye.x + forwardX * requiredEyeDistance,
+        y: eye.y + 0.25,
+        z: eye.z + forwardZ * requiredEyeDistance,
+    };
+    return makeTarget(fallbackPosition, 'fallback-obstructed', {
+        fallback: true,
+        lineOfSight: hasClearCameraPath(focus, fallbackPosition, isSolidAt),
+    });
 }
+
 export function createPose({ x, y, z, yaw, pitch }) {
     return {
         x: Number(x) || 0,
@@ -179,17 +279,25 @@ export function createCraftingCameraController({ durationMs = CRAFTING_CAMERA_DU
         progress: 0,
         durationMs,
         table: null,
+        focus: null,
+        viewMode: null,
+        fallback: false,
+        lineOfSight: null,
         from: null,
         to: null,
         homePose: null,
         pose: null,
         onArrive: null,
 
-        open({ table, fromPose, toPose, homePose = null, onArrive = null }) {
+        open({ table, focus = null, viewMode = 'right-standard', fallback = false, lineOfSight = true, fromPose, toPose, homePose = null, onArrive = null }) {
             this.active = true;
             this.mode = 'entering';
             this.progress = 0;
             this.table = table ? { ...table } : null;
+            this.focus = focus ? { ...focus } : null;
+            this.viewMode = viewMode;
+            this.fallback = Boolean(fallback);
+            this.lineOfSight = Boolean(lineOfSight);
             this.from = createPose(fromPose);
             this.to = createPose(toPose);
             // homePose: destino de retorno (olhos do jogador + look.yaw/pitch original).
@@ -221,6 +329,10 @@ export function createCraftingCameraController({ durationMs = CRAFTING_CAMERA_DU
             this.mode = 'idle';
             this.progress = 0;
             this.table = null;
+            this.focus = null;
+            this.viewMode = null;
+            this.fallback = false;
+            this.lineOfSight = null;
             this.from = null;
             this.to = null;
             this.homePose = null;

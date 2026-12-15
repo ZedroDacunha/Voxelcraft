@@ -199,7 +199,7 @@ import {
 import { getWorkerCoordinator } from './worker-coordinator.js';
 import { setHurtFlash, setInputBindings, setInventoryUnlockPending, setInvuln, setLastPointerKind,
     hurtFlash, inventoryUnlockPending, lastPointerKind } from './game-hud-input.js';
-import { cancelCraftingTableCamera, getCraftingCamera, isCraftingTableOpen } from './game-hud-input.js';
+import { cancelCraftingTableCamera, getCraftingCamera, getCraftingTableStation, isCraftingTableOpen } from './game-hud-input.js';
 import {
     NO_FURNACES, createCrackAssets, dropSelectedItem, meshFrustum, meshViewProjection, openStation, placeBed, placeWoodDoor, selectionCenter, selectionGlow, strikeCreature, toggleWoodDoor, updateContactShadows, updateCrackVisual, updateCreatureLightsFromVoxels, updateFurnaces, updateItemEntities, updateMining, updateTarget,
 } from './game-block-actions.js';
@@ -1977,8 +1977,26 @@ async function init() {
 
     if (new URLSearchParams(location.search).has('debug')) {
         window.dbg = {
-            craftingCamera: () => { const cam=getCraftingCamera(); return { mode:cam.cameraMode || cam.mode, transition:cam.mode, active:cam.isCraftingViewActive(), table:cam.table?{...cam.table}:null, pose:cam.getPose() }; },
             position: () => player.pos.toArray(),
+            craftingCamera: () => {
+                const cam = getCraftingCamera();
+                const pose = cam.getPose();
+                const eye = { x: player.pos.x, y: player.pos.y + player.eye, z: player.pos.z };
+                return {
+                    mode: cam.mode,
+                    viewMode: cam.viewMode,
+                    active: cam.isCraftingViewActive(),
+                    fallback: cam.fallback,
+                    lineOfSight: cam.lineOfSight,
+                    station: cam.table ? { ...cam.table } : getCraftingTableStation(),
+                    focus: cam.focus ? { ...cam.focus } : null,
+                    position: pose,
+                    target: cam.to ? { ...cam.to } : null,
+                    distanceToEye: pose ? Math.hypot(pose.x - eye.x, pose.y - eye.y, pose.z - eye.z) : null,
+                    targetDistanceToEye: cam.to ? Math.hypot(cam.to.x - eye.x, cam.to.y - eye.y, cam.to.z - eye.z) : null,
+                    cameraPosition: camera.position.toArray(),
+                };
+            },
             fallingLeaves: () => ({ count: fallingLeaves.count, trees: fallingLeaves.treeCount }),
             peerPosition: () => peerAvatar?.root.visible ? peerAvatar.root.position.toArray() : null,
             damage: (n = 1) => { setInvuln(0); takeDamage(n); },

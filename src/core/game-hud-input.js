@@ -95,38 +95,63 @@ function isSolidBlockForCraftingCamera(x, y, z) {
 }
 
 function openCraftingTableCamera(stationData) {
-    const candidates = [stationData, currentHit, station];
-    let tableX, tableY, tableZ;
-    for (const candidate of candidates) {
-        if (typeof candidate?.x !== 'number' || typeof candidate?.y !== 'number' || typeof candidate?.z !== 'number') continue;
-        if (candidate === currentHit && world?.getBlock(candidate.x,candidate.y,candidate.z) !== ID.CRAFTING_TABLE) continue;
-        if (candidate === station && candidate?.type && candidate.type !== 'crafting') continue;
-        tableX=candidate.x; tableY=candidate.y; tableZ=candidate.z; break;
-    }
-    if(typeof tableX!=='number'||typeof tableY!=='number'||typeof tableZ!=='number')return false;
-    const fromPose=currentCraftingTablePose(), homePose=currentFirstPersonPose();
-    const target=computeCraftingCameraTarget({tableX,tableY,tableZ,playerX:player.pos.x,playerY:player.pos.y,playerZ:player.pos.z,playerEye:player.eye,playerYaw:look.yaw,isSolidAt:isSolidBlockForCraftingCamera});
-    const tableStation={x:tableX,y:tableY,z:tableZ};
-    craftingCamera.cameraMode = target.mode;
-    craftingCamera.open({table:tableStation,fromPose,homePose,toPose:createPose({x:target.position.x,y:target.position.y,z:target.position.z,yaw:target.yaw,pitch:target.pitch})});
+    const sources = [
+        { value: stationData, name: 'stationData' },
+        { value: currentHit, name: 'currentHit' },
+        { value: station, name: 'station' },
+    ];
+    const selected = sources.find(({ value, name }) => {
+        if (![value?.x, value?.y, value?.z].every(Number.isFinite)) return false;
+        if (name === 'station' && value.type !== 'crafting') return false;
+        return world?.getBlock(value.x, value.y, value.z) === ID.CRAFTING_TABLE;
+    })?.value;
+    if (!selected) return false;
+
+    const { x: tableX, y: tableY, z: tableZ } = selected;
+    const fromPose = currentCraftingTablePose();
+    // homePose = posição atual dos olhos + look.yaw/pitch original (destino de retorno).
+    const homePose = currentFirstPersonPose();
+    const target = computeCraftingCameraTarget({
+        tableX, tableY, tableZ,
+        playerX: player.pos.x,
+        playerY: player.pos.y,
+        playerZ: player.pos.z,
+        playerEye: player.eye,
+        playerYaw: look.yaw,
+        isSolidAt: isSolidBlockForCraftingCamera,
+    });
+    const tableStation = { x: tableX, y: tableY, z: tableZ };
     camera.updateMatrixWorld();
-    craftingTableOpen=craftingCamera.isCraftingViewActive();
-    craftingTableStation=craftingTableOpen?tableStation:null;
-    if(!craftingTableOpen){craftingCamera.cancel();return false;}
+    craftingCamera.open({
+        table: tableStation,
+        focus: target.focus,
+        viewMode: target.mode,
+        fallback: target.fallback,
+        lineOfSight: target.lineOfSight,
+        fromPose,
+        homePose,
+        toPose: createPose({
+            x: target.position.x,
+            y: target.position.y,
+            z: target.position.z,
+            yaw: target.yaw,
+            pitch: target.pitch,
+        }),
+    });
+    craftingTableOpen = craftingCamera.isCraftingViewActive();
+    craftingTableStation = craftingTableOpen ? tableStation : null;
+    if (!craftingTableOpen) {
+        craftingCamera.cancel();
+        return false;
+    }
     return true;
 }
 
 function closeCraftingTableCamera({ onArrive = null } = {}) {
     const cam = craftingCamera;
     const camActive = cam.isCraftingViewActive();
-    // O estado visual da bancada precisa permanecer até syncPauseMenu observar
-    // craftingLeaving no callback; só então a classe pode sair do body.
-    const finishClose = () => {
-        if (typeof onArrive === 'function') onArrive();
-        document.body.classList.remove('crafting-table-open');
-    };
     if (!craftingTableOpen && !camActive) {
-        finishClose();
+        if (typeof onArrive === 'function') onArrive();
         return;
     }
     craftingTableOpen = false;
@@ -135,7 +160,7 @@ function closeCraftingTableCamera({ onArrive = null } = {}) {
     // Câmera não está ativa/em transição: limpa estado sem iniciar leaving (evita salto).
     if (!camActive || cam.mode === 'idle') {
         cam.cancel();
-        finishClose();
+        if (typeof onArrive === 'function') onArrive();
         return;
     }
 
@@ -159,7 +184,7 @@ function closeCraftingTableCamera({ onArrive = null } = {}) {
         yaw: camera.rotation.y,
         pitch: camera.rotation.x,
     });
-    cam.close({ toPose, onArrive: finishClose, fromPose: realCameraPose });
+    cam.close({ toPose, onArrive, fromPose: realCameraPose });
 }
 
 function cancelCraftingTableCamera({ snapToHome = true } = {}) {
@@ -1132,6 +1157,7 @@ function closeInventory(relock) {
     const shouldRelock = Boolean(relock) && !touchMode;
 
     const finishCraftingClose = () => {
+        document.body.classList.remove('crafting-table-open');
         if (touchMode) {
             syncPauseMenu();
             return;
@@ -1140,20 +1166,14 @@ function closeInventory(relock) {
             syncPauseMenu({ locked: true });
             return;
         }
-        const keepHudVisible = () => {
-            document.body.classList.remove('is-paused');
-            const menu = document.getElementById('menu');
-            if (menu) menu.style.display = 'none';
-        };
         if (shouldRelock) {
-            // O pedido imediato já ocorreu no gesto do usuário; esta segunda
-            // tentativa recupera o lock se a primeira terminou durante o leaving.
+            // Fallback: se o lock imediato falhou/expirou, tenta de novo.
             requestLock().then(ok => {
-                if (!ok) keepHudVisible();
-            }).catch(keepHudVisible);
+                if (!ok) syncPauseMenu({ locked: false });
+            });
             return;
         }
-        keepHudVisible();
+        syncPauseMenu({ locked: false });
     };
 
     if (wasCraftingTable) {
@@ -1743,8 +1763,6 @@ function updateDebug(rawDt) {
     const frameSample = debugFrameSamples.summary();
     const meshStats=world.meshQueue?.stats;
     const meshText=meshStats?`Mesher workers: ${meshStats.busy}/${meshStats.workers} ocupados | HIGH ${meshStats.high} (+${meshStats.highReady} prontas) | NORMAL ${meshStats.normal} (+${meshStats.normalReady} prontas) | obsoletas ${meshStats.stale} | média ${meshStats.averageMs.toFixed(1)} ms`:'Mesher síncrono';
-    const craftingCamState = getCraftingCamera();
-    const craftingMode = craftingCamState.cameraMode || craftingCamState.mode || 'idle';
     const sampleText = frameSample ? `${frameSample.frames} quadros / ${frameSample.seconds.toFixed(1)} s | FPS médio ${frameSample.fps.toFixed(1)} | p95 ${frameSample.p95.toFixed(1)} ms | >50 ms: ${frameSample.slow}` : 'aguardando quadros';
     // Linha do coordenador: núcleos, workers ativos/alvo, modo de vazão e
     // quantos jobs NORMAL foram adiados. Compacta para caber no F3.
@@ -1752,9 +1770,13 @@ function updateDebug(rawDt) {
     try {
         workerLine = getWorkerCoordinator().formatTelemetry();
     } catch { workerLine = 'Workers: indisponível'; }
+    const craftingCameraMode = craftingCamera.viewMode
+        ? `${craftingCamera.mode} (${craftingCamera.viewMode}${craftingCamera.fallback ? ', fallback' : ''})`
+        : craftingCamera.mode;
     if (document.body.classList.contains('touch-mode')) {
         debugEl.textContent = `Diagnóstico | FPS: ${fps}
 ${sampleText}
+Bancada cam: ${craftingCameraMode}
 Filas: geração ${world.genQueue.length} | malha ${world.meshPending??world.dirty.size} | GLSL ${renderer.info.programs?.length??0}
 ${meshText}
 CPU ${perf.avg.toFixed(1)} ms | malha ${world.lastMeshMs.toFixed(1)} ms | luz ${world.lastLightMs.toFixed(1)} ms
@@ -1775,6 +1797,7 @@ Nuvens: ${worldClouds.cells} células (de ${WORLD_CLOUD_CONFIG.gridSize * WORLD_
 Seed: ${SEED}
 XYZ: ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)}
 Chunk: ${floorDiv(p.x, CHUNK_SIZE)}, ${floorDiv(p.z, CHUNK_SIZE)}
+Bancada cam: ${craftingCameraMode}
 Chunks: ${world.chunks.size} | fila geração: ${world.genQueue.length} | fila malha: ${world.meshPending??world.dirty.size} | programas GLSL: ${renderer.info.programs?.length??0}
 ${meshText}
 No chão: ${player.onGround}
@@ -1785,7 +1808,6 @@ Item na mão: ${selectedItemText()}
 Vida ${health} | Fome ${hunger} | Fôlego ${breath} | Saturação ${saturation.toFixed(1)} | Exaustão ${exhaustion.toFixed(2)}
 CPU/quadro: média ${perf.avg.toFixed(1)} ms | pior ${perf.worstShown.toFixed(1)} ms | mesherMs ${world.lastMeshMs.toFixed(1)} ms | luz ${world.lastLightMs.toFixed(1)} ms | último save: ${perf.buildMs.toFixed(1)} ms
 Última pausa >60 ms: ${perf.lastLong}
-Bancada cam: ${craftingMode}
 ${workerLine}
 Desenho: ${renderer.info.render.calls} chamadas | ${(renderer.info.render.triangles / 1000).toFixed(0)}k triângulos | escala de render ${gfx.scale.toFixed(2)} (${gfx.auto ? 'auto' : 'manual'}) · resolução ${resolutionLabel(resolutionMode)} · F4 muda`;
 }

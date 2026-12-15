@@ -17,24 +17,22 @@ function approx(actual, expected, eps = 1e-6) {
     assert.ok(Math.abs(actual - expected) <= eps, `esperado ${expected}, recebeu ${actual}`);
 }
 
-test('câmera escolhe posição rebaixada sob teto de três blocos sem colapsar no olho', () => {
-    const target=computeCraftingCameraTarget({tableX:0,tableY:0,tableZ:0,playerX:0.5,playerY:0,playerZ:1.8,playerEye:1.62,playerYaw:0,isSolidAt:(x,y,z)=>y>=2});
-    assert.equal(target.mode,'right-low');
-    assert.ok(target.eyeDistance>=0.55);
-    assert.ok(target.position.y<2);
-});
+function distanceBetween(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
 
-test('câmera procura ombro esquerdo ou vista frontal quando parede bloqueia o lado direito', () => {
-    const target=computeCraftingCameraTarget({tableX:0,tableY:0,tableZ:0,playerX:0.5,playerY:0,playerZ:1.8,playerEye:1.62,playerYaw:0,isSolidAt:(x,y,z)=>x>=1});
-    assert.match(target.mode,/left|front|fallback/);
-    assert.ok(target.eyeDistance>=0.55);
-});
-
-test('bancada junto à parede traseira mantém distância mínima da cabeça', () => {
-    const target=computeCraftingCameraTarget({tableX:0,tableY:0,tableZ:0,playerX:0.5,playerY:0,playerZ:1.8,playerEye:1.62,playerYaw:0,isSolidAt:(x,y,z)=>z>=2});
-    assert.ok(target.eyeDistance>=0.55);
-    assert.ok(Number.isFinite(target.position.x+target.position.y+target.position.z));
-});
+function assertClearCameraView(target, eye, isSolidAt) {
+    assert.ok(distanceBetween(target.position, eye) >= 0.55, `câmera colapsou na cabeça: ${distanceBetween(target.position, eye)}`);
+    const distance = distanceBetween(target.position, target.focus);
+    const steps = Math.ceil(distance / 0.1);
+    for (let i = 1; i <= steps; i++) {
+        const t = distance * (i / steps);
+        const x = target.focus.x + (target.position.x - target.focus.x) * (t / distance);
+        const y = target.focus.y + (target.position.y - target.focus.y) * (t / distance);
+        const z = target.focus.z + (target.position.z - target.focus.z) * (t / distance);
+        assert.equal(isSolidAt(Math.floor(x), Math.floor(y), Math.floor(z)), false, 'linha de visão do tampo deve ficar livre');
+    }
+}
 
 test('foco da bancada é o centro do tampo 3x3', () => {
     const focus = craftingTableFocus(10, 5, -3);
@@ -94,6 +92,66 @@ test('calcula câmera no ombro direito mirando o tampo da bancada, sem obstruç�
     assert.deepEqual(again, target);
 });
 
+test('sala com teto de três blocos mantém câmera afastada e com linha de visão livre', () => {
+    const eye = { x: 0.5, y: 1.62, z: 2 };
+    const isSolidAt = (x, y, z) => y === 3 && x >= -2 && x <= 3 && z >= -2 && z <= 4;
+    const target = computeCraftingCameraTarget({
+        tableX: 0, tableY: 0, tableZ: 0,
+        playerX: 0.5, playerY: 0, playerZ: 2,
+        playerEye: 1.62, playerYaw: 0,
+        isSolidAt,
+    });
+
+    assert.equal(target.mode, 'right-standard');
+    assertClearCameraView(target, eye, isSolidAt);
+    assert.ok(target.position.y < 3, `câmera deve caber abaixo do teto: y=${target.position.y}`);
+});
+
+test('teto baixo escolhe o ombro direito rebaixado sem aproximar a câmera dos olhos', () => {
+    const eye = { x: 0.5, y: 1.62, z: 2 };
+    const isSolidAt = (x, y, z) => y >= 2 && x >= -2 && x <= 3 && z >= -2 && z <= 4;
+    const target = computeCraftingCameraTarget({
+        tableX: 0, tableY: 0, tableZ: 0,
+        playerX: 0.5, playerY: 0, playerZ: 2,
+        playerEye: 1.62, playerYaw: 0,
+        isSolidAt,
+    });
+
+    assert.equal(target.mode, 'right-low');
+    assertClearCameraView(target, eye, isSolidAt);
+    assert.ok(target.position.y < 2, `câmera rebaixada deve ficar abaixo do teto: y=${target.position.y}`);
+});
+
+test('parede lateral à direita troca a câmera para o ombro esquerdo', () => {
+    const eye = { x: 0.5, y: 1.62, z: 2 };
+    const isSolidAt = (x, y) => x === 1 && y >= 1 && y <= 4;
+    const target = computeCraftingCameraTarget({
+        tableX: 0, tableY: 0, tableZ: 0,
+        playerX: 0.5, playerY: 0, playerZ: 2,
+        playerEye: 1.62, playerYaw: 0,
+        isSolidAt,
+    });
+
+    assert.equal(target.mode, 'left-standard');
+    assertClearCameraView(target, eye, isSolidAt);
+    assert.ok(target.position.x < eye.x, 'câmera deve contornar a parede pelo lado esquerdo');
+});
+
+test('parede traseira escolhe vista elevada frontal/diagonal ao invés de colapsar', () => {
+    const eye = { x: 0.5, y: 1.62, z: 2 };
+    const isSolidAt = (x, y, z) => z === 3 && y >= 1 && y <= 4 && x >= -2 && x <= 3;
+    const target = computeCraftingCameraTarget({
+        tableX: 0, tableY: 0, tableZ: 0,
+        playerX: 0.5, playerY: 0, playerZ: 2,
+        playerEye: 1.62, playerYaw: 0,
+        isSolidAt,
+    });
+
+    assert.equal(target.mode, 'front-diagonal');
+    assertClearCameraView(target, eye, isSolidAt);
+    assert.ok(target.position.z < eye.z, 'câmera deve ficar à frente do jogador');
+});
+
 test('abertura da bancada ativa câmera de ombro direito sem obstrução', () => {
     const controller = createCraftingCameraController({ durationMs: 100 });
     const fromFpp = createPose({ x: 10.5, y: 7.62, z: 12, yaw: 0, pitch: 0 });
@@ -111,6 +169,10 @@ test('abertura da bancada ativa câmera de ombro direito sem obstrução', () =>
 
     controller.open({
         table: { x: 10, y: 5, z: 10 },
+        focus: target.focus,
+        viewMode: target.mode,
+        fallback: target.fallback,
+        lineOfSight: target.lineOfSight,
         fromPose: fromFpp,
         homePose: fromFpp,
         toPose: createPose({ x: target.position.x, y: target.position.y, z: target.position.z, yaw: target.yaw, pitch: target.pitch }),
@@ -118,6 +180,8 @@ test('abertura da bancada ativa câmera de ombro direito sem obstrução', () =>
 
     assert.equal(controller.isCraftingViewActive(), true);
     assert.equal(controller.mode, 'entering');
+    assert.equal(controller.viewMode, 'right-standard');
+    assert.deepEqual(controller.focus, target.focus);
     assert.deepEqual(controller.homePose, fromFpp);
 
     // Avança até ficar ativo no ombro.
@@ -416,6 +480,12 @@ test('contrato de integração: render não cancela por !playing() e reaplica po
     const fs = await import('node:fs');
     const game = fs.readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
     const hud = fs.readFileSync(new URL('../src/core/game-hud-input.js', import.meta.url), 'utf8');
+
+    assert.match(hud, /value: currentHit, name: 'currentHit'/, 'coordenadas podem vir do bloco na mira');
+    assert.match(hud, /value: station, name: 'station'/, 'coordenadas também podem vir da estação ativa');
+    assert.match(hud, /camera\.updateMatrixWorld\(\);\s*craftingCamera\.open\(/, 'matriz da câmera deve ser atualizada ao abrir');
+    assert.match(hud, /Bancada cam: \$\{craftingCameraMode\}/, 'F3 deve mostrar o modo da câmera da bancada');
+    assert.match(game, /craftingCamera:\s*\(\)\s*=>/, 'debug deve expor window.dbg.craftingCamera()');
 
     // Não pode cancelar crafting cam só porque !playing() (pointer lock solto no inventário).
     assert.doesNotMatch(

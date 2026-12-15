@@ -74,23 +74,6 @@
     .islot.out { width: calc(var(--inv-slot-size) * 1.18); height: calc(var(--inv-slot-size) * 1.18); border-color: #997733; }
     .islot .slot-icon { width: calc(var(--inv-slot-size) * 0.68); height: calc(var(--inv-slot-size) * 0.68); }
     .islot .slot-count { font-size: clamp(8px, calc(var(--inv-slot-size) * 0.27), 12px); }
-    /* Grade 3x3 e saída da bancada mantêm pixels nítidos e ícones totalmente visíveis. */
-    #inv-craft .islot, #inv-out .islot, #craft-grid .slot, #craft-output {
-        image-rendering: pixelated; opacity: 1; visibility: visible;
-    }
-    #inv-craft .slot-icon, #inv-out .slot-icon, #craft-grid .slot-icon, #craft-output .slot-icon {
-        image-rendering: pixelated; opacity: 1; visibility: visible;
-    }
-    body.crafting-table-compact-mode #inv-craft .islot,
-    body.crafting-table-compact-mode #inv-out .islot,
-    body.crafting-table-compact-mode #craft-grid .slot,
-    body.crafting-table-compact-mode #craft-output,
-    body.crafting-table-compact-mode #inv-craft .slot-icon,
-    body.crafting-table-compact-mode #inv-out .slot-icon,
-    body.crafting-table-compact-mode #craft-grid .slot-icon,
-    body.crafting-table-compact-mode #craft-output .slot-icon {
-        image-rendering: pixelated; opacity: 1; visibility: visible;
-    }
     #inv-cursor { position: fixed; width: 30px; height: 30px; pointer-events: none; z-index: 12; display: none; }
     #inv-tooltip { position: fixed; pointer-events: none; z-index: 13; display: none; background: rgba(20,0,30,0.92); border: 2px solid #3a1a5c; color: #fff; font: 12px monospace; padding: 3px 6px; white-space: pre; }
 
