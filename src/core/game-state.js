@@ -118,7 +118,8 @@ async function loadThreeModules() {
 }
 
 export const { THREE, PointerLockControls } = await loadThreeModules();
-export const { spritePixels, createAtlasTexture } = createTextureTools(THREE);
+export const textureTools = createTextureTools(THREE);
+export const { spritePixels, createAtlasTexture } = textureTools;
 export const inventoryAssets = createInventoryAssets(THREE);
 
 // Preferências da tela de opções (localStorage). O menu grava e este módulo

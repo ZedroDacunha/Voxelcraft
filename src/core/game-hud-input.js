@@ -66,6 +66,12 @@ function emitCraftingGridChange(detail) {
     if (typeof craftingGridChangeHandler === 'function') craftingGridChangeHandler(detail);
 }
 
+/** Cópia rasa dos nove slots de um snapshot (o payload não compartilha estado). */
+function craftingGridSlotsCopy(snapshot) {
+    const slots = snapshot?.slots;
+    return Array.from({ length: 9 }, (_, i) => (slots?.[i] ? { ...slots[i] } : null));
+}
+
 let lastCraftGridSnapshot = null;
 let pendingCraftGridAction = null;
 
@@ -93,10 +99,26 @@ function openCraftingTablePanel(stationData) {
     lastCraftGridSnapshot = snapshotCraftingGrid(craftInv.slots, craftN);
     document.body.classList.add('crafting-table-compact-mode');
     document.body.classList.add('crafting-table-open');
+    // Abriu a bancada: o display 3D do tampo recebe a estação e a grade atual.
+    emitCraftingGridChange({
+        action: 'open',
+        station: { ...craftingTableStation },
+        slots: craftingGridSlotsCopy(lastCraftGridSnapshot),
+        changes: [],
+    });
     return true;
 }
 
 function closeCraftingTablePanel() {
+    // Avisa antes de limpar: o gancho ainda precisa ver `craftingTableOpen`.
+    if (craftingTableOpen) {
+        emitCraftingGridChange({
+            action: 'close',
+            station: null,
+            slots: Array(9).fill(null),
+            changes: [],
+        });
+    }
     craftingTableOpen = false;
     craftingTableStation = null;
     lastCraftGridSnapshot = null;
@@ -815,15 +837,24 @@ function renderInventory() {
         craftResult = matchRecipe(craftInv, craftN);
         refreshSlot(outSlotEl, craftResult);
         const snap = snapshotCraftingGrid(craftInv.slots, craftN);
-        if (craftingTableOpen && craftingGridChanged(lastCraftGridSnapshot, snap)) {
+        if (craftingTableOpen && craftingTableStation && craftingGridChanged(lastCraftGridSnapshot, snap)) {
             const change = buildCraftingGridChange(lastCraftGridSnapshot, snap, { craftResult });
             if (pendingCraftGridAction) {
                 change.action = pendingCraftGridAction;
                 pendingCraftGridAction = null;
             }
             lastCraftGridSnapshot = snap;
-            emitCraftingGridChange(change);
-        } else if (craftingTableOpen) {
+            // Cada alteração da grade (clique, arraste com botão direito,
+            // shift-clique, livro de receitas, consumo do craft) sai com a
+            // estação e os nove slots para o display 3D do tampo. Os campos
+            // do diff (`toSlot`, `fromSlot`, `itemId`, `craftN`, `result`)
+            // seguem no topo do payload, como no contrato anterior.
+            emitCraftingGridChange({
+                ...change,
+                station: { ...craftingTableStation },
+                changes: [change],
+            });
+        } else if (craftingTableOpen && craftingTableStation) {
             if (pendingCraftGridAction) pendingCraftGridAction = null;
             lastCraftGridSnapshot = snap;
         } else {

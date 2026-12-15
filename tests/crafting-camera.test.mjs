@@ -316,6 +316,10 @@ hud.renderInventory();
 hud.setCraftingGridChangeHandler(null);
 const gridAfter = snapshotCamera();
 
+// O fechamento também avisa o gancho (ação close) antes de limpar o estado.
+const closeEvents = [];
+hud.setCraftingGridChangeHandler(detail => closeEvents.push(detail));
+
 // 3) Coords inválidas (bloco não é bancada): não liga o modo compacto.
 hud.closeInventory(false);
 controlsStub.isLocked = true;
@@ -344,6 +348,7 @@ document.getElementById('menu').style.display = 'grid';
 document.body.classList.add('is-paused');
 hud.closeInventory(true);
 await new Promise(resolve => setTimeout(resolve, 0));
+hud.setCraftingGridChangeHandler(null);
 const closed = {
     inventoryOpen: estado.inventoryOpen,
     craftingOpen: hud.isCraftingTableOpen(),
@@ -370,7 +375,7 @@ const closedByDeath = {
     camera: snapshotCamera(),
 };
 
-console.log(JSON.stringify({ planksId: ID.PLANKS, baseline, plainOpen, plainClosed, opened, gridAfter, gridEvents, invalidOpen, closed, closedByDeath }));
+console.log(JSON.stringify({ planksId: ID.PLANKS, baseline, plainOpen, plainClosed, opened, gridAfter, gridEvents, closeEvents, invalidOpen, closed, closedByDeath }));
 `);
 
         const run = spawnSync(process.execPath, [runner], { encoding: 'utf8', timeout: 60_000 });
@@ -404,16 +409,35 @@ console.log(JSON.stringify({ planksId: ID.PLANKS, baseline, plainOpen, plainClos
         approx(r.opened.camera.look.yaw, r.baseline.look.yaw, 1e-12);
         approx(r.opened.camera.look.pitch, r.baseline.look.pitch, 1e-12);
 
-        // Gancho da grade emite fill/empty e não mexe na câmera.
-        assert.equal(r.gridEvents.length, 2, 'gancho recebe as duas mudanças da grade');
-        assert.equal(r.gridEvents[0].action, 'fill');
-        assert.equal(r.gridEvents[0].toSlot, 0);
-        assert.equal(r.gridEvents[0].itemId, r.planksId);
-        assert.equal(r.gridEvents[0].craftN, 3);
-        assert.equal(r.gridEvents[1].action, 'empty');
-        assert.equal(r.gridEvents[1].fromSlot, 0);
+        // Gancho da grade: abrir (open), alterar (fill/empty) e fechar (close).
+        assert.equal(r.gridEvents.length, 3, 'gancho recebe abertura e as duas mudanças da grade');
+        assert.equal(r.gridEvents[0].action, 'open', 'abrir a bancada avisa o display 3D do tampo');
+        assert.deepEqual(r.gridEvents[0].station, { x: 0, y: 0, z: 0 });
+        assert.deepEqual(r.gridEvents[0].slots, Array(9).fill(null));
+        assert.deepEqual(r.gridEvents[0].changes, []);
+        assert.equal(r.gridEvents[1].action, 'fill');
+        assert.equal(r.gridEvents[1].toSlot, 0);
+        assert.equal(r.gridEvents[1].itemId, r.planksId);
+        assert.equal(r.gridEvents[1].craftN, 3);
+        assert.deepEqual(r.gridEvents[1].station, { x: 0, y: 0, z: 0 });
+        assert.equal(r.gridEvents[1].slots[0].id, r.planksId);
+        assert.equal(r.gridEvents[1].slots[0].count, 2);
+        assert.equal(r.gridEvents[1].changes.length, 1);
+        assert.equal(r.gridEvents[1].changes[0].action, 'fill');
+        assert.equal(r.gridEvents[2].action, 'empty');
+        assert.equal(r.gridEvents[2].fromSlot, 0);
+        assert.equal(r.gridEvents[2].changes[0].action, 'empty');
+        assert.ok(r.gridEvents[2].slots.every(slot => slot === null), 'slots do payload refletem a grade vazia');
         approx(r.gridAfter.pos[0], r.baseline.pos[0], 1e-6);
         assert.ok(r.gridAfter.quatError < 1e-6);
+
+        // Fechar emite close com station/slots limpos antes de zerar o estado.
+        assert.ok(r.closeEvents.length >= 1, 'fechar a bancada avisa o display');
+        const closeEvent = r.closeEvents[r.closeEvents.length - 1];
+        assert.equal(closeEvent.action, 'close');
+        assert.equal(closeEvent.station, null);
+        assert.deepEqual(closeEvent.slots, Array(9).fill(null));
+        assert.deepEqual(closeEvent.changes, []);
 
         // 3) Coordenadas que não são bancada não ativam o modo compacto.
         assert.equal(r.invalidOpen.inventoryOpen, true);
