@@ -303,7 +303,7 @@ function stormComfort() {
  * um significado só no projeto: o mesmo que abafa a chuva abafa o trovão.
  */
 function rainShelteredForThunder() {
-    if (!world?.rain || !worldRunning || dead) return false;
+    if (!world?.rain || dead || !(playing() || chat.open || (inventoryOpen && !pauseMenuShown))) return false;
     const eye = camera.position;
     world.rain.ceilings.center(eye.x, eye.z);
     // O teto precisa estar **acima** da cabeça; dentro de uma caverna o valor é
@@ -2113,7 +2113,8 @@ function animate() {
     // Com o chat aberto o mundo continua rodando (como no Minecraft): o sol
     // anda, a água corre, os bichos vivem. Só o jogador é que fica parado,
     // porque o mouse está solto e as teclas vão para a linha de digitação.
-    const worldRunning = playing() || chat.open;
+    const inventoryWorldActive = Boolean(inventoryOpen && !pauseMenuShown && !dead);
+    const worldRunning = playing() || chat.open || inventoryWorldActive;
     // Bancada aberta em single-player: o mundo ambiente continua rodando (céu,
     // chuva, bichos, fornalhas) atrás do painel compacto, com inputs/física do
     // jogador bloqueados pelo inventário aberto. A câmera não se move.
