@@ -44,16 +44,18 @@ import { DAY_LENGTH, INVULN_TIME, WATER_LEVEL } from '../world/world-constants.j
 import { createSuffocationFeedback } from './game-suffocation-feedback.js';
 import { applyTouchPositions, armorSlots, breath, breathTimer, cancelEating, chat, chests, clearTouchAim, craftInv, currentHit, cursorHeld, dead, eat, exhaustion, fingerAimEnabled, furnaces, gfx, haptic, haptics, health, heldFlameMesh, heldId, heldMesh, hintTouchPortrait, hunger, inventory, inventoryOpen, isCrouching, isSprinting, itemEntities, mining, pendingAppleCrumbBites, perf, player, playerLighting, playing, publishLocalContainer, readObjectLight, refreshHeldItem, requestLock, resetInputFlags, resolutionMode, respawnOrigin, saturation, saveGame, saveManager, selectedSlot, setChestOpen, showToast, showTouchCollisionStatus, spawnItemEntity, startPlay, stopSleep, syncPauseMenu, syncTouchUi, tmpDir, touchActive, touchAim, touchAimMode, touchEditing, touchImmersive, touchMode, touchPositions, touchSafeBounds, touchStandalone, updateFurnaceBars, updateSky, updateTouchHotbar, viewportSize, visibleTouchPieces, waitForWorldRegion, worldClock, worldSaveReady, setInventoryOpen, setTouchPositions, setTouchEditingState, setTouchAimMode, setExhaustion, setHealth, setHunger, setSaturation, setBreath, setBreathTimer, setDead, setTouchActive, GAME_SETTINGS, HELD_TOOL_KINDS, SEED, camera, isCreative, online, onlineGuest, playerArmor, renderer, setFurnaceDirty, setGameMode, setStation, worldSky, EAT_TIME, world, audio, creativeFlight, station, worldClouds, THREE , setRefreshHotbarAfterDamage, controls} from './game-state.js';
 import { readRainCeiling } from '../world/world-rain.js';
-import { look, applyLook, cameraView, setCameraView, setPauseMenuShown } from './game-state.js';
-import { computeCraftingCameraTarget, createCraftingCameraController, createPose, snapshotCraftingGrid, craftingGridChanged, buildCraftingGridChange } from '../player/crafting-camera.js';
+import { look, setPauseMenuShown } from './game-state.js';
+import { snapshotCraftingGrid, craftingGridChanged, buildCraftingGridChange } from '../player/crafting-camera.js';
 
-const craftingCamera = createCraftingCameraController();
+// Estado da bancada 3x3 aberta no mundo. A câmera fica parada em 1ª pessoa,
+// exatamente onde o jogador interagiu: o painel compacto (classes no body)
+// apenas libera o tampo à vista. O gancho de mudanças da grade segue pronto
+// para a etapa futura de itens 3D sobre a bancada.
 let craftingTableOpen = false;
 let craftingTableStation = null; // { x, y, z }
 let craftingGridChangeHandler = null;
 
 function isCraftingTableOpen() { return craftingTableOpen; }
-function getCraftingCamera() { return craftingCamera; }
 function getCraftingTableStation() { return craftingTableStation; }
 function setCraftingGridChangeHandler(handler) {
     craftingGridChangeHandler = typeof handler === 'function' ? handler : null;
@@ -67,34 +69,9 @@ function emitCraftingGridChange(detail) {
 let lastCraftGridSnapshot = null;
 let pendingCraftGridAction = null;
 
-function currentCraftingTablePose() {
-    // Mantém posição real da câmera; yaw/pitch vêm do look (fonte de verdade da 1ª pessoa).
-    return createPose({
-        x: camera.position.x,
-        y: camera.position.y,
-        z: camera.position.z,
-        yaw: look.yaw,
-        pitch: look.pitch,
-    });
-}
-
-function currentFirstPersonPose() {
-    return createPose({
-        x: player.pos.x,
-        y: player.pos.y + player.eye,
-        z: player.pos.z,
-        yaw: look.yaw,
-        pitch: look.pitch,
-    });
-}
-
-function isSolidBlockForCraftingCamera(x, y, z) {
-    const type = world.getBlock(x, y, z);
-    if (!type) return false;
-    return world.isSolidForPhysics(x, y, z, type);
-}
-
-function openCraftingTableCamera(stationData) {
+function craftingTableStationFrom(stationData) {
+    // Aceita as coords da estação aberta, do bloco na mira ou do estado ativo;
+    // só vale o que aponta de fato para um bloco de bancada no mundo.
     const sources = [
         { value: stationData, name: 'stationData' },
         { value: currentHit, name: 'currentHit' },
@@ -105,122 +82,26 @@ function openCraftingTableCamera(stationData) {
         if (name === 'station' && value.type !== 'crafting') return false;
         return world?.getBlock(value.x, value.y, value.z) === ID.CRAFTING_TABLE;
     })?.value;
-    if (!selected) return false;
+    return selected ? { x: selected.x, y: selected.y, z: selected.z } : null;
+}
 
-    const { x: tableX, y: tableY, z: tableZ } = selected;
-    const fromPose = currentCraftingTablePose();
-    // homePose = posição atual dos olhos + look.yaw/pitch original (destino de retorno).
-    const homePose = currentFirstPersonPose();
-    const target = computeCraftingCameraTarget({
-        tableX, tableY, tableZ,
-        playerX: player.pos.x,
-        playerY: player.pos.y,
-        playerZ: player.pos.z,
-        playerEye: player.eye,
-        playerYaw: look.yaw,
-        isSolidAt: isSolidBlockForCraftingCamera,
-    });
-    const tableStation = { x: tableX, y: tableY, z: tableZ };
-    camera.updateMatrixWorld();
-    craftingCamera.open({
-        table: tableStation,
-        focus: target.focus,
-        viewMode: target.mode,
-        fallback: target.fallback,
-        lineOfSight: target.lineOfSight,
-        fromPose,
-        homePose,
-        toPose: createPose({
-            x: target.position.x,
-            y: target.position.y,
-            z: target.position.z,
-            yaw: target.yaw,
-            pitch: target.pitch,
-        }),
-    });
-    craftingTableOpen = craftingCamera.isCraftingViewActive();
-    craftingTableStation = craftingTableOpen ? tableStation : null;
-    if (!craftingTableOpen) {
-        craftingCamera.cancel();
-        return false;
-    }
+function openCraftingTablePanel(stationData) {
+    const tableStation = craftingTableStationFrom(stationData);
+    if (!tableStation) return false;
+    craftingTableOpen = true;
+    craftingTableStation = tableStation;
+    lastCraftGridSnapshot = snapshotCraftingGrid(craftInv.slots, craftN);
+    document.body.classList.add('crafting-table-compact-mode');
+    document.body.classList.add('crafting-table-open');
     return true;
 }
 
-function closeCraftingTableCamera({ onArrive = null } = {}) {
-    const cam = craftingCamera;
-    const camActive = cam.isCraftingViewActive();
-    const home = cam.homePose || currentFirstPersonPose();
-    const arriveHome = () => {
-        // Retorno concluído: estado de câmera explícito em 1ª pessoa (olhos + olhar original).
-        if (cameraView !== 'first') {
-            setCameraView('first');
-            document.body.classList.remove('camera-front');
-        }
-        camera.position.set(player.pos.x, player.pos.y + player.eye, player.pos.z);
-        look.yaw = home.yaw;
-        look.pitch = home.pitch;
-        applyLook();
-        camera.updateMatrixWorld();
-        if (typeof onArrive === 'function') onArrive();
-    };
-    if (!craftingTableOpen && !camActive) {
-        arriveHome();
-        return;
-    }
-    craftingTableOpen = false;
-    craftingTableStation = null;
-
-    // Câmera não está ativa/em transição: limpa estado sem iniciar leaving (evita salto).
-    if (!camActive || cam.mode === 'idle') {
-        cam.cancel();
-        arriveHome();
-        return;
-    }
-
-    // Mantém a direção original do olhar, mas ancora na posição atual do jogador (caso física tenha deslocado levemente).
-    const toPose = createPose({
-        x: player.pos.x,
-        y: player.pos.y + player.eye,
-        z: player.pos.z,
-        yaw: home.yaw,
-        pitch: home.pitch,
-    });
-    // Passa também a pose real da câmera como fallback defensivo; o controller usa this.pose atual.
-    if (camera?.quaternion && camera?.rotation?.setFromQuaternion) {
-        camera.rotation.setFromQuaternion(camera.quaternion, camera.rotation.order || 'YXZ');
-    }
-    const realCameraPose = createPose({
-        x: camera.position.x,
-        y: camera.position.y,
-        z: camera.position.z,
-        yaw: camera.rotation.y,
-        pitch: camera.rotation.x,
-    });
-    cam.close({ toPose, onArrive: arriveHome, fromPose: realCameraPose });
-}
-
-function cancelCraftingTableCamera({ snapToHome = true } = {}) {
-    const wasActive = craftingCamera.isCraftingViewActive();
-    const home = craftingCamera.homePose || currentFirstPersonPose();
+function closeCraftingTablePanel() {
     craftingTableOpen = false;
     craftingTableStation = null;
     lastCraftGridSnapshot = null;
-    pendingCraftGridAction = null;
-    craftingCamera.cancel();
     document.body.classList.remove('crafting-table-open');
     document.body.classList.remove('crafting-table-compact-mode');
-    if (snapToHome && wasActive && home) {
-        if (cameraView !== 'first') {
-            setCameraView('first');
-            document.body.classList.remove('camera-front');
-        }
-        camera.position.set(player.pos.x, player.pos.y + player.eye, player.pos.z);
-        look.yaw = home.yaw;
-        look.pitch = home.pitch;
-        applyLook();
-        camera.updateMatrixWorld();
-    }
 }
 
 let armorSlotEls = [], armorPlaceholders = [];
@@ -1086,10 +967,6 @@ function activateSlot(el, { button = 0, shiftKey = false, touch = false } = {}) 
 
 function openInventory(st = null, { focusFirst = false } = {}) {
     if (!playing() || inventoryOpen) return;
-    if (craftingCamera.isCraftingViewActive()) {
-        // Câmera ainda retornando/animação pendente: cancela para estado FPP limpo antes de abrir novo overlay.
-        cancelCraftingTableCamera();
-    }
     resetInputFlags();
     setRecipeBookOpen(false);
     setStation(st);
@@ -1099,25 +976,12 @@ function openInventory(st = null, { focusFirst = false } = {}) {
     invMouse.seen = false;
     invLastClick = { time: 0, key: '' };
     if (st && st.type === 'crafting') {
-        const openedCrafting = openCraftingTableCamera(st);
-        if (openedCrafting) {
-            document.body.classList.add('crafting-table-compact-mode');
-            document.body.classList.add('crafting-table-open');
-            lastCraftGridSnapshot = snapshotCraftingGrid(craftInv.slots, craftN);
-        } else {
-            // Fallback limpo: sem coords/câmera, abre como bancada normal sem modo imersivo.
-            craftingTableOpen = false;
-            craftingTableStation = null;
-            lastCraftGridSnapshot = null;
-            document.body.classList.remove('crafting-table-compact-mode');
-            document.body.classList.remove('crafting-table-open');
-        }
+        // Bancada do mundo: valida as coords e liga o painel compacto.
+        // A câmera não muda de pose — o jogador continua olhando de onde abriu.
+        if (!openCraftingTablePanel(st)) closeCraftingTablePanel();
     } else {
-        craftingTableOpen = false;
-        craftingTableStation = null;
-        lastCraftGridSnapshot = null;
-        document.body.classList.remove('crafting-table-compact-mode');
-        document.body.classList.remove('crafting-table-open');
+        pendingCraftGridAction = null;
+        closeCraftingTablePanel();
     }
     applyInventoryLayout();
     document.getElementById('inventory').style.display = 'flex';
@@ -1144,7 +1008,7 @@ function giveBack(s) {
 function closeInventory(relock) {
     if (!inventoryOpen) return;
     inventoryTouchGesture?.cancel();
-    const wasCraftingTable = craftingTableOpen || craftingCamera.isCraftingViewActive();
+    const wasCraftingTable = craftingTableOpen;
     cancelCraftRightDrag();
     inventoryPlayerRotation?.close();
     setInventoryOpen(false);
@@ -1161,12 +1025,13 @@ function closeInventory(relock) {
     setStation(null);
     setFurnaceDirty(false);
     craftN = 2;
-    lastCraftGridSnapshot = null;
 
     document.getElementById('inventory').style.display = 'none';
     document.getElementById('inv-cursor').style.display = 'none';
     document.getElementById('inv-tooltip').style.display = 'none';
-    document.body.classList.remove('crafting-table-compact-mode');
+    // O modo compacto e o esconder da retícula saem na hora: não há transição
+    // de câmera para esperar, a 1ª pessoa já é a vista final.
+    closeCraftingTablePanel();
     updateHotbarUI();
     saveGame(true);
 
@@ -1174,37 +1039,22 @@ function closeInventory(relock) {
 
     const shouldRelock = Boolean(relock) && !touchMode;
 
-    const finishCraftingClose = () => {
-        // Chegada do retorno: limpa o modo imersivo e qualquer resquício de pausa.
-        document.body.classList.remove('crafting-table-open');
-        document.body.classList.remove('crafting-table-compact-mode');
-        document.body.classList.remove('is-paused');
+    if (wasCraftingTable) {
+        // Fechar a bancada é gesto do usuário: o lock é pedido na hora. Se o
+        // navegador recusar (cooldown do Esc), o jogador volta direto à 1ª
+        // pessoa, sem menu de pausa; o lock volta no próximo clique no canvas.
+        if (shouldRelock) requestLock().catch(() => {});
         if (touchMode || controls?.isLocked) {
             syncPauseMenu({ locked: true });
             return;
         }
-        // O cooldown do Esc pode ter recusado o pointer lock pedido no gesto:
-        // nesse caso o jogador volta já à 1ª pessoa, sem menu de pausa — o lock
-        // é recuperado no próximo clique no canvas.
+        document.body.classList.remove('is-paused');
         setPauseMenuShown(false);
         const menu = document.getElementById('menu');
         if (menu) menu.style.display = 'none';
-    };
-
-    if (wasCraftingTable) {
-        // Pede lock IMEDIATAMENTE (gesto do usuário) para não expirar e evitar pausa durante leaving.
-        if (shouldRelock) requestLock().catch(() => {});
-        closeCraftingTableCamera({ onArrive: finishCraftingClose });
-        // Durante o leaving não exibir pause menu (is-paused).
-        if (!touchMode && !controls?.isLocked) {
-            document.body.classList.remove('is-paused');
-            const menu = document.getElementById('menu');
-            if (menu) menu.style.display = 'none';
-        }
         return;
     }
 
-    document.body.classList.remove('crafting-table-open');
     // No toque não há lock para reaver: o menu já fica escondido por playing().
     if (touchMode) {
         syncPauseMenu();
@@ -1591,8 +1441,8 @@ function takeDamage(amount, source = 'generic') {
 }
 
 function die(source = 'generic') {
-    cancelCraftingTableCamera({ snapToHome: false });
     if (inventoryOpen) closeInventory(false);
+    else closeCraftingTablePanel();
     if (chat.open) closeChat({ relock: false });
     setDead(true);
     setTouchActive(false);
@@ -1785,13 +1635,9 @@ function updateDebug(rawDt) {
     try {
         workerLine = getWorkerCoordinator().formatTelemetry();
     } catch { workerLine = 'Workers: indisponível'; }
-    const craftingCameraMode = craftingCamera.viewMode
-        ? `${craftingCamera.mode} (${craftingCamera.viewMode}${craftingCamera.fallback ? ', fallback' : ''})`
-        : craftingCamera.mode;
     if (document.body.classList.contains('touch-mode')) {
         debugEl.textContent = `Diagnóstico | FPS: ${fps}
 ${sampleText}
-Bancada cam: ${craftingCameraMode}
 Filas: geração ${world.genQueue.length} | malha ${world.meshPending??world.dirty.size} | GLSL ${renderer.info.programs?.length??0}
 ${meshText}
 CPU ${perf.avg.toFixed(1)} ms | malha ${world.lastMeshMs.toFixed(1)} ms | luz ${world.lastLightMs.toFixed(1)} ms
@@ -1812,7 +1658,6 @@ Nuvens: ${worldClouds.cells} células (de ${WORLD_CLOUD_CONFIG.gridSize * WORLD_
 Seed: ${SEED}
 XYZ: ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)}
 Chunk: ${floorDiv(p.x, CHUNK_SIZE)}, ${floorDiv(p.z, CHUNK_SIZE)}
-Bancada cam: ${craftingCameraMode}
 Chunks: ${world.chunks.size} | fila geração: ${world.genQueue.length} | fila malha: ${world.meshPending??world.dirty.size} | programas GLSL: ${renderer.info.programs?.length??0}
 ${meshText}
 No chão: ${player.onGround}
@@ -1836,5 +1681,5 @@ export function setInvuln(valor) { invuln = valor; }
 export function setLastPointerKind(valor) { lastPointerKind = valor; }
 
 export {
-    LIE_PITCH, LOOK_SENSITIVITY, LOOK_SPEED, MAX_EVENT_DELTA, activateSlot, addExhaustion, applyAmbientLevels, applyInventoryLayout, applyTouchLayout, armorPlaceholders, armorSlotEls, beginPieceDrag, bindingCode, buildInventoryUI, buildRecipeList, cancelCraftRightDrag, cancelCraftingTableCamera, chatCommandContext, chatCompleter, chatInputElement, chatNow, chatRenderSignature, chatUnlockPending, chestSlotEls, clearSuffocationFeedback, closeChat, closeCraftingTableCamera, closeInventory, completeChat, craftDragPoint, craftN, craftResult, craftRightDrag, craftSlotEls, deathEl, debugEl, debugFrameSamples, debugOption, debugVisible, die, endPieceDrag, ensureSurvivalIcons, focusSlot, focusableSlots, fps, fpsFrames, fpsTime, furnaceClick, furnaceSlotEls, getCraftingCamera, getCraftingTableStation, giveBack, handleInventoryKey, handleOutputClick, hotbarEls, hotbarHtml, hoveredStack, hungerStageShown, hurtEl, hurtFlash, inputBindings, invHover, invLastClick, invMouse, invSlotEls, inventoryPlayerRotation, inventoryTouchGesture, inventoryUnlockPending, isCraftingTableOpen, invuln, lastPointerKind, movePieceDrag, onCraftDragMove, onInventoryKeyDown, onInventoryMouseDown, onInventoryMouseMove, openChat, openCraftingTableCamera, openInventory, outSlotEl, pickChatSuggestion, playFootsteps, playMiningHits, quickToFurnace, recipeBook, reducedMotion, refreshSlot, regenTimer, renderChat, renderChatSuggest, renderCreativeCatalog, renderInventory, renderInventoryTouchHeld, resetRovingTabIndex, resetStats, restoreTouchFullscreen, setAriaLabel, setCraftingGridChangeHandler, setDebugVisible, setFingerAim, setRecipeBookOpen, setTouchEditing, soundEngine, starveTimer, submitChat, suffocationFeedback, survivalIcons, syncHungerWarning, syncSuffocationFeedback, takeDamage, throwStack, touchDrag, touchLookScale, touchNdc, touchRaycaster, touchScale, uiShown, updateAmbient, updateArmorUI, updateBreathUI, updateDebug, updateEating, updateHotbarUI, updateInventoryFloaters, updateSurvival, updateSurvivalIcons, updateSurvivalUI,
+    LIE_PITCH, LOOK_SENSITIVITY, LOOK_SPEED, MAX_EVENT_DELTA, activateSlot, addExhaustion, applyAmbientLevels, applyInventoryLayout, applyTouchLayout, armorPlaceholders, armorSlotEls, beginPieceDrag, bindingCode, buildInventoryUI, buildRecipeList, cancelCraftRightDrag, chatCommandContext, chatCompleter, chatInputElement, chatNow, chatRenderSignature, chatUnlockPending, chestSlotEls, clearSuffocationFeedback, closeChat, closeInventory, completeChat, craftDragPoint, craftN, craftResult, craftRightDrag, craftSlotEls, deathEl, debugEl, debugFrameSamples, debugOption, debugVisible, die, endPieceDrag, ensureSurvivalIcons, focusSlot, focusableSlots, fps, fpsFrames, fpsTime, furnaceClick, furnaceSlotEls, getCraftingTableStation, giveBack, handleInventoryKey, handleOutputClick, hotbarEls, hotbarHtml, hoveredStack, hungerStageShown, hurtEl, hurtFlash, inputBindings, invHover, invLastClick, invMouse, invSlotEls, inventoryPlayerRotation, inventoryTouchGesture, inventoryUnlockPending, isCraftingTableOpen, invuln, lastPointerKind, movePieceDrag, onCraftDragMove, onInventoryKeyDown, onInventoryMouseDown, onInventoryMouseMove, openChat, openInventory, outSlotEl, pickChatSuggestion, playFootsteps, playMiningHits, quickToFurnace, recipeBook, reducedMotion, refreshSlot, regenTimer, renderChat, renderChatSuggest, renderCreativeCatalog, renderInventory, renderInventoryTouchHeld, resetRovingTabIndex, resetStats, restoreTouchFullscreen, setAriaLabel, setCraftingGridChangeHandler, setDebugVisible, setFingerAim, setRecipeBookOpen, setTouchEditing, soundEngine, starveTimer, submitChat, suffocationFeedback, survivalIcons, syncHungerWarning, syncSuffocationFeedback, takeDamage, throwStack, touchDrag, touchLookScale, touchNdc, touchRaycaster, touchScale, uiShown, updateAmbient, updateArmorUI, updateBreathUI, updateDebug, updateEating, updateHotbarUI, updateInventoryFloaters, updateSurvival, updateSurvivalIcons, updateSurvivalUI,
 };

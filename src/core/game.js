@@ -199,7 +199,7 @@ import {
 import { getWorkerCoordinator } from './worker-coordinator.js';
 import { setHurtFlash, setInputBindings, setInventoryUnlockPending, setInvuln, setLastPointerKind,
     hurtFlash, inventoryUnlockPending, lastPointerKind } from './game-hud-input.js';
-import { cancelCraftingTableCamera, getCraftingCamera, getCraftingTableStation, isCraftingTableOpen } from './game-hud-input.js';
+import { isCraftingTableOpen } from './game-hud-input.js';
 import {
     NO_FURNACES, createCrackAssets, dropSelectedItem, meshFrustum, meshViewProjection, openStation, placeBed, placeWoodDoor, selectionCenter, selectionGlow, strikeCreature, toggleWoodDoor, updateContactShadows, updateCrackVisual, updateCreatureLightsFromVoxels, updateFurnaces, updateItemEntities, updateMining, updateTarget,
 } from './game-block-actions.js';
@@ -1978,25 +1978,6 @@ async function init() {
     if (new URLSearchParams(location.search).has('debug')) {
         window.dbg = {
             position: () => player.pos.toArray(),
-            craftingCamera: () => {
-                const cam = getCraftingCamera();
-                const pose = cam.getPose();
-                const eye = { x: player.pos.x, y: player.pos.y + player.eye, z: player.pos.z };
-                return {
-                    mode: cam.mode,
-                    viewMode: cam.viewMode,
-                    active: cam.isCraftingViewActive(),
-                    fallback: cam.fallback,
-                    lineOfSight: cam.lineOfSight,
-                    station: cam.table ? { ...cam.table } : getCraftingTableStation(),
-                    focus: cam.focus ? { ...cam.focus } : null,
-                    position: pose,
-                    target: cam.to ? { ...cam.to } : null,
-                    distanceToEye: pose ? Math.hypot(pose.x - eye.x, pose.y - eye.y, pose.z - eye.z) : null,
-                    targetDistanceToEye: cam.to ? Math.hypot(cam.to.x - eye.x, cam.to.y - eye.y, cam.to.z - eye.z) : null,
-                    cameraPosition: camera.position.toArray(),
-                };
-            },
             fallingLeaves: () => ({ count: fallingLeaves.count, trees: fallingLeaves.treeCount }),
             peerPosition: () => peerAvatar?.root.visible ? peerAvatar.root.position.toArray() : null,
             damage: (n = 1) => { setInvuln(0); takeDamage(n); },
@@ -2061,46 +2042,14 @@ function animate() {
     setPrevTime(now);
     const dt = Math.min(rawDt, 0.05);
     applyLook();
-    // Não cancela no unlock transitório de pointer lock ao abrir bancada/inventário.
-    // Cancela só em saída real/morte/pausa externa com inventário já fechado.
-    // Durante "leaving" o retorno à 1ª pessoa já está em curso; não interromper por pause menu espúrio.
-    const craftingCam = getCraftingCamera();
-    if (craftingCam.isCraftingViewActive()) {
-        const realExit = dead || !world;
-        const externalPause = pauseMenuShown && !inventoryOpen && craftingCam.mode !== 'leaving';
-        if (realExit || externalPause) cancelCraftingTableCamera({ snapToHome: false });
-    }
-    const craftingCamWasLeaving = craftingCam.mode === 'leaving';
-    const craftingCamPose = craftingCam.update(dt * 1000);
-    if (craftingCam.mode === 'entering' || craftingCam.mode === 'leaving') resetInputFlags();
-    const craftingCamArrived = craftingCamWasLeaving && craftingCam.mode === 'idle' && Boolean(craftingCamPose);
-    const applyCraftingCamPose = (pose, { allowIdle = false } = {}) => {
-        if (!pose) return;
-        // Se a câmera foi cancelada no meio do frame, não reaplicar pose obsoleta.
-        if (!allowIdle && !craftingCam.isCraftingViewActive()) return;
-        // Aplica só na câmera de renderização; NÃO corrompe look.yaw/pitch do jogador.
-        camera.position.set(pose.x, pose.y, pose.z);
-        camera.rotation.order = 'YXZ';
-        camera.rotation.set(pose.pitch, pose.yaw, 0);
-        camera.updateMatrixWorld();
-    };
-    // Aplica cedo (inclui frame de conclusão); reaplica após física/sleep.
-    applyCraftingCamPose(craftingCamPose, { allowIdle: true });
-    if (craftingCamArrived) {
-        // Frame exato da chegada (leaving -> idle): o olhar do jogador assume a pose
-        // final para o primeiro quadro pós-transição em 1ª pessoa (corpo, mão e câmera)
-        // continuar exatamente da mesma pose, sem salto visual.
-        look.yaw = craftingCamPose.yaw;
-        look.pitch = craftingCamPose.pitch;
-        applyLook();
-        camera.updateMatrixWorld();
-    }
 
     // Com o chat aberto o mundo continua rodando (como no Minecraft): o sol
     // anda, a água corre, os bichos vivem. Só o jogador é que fica parado,
     // porque o mouse está solto e as teclas vão para a linha de digitação.
     const worldRunning = playing() || chat.open;
-    // Bancada 3D aberta em single-player: mundo ambiente continua, mas inputs/física do jogador ficam bloqueados.
+    // Bancada aberta em single-player: o mundo ambiente continua rodando (céu,
+    // chuva, bichos, fornalhas) atrás do painel compacto, com inputs/física do
+    // jogador bloqueados pelo inventário aberto. A câmera não se move.
     const craftingAmbient = isCraftingTableOpen() && inventoryOpen && !pauseMenuShown && !dead && !sleep.active && !onlineGuest;
     const ambientWorldRunning = worldRunning || craftingAmbient;
     // Tempo do mundo, jogador, drops e fornalhas também mudam sem editar voxel.
@@ -2333,22 +2282,17 @@ function animate() {
     }
     renderer.info.reset();
     if (online) updateOnlinePlay(now, dt);
-    // Física/sleep podem ter reposicionado a câmera no olho; reaplica a pose da bancada antes de renderizar.
-    // allowIdle=true cobre o frame de conclusão (update() já retornou para idle mas ainda devolveu a pose final).
-    applyCraftingCamPose(craftingCamPose, { allowIdle: true });
-    const craftingViewActive = craftingCam.isCraftingViewActive();
-    // Durante a bancada a câmera é a pose de ombro (1ª pessoa deslocada). Não usar 3ª pessoa.
-    const thirdViewActive = !craftingViewActive && updateThirdPerson();
-    playerModel.root.visible = craftingViewActive
-        ? true
-        : thirdViewActive
-            ? thirdCamera.position.distanceToSquared(camera.position) >= THIRD_PERSON_BODY_MIN_DISTANCE ** 2
-            : look.pitch < 0 && !sleep.active && !dead && !pauseMenuShown;
-    const firstPersonBodyView = !thirdViewActive && !craftingViewActive;
-    if (thirdViewActive || craftingViewActive || playerModel.root.visible) updatePlayerBody(firstPersonBodyView);
+    // A bancada não move a câmera: a vista é sempre a 1ª pessoa de onde o
+    // jogador interagiu (ou a 3ª pessoa escolhida por ele).
+    const thirdViewActive = updateThirdPerson();
+    playerModel.root.visible = thirdViewActive
+        ? thirdCamera.position.distanceToSquared(camera.position) >= THIRD_PERSON_BODY_MIN_DISTANCE ** 2
+        : look.pitch < 0 && !sleep.active && !dead && !pauseMenuShown;
+    const firstPersonBodyView = !thirdViewActive;
+    if (thirdViewActive || playerModel.root.visible) updatePlayerBody(firstPersonBodyView);
     updatePlayerVoxelLight(dt, firstPersonBodyView);
     let visualCamera = thirdViewActive?thirdCamera:camera;
-    if (!thirdViewActive && !craftingViewActive && !sleep.active && (swimState.blend > 0 || currentEatPose.camNod > 0)) {
+    if (!thirdViewActive && !sleep.active && (swimState.blend > 0 || currentEatPose.camNod > 0)) {
         // Só a imagem balança. A câmera original continua nos olhos e é usada
         // por mira, alcance, interação e controles; sem rotação do horizonte.
         swimCamera.copy(camera, false);
@@ -2362,7 +2306,7 @@ function animate() {
     suffocationFeedback.advance(dt,GAME_SETTINGS,reducedMotion.matches);
     hurtEl.style.opacity = GAME_SETTINGS.hurtFlash === 'off' ? '0' : String(Math.max(hurtFlash,suffocationFeedback.flash));
     const jolt=suffocationFeedback.jolt;
-    if(!sleep.active&&!craftingViewActive&&(jolt.pitch!==0||jolt.roll!==0)){
+    if(!sleep.active&&(jolt.pitch!==0||jolt.roll!==0)){
         if(visualCamera!==swimCamera)swimCamera.copy(visualCamera,false);
         swimCamera.rotateX(jolt.pitch);swimCamera.rotateZ(jolt.roll);
         swimCamera.updateMatrixWorld();visualCamera=swimCamera;
@@ -2426,8 +2370,8 @@ function animate() {
     renderer.render(scene, visualCamera);
     renderer.clearDepth();
     // Pausado, a mão sai do quadro: o fundo do menu é o mundo, sem um braço
-    // atravessado na frente. Na bancada, a câmera sobre o ombro substitui a 1ª pessoa.
-    if (!craftingViewActive) if (!pauseMenuShown && !sleep.active && !thirdViewActive) renderer.render(handScene, handCamera);
+    // atravessado na frente. Na bancada a mão continua: a câmera é a mesma 1ª pessoa.
+    if (!pauseMenuShown && !sleep.active && !thirdViewActive) renderer.render(handScene, handCamera);
     fxaa.end();
 
     const cpu = performance.now() - now;
