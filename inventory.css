@@ -102,7 +102,7 @@
 #creative-items { display: grid; grid-template-columns: repeat(9, var(--inv-slot-size)); gap: var(--inv-gap); max-height: calc(var(--inv-slot-size) * 3.3); overflow-y: auto; }
 
 /* -------------------------------------------------------------------------- */
-/* Modo compacto da Mesa de Trabalho (câmera sobre o ombro)                  */
+/* Modo compacto da Mesa de Trabalho (1ª pessoa, painel flutuante à direita) */
 /* -------------------------------------------------------------------------- */
 body.crafting-table-compact-mode #inventory {
     /* Overlay transparente: a cena 3D (bancada) fica visível; só o painel compacto é opaco. */

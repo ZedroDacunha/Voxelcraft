@@ -1,11 +1,13 @@
 ---
 type: melhoria
-status: concluido
+status: substituido
 date: 2026-12-14
 area: crafting-table
 ---
 
 # Câmera de ombro e UI compacta na bancada
+
+> **Substituída em 2026-12-15** por [[MELHORIA-20261215-bancada-sem-camera-de-ombro]]: a transição de câmera sobre o ombro foi removida por completo. A bancada fica em 1ª pessoa e só o painel compacto permanece.
 
 ## Contexto
 Ao interagir com a bancada de trabalho ([[crafting-table-3x3]] / `CRAFTING_TABLE`), a câmera em primeira pessoa ficava colada no bloco e a UI de inventário ocupava a tela inteira, escondendo o tampo 3x3. Isso dificultava entender a relação entre o bloco no mundo e a grade de crafting.
