@@ -40,8 +40,21 @@ baú e fornalha, pois todos usam `inventoryOpen`.
 referenciava `worldRunning`, que só existe localmente em `animate()`. Agora ela
 consulta diretamente o estado de jogo/inventário e não pode lançar
 `ReferenceError` ao verificar um trovão.
-- `craftingAmbient` e a guarda existente da física durante o sono foram
-preservadas.
+- A guarda existente da física durante o sono foi preservada; a exceção
+`craftingAmbient` deixou de ser necessária porque inventário aberto já mantém
+`worldRunning` ativo para todos os tipos de sessão.
+
+### Correção complementar: subsistemas que ainda consultavam o pointer lock
+
+A revisão de ponta a ponta encontrou uma segunda trava, fora de `animate()`:
+`updateGrassWind`, `updateWaterfall` e `updateCaveAmbience` em
+`game-render-environment.js`, além do áudio ambiente em `sound-engine.js`, ainda
+dependiam diretamente de `playing()`. Como a abertura de qualquer painel
+libera o pointer lock, esses subsistemas continuavam congelados apesar de
+`worldRunning` estar ativo. Agora recebem o estado explícito do loop
+(`ambientWorldRunning`), que é igual a `worldRunning`. O loop também deixa de
+avançar água, tochas, nuvens, relógio, clima e chuva quando pausa ou morte
+prevalecem, mesmo se algum estado de input estiver transitório.
 
 ## Antes e Depois
 

@@ -245,19 +245,19 @@ test('o loop de ambiente passa dt e usa a detecção nova', () => {
     // Import numa linha só: a catraca de `game-core-load` reescreve `../../`
     // apenas quando o `import ... from '...';` cabe inteiro numa linha.
     assert.match(env, /^import \{[^\n]*\} from '\.\.\/\.\.\/world-ambient-sounds\.js';$/m);
-    assert.match(env, /function updateCaveAmbience\(dt\)/, 'a função recebe dt para amortecer');
+    assert.match(env, /function updateCaveAmbience\(dt, worldRunning = playing\(\)\)/, 'a função recebe dt e o estado de execução');
     assert.match(env, /stepCaveFactor\(caveFactorState, target, dt\)/, 'o fator avança por quadro');
     assert.match(env, /sampleCaveSurroundings\(/, 'a sonda espacial é usada de verdade');
     assert.doesNotMatch(env, /caveAmbienceLevel/, 'o piso antigo saiu do caminho de produção');
 
     const game = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
-    assert.match(game, /updateCaveAmbience\(dt\);/, 'o laço passa o dt');
+    assert.match(game, /updateCaveAmbience\(dt, ambientWorldRunning\);/, 'o laço passa dt e o estado do mundo');
 });
 
 test('silencio fora do jogo continua valendo e não aloca no quadro', () => {
     const env = readFileSync(new URL('../src/core/game-render-environment.js', import.meta.url), 'utf8');
-    assert.match(env, /!playing\(\) \|\| !dead|world && playing\(\) && !dead/,
-        'só roda em jogo');
+    assert.match(env, /world && worldRunning && !dead/,
+        'só roda quando a simulação do mundo está ativa');
     assert.match(env, /!document\.hidden/, 'aba oculta silencia');
     assert.match(env, /!world\.water\?\.headInWater/, 'debaixo dágua não é caverna');
 

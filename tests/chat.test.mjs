@@ -418,7 +418,7 @@ test('a tecla T e a barra abrem o chat; Esc fecha; Enter envia', () => {
 
 test('o mundo continua rodando enquanto se digita, e o menu de pausa não aparece', () => {
     const game = readCoreSource();
-    assert.match(game, /const worldRunning = playing\(\) \|\| chat\.open \|\| inventoryWorldActive;/);
+    assert.match(game, /const worldRunning = !pauseMenuShown && !dead && \(playing\(\) \|\| chat\.open \|\| inventoryWorldActive\);/);
     assert.match(game, /chatOpen: chat\.open/);
     assert.match(game, /if \(chat\.open \|\| chatUnlockPending\) return;/);
     // e o mouse solto para digitar não é pausa: o chat se fecha e o jogo volta

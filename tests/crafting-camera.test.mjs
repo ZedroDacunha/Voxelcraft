@@ -191,12 +191,20 @@ test('contrato de integração: bancada abre e fecha sem mover a câmera em 1ª 
     const initItems = game.match(/function initCraftingTableItems\(\) \{[\s\S]*?\n\}/);
     assert.ok(initItems, 'initCraftingTableItems deve existir');
     assert.match(initItems[0], /if \(isCraftingTableOpen\(\) && inventoryOpen\) \{/);
-    assert.match(initItems[0], /craftingTableItems\.setStation\(activeStation, \{ playerX: player\.pos\.x, playerZ: player\.pos\.z \}\);/);
+    assert.match(initItems[0], /setCraftingTableItemsStation\(activeStation\);/);
     assert.match(initItems[0], /craftingTableItems\.syncSlots\(craftInv\.slots, \{ animate: false \}\);/);
 
     // Mundo ambiente continua com a bancada aberta (craftingAmbient) e a física fica em worldRunning.
-    assert.match(game, /const craftingAmbient = isCraftingTableOpen\(\) && inventoryOpen && !pauseMenuShown && !dead && !sleep\.active && !onlineGuest;/);
-    assert.match(game, /const ambientWorldRunning = worldRunning \|\| craftingAmbient;/);
+    assert.match(game, /const inventoryWorldActive = Boolean\(inventoryOpen && !pauseMenuShown && !dead\);/);
+    assert.match(game, /const ambientWorldRunning = worldRunning;/);
+    assert.doesNotMatch(game, /craftingAmbient/);
+    assert.match(game, /function handleCraftingGridChange\(change\) \{\s*const display = initCraftingTableItems\(\);/);
+    assert.match(game, /function updateCraftingTableItems\(dt\) \{\s*const display = initCraftingTableItems\(\);/);
+    assert.match(game, /function setCraftingTableItemsStation\(station\) \{[\s\S]*?previous\.x === station\.x && previous\.y === station\.y && previous\.z === station\.z\) return false;/);
+    const updateItems = game.match(/function updateCraftingTableItems\(dt\) \{[\s\S]*?\n\}/)?.[0];
+    assert.ok(updateItems, 'updateCraftingTableItems existe');
+    assert.doesNotMatch(updateItems, /\.setStation\(/, 'a estação só muda quando as coordenadas mudam');
+    assert.match(game, /if \(previous && previous\.x === station\.x && previous\.y === station\.y && previous\.z === station\.z\) return false;/);
     assert.match(game, /if \(worldRunning\) \{\s*\/\/ Dormindo[\s\S]*?if \(!sleep\.active\) updatePhysics\(dt\);\s*\}/);
 
     // game-state.js e game-world-session.js: sem resquícios do retorno de câmera.

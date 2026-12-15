@@ -117,6 +117,12 @@ com o painel aberto, ou re-init no meio da sessão), nada chamava
 - `syncSlots(slots, { animate = true } = {})` ganhou a opção `animate`; com
   `animate: false`, `rebuildSlot` monta o quadrante já em escala 1.0 e sem
   pop-in pendente (o item aparece no primeiro quadro em vez de crescer depois).
+- Revisão complementar: `handleCraftingGridChange()` e
+  `updateCraftingTableItems()` agora tentam inicializar o display caso o evento
+  de abertura preceda a inicialização habitual; assim, o primeiro `open` não se
+  perde. A estação fica registrada pelas coordenadas e `setStation()` só é
+  chamado quando `(x, y, z)` muda — o giro cardinal e o progresso do pop-in não
+  são reiniciados por chamadas redundantes a cada quadro.
 
 ### Antes e Depois
 
@@ -146,6 +152,9 @@ com o painel aberto, ou re-init no meio da sessão), nada chamava
 - `npm run check`: sintaxe 501/501 arquivos ok; importmap em dia.
 - `npm test`: 2189 testes, 0 falhas.
 - [[service-worker.js]]: `CACHE_VERSION` sobe para `v76` (mudança na casca).
+
+Validação da revisão complementar: `npm run stamp`; `npm run check` (502/502
+arquivos de sintaxe); `npm test` (2191 testes, 0 falhas); `git diff --check`.
 
 Validação manual visual recomendada (não executada neste ambiente): abrir a
 bancada olhando o horizonte e ver o tampo centralizado com o tween; colocar

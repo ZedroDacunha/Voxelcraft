@@ -241,9 +241,9 @@ function caveNeighbourType(lx, y, lz) {
     return chunk.data[idx(lx, y, lz)];
 }
 
-function updateCaveAmbience(dt) {
+function updateCaveAmbience(dt, worldRunning = playing()) {
     let target = 0;
-    if (world && playing() && !dead && !document.hidden && !world.water?.headInWater) {
+    if (world && worldRunning && !dead && !document.hidden && !world.water?.headInWater) {
         const p = player.pos;
         const x = Math.floor(p.x);
         const y = Math.floor(p.y + player.eye);
@@ -278,7 +278,7 @@ function updateCaveAmbience(dt) {
         if (now >= speleothemScanAt) {
             speleothemScanAt = now + 0.25;
             const p = player.pos;
-            speleothemNearby = world && playing() && !dead && !document.hidden
+            speleothemNearby = world && worldRunning && !dead && !document.hidden
                 ? countNearbyStalactites(Math.floor(p.x), Math.floor(p.y + player.eye), Math.floor(p.z))
                 : 0;
         }
@@ -303,8 +303,8 @@ function updateCaveAmbience(dt) {
 
 let windDirection = { x: 1, z: 0 };
 
-function updateGrassWind(dt) {
-    if (!playing() || dead || document.hidden) return;
+function updateGrassWind(dt, worldRunning = playing()) {
+    if (!worldRunning || dead || document.hidden) return;
     windState.time += dt;
     windState.level = windStep(windState.level, windTargetFor(soundEngine.getAmbientLevels()), dt);
     updateWindSway(tallGrassMaterials, windState.time, windState.level);
@@ -319,8 +319,8 @@ let waterfallApplied = 0;
 
 let waterfallScanAt = 0;
 
-function updateWaterfall(dt) {
-    if (!world || !playing() || dead || document.hidden) {
+function updateWaterfall(dt, worldRunning = playing()) {
+    if (!world || !worldRunning || dead || document.hidden) {
         waterfallTarget = 0;
     } else {
         const now = performance.now() * 0.001;
