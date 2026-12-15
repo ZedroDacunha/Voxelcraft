@@ -44,16 +44,123 @@ import { DAY_LENGTH, INVULN_TIME, WATER_LEVEL } from '../world/world-constants.j
 import { createSuffocationFeedback } from './game-suffocation-feedback.js';
 import { applyTouchPositions, armorSlots, breath, breathTimer, cancelEating, chat, chests, clearTouchAim, craftInv, currentHit, cursorHeld, dead, eat, exhaustion, fingerAimEnabled, furnaces, gfx, haptic, haptics, health, heldFlameMesh, heldId, heldMesh, hintTouchPortrait, hunger, inventory, inventoryOpen, isCrouching, isSprinting, itemEntities, mining, pendingAppleCrumbBites, perf, player, playerLighting, playing, publishLocalContainer, readObjectLight, refreshHeldItem, requestLock, resetInputFlags, resolutionMode, respawnOrigin, saturation, saveGame, saveManager, selectedSlot, setChestOpen, showToast, showTouchCollisionStatus, spawnItemEntity, startPlay, stopSleep, syncPauseMenu, syncTouchUi, tmpDir, touchActive, touchAim, touchAimMode, touchEditing, touchImmersive, touchMode, touchPositions, touchSafeBounds, touchStandalone, updateFurnaceBars, updateSky, updateTouchHotbar, viewportSize, visibleTouchPieces, waitForWorldRegion, worldClock, worldSaveReady, setInventoryOpen, setTouchPositions, setTouchEditingState, setTouchAimMode, setExhaustion, setHealth, setHunger, setSaturation, setBreath, setBreathTimer, setDead, setTouchActive, GAME_SETTINGS, HELD_TOOL_KINDS, SEED, camera, isCreative, online, onlineGuest, playerArmor, renderer, setFurnaceDirty, setGameMode, setStation, worldSky, EAT_TIME, world, audio, creativeFlight, station, worldClouds, THREE , setRefreshHotbarAfterDamage, controls} from './game-state.js';
 import { readRainCeiling } from '../world/world-rain.js';
-import { look, setPauseMenuShown } from './game-state.js';
+import { look, setPauseMenuShown, applyLook, MAX_PITCH, pauseMenuShown, sleep } from './game-state.js';
 import { snapshotCraftingGrid, craftingGridChanged, buildCraftingGridChange } from '../player/crafting-camera.js';
 
-// Estado da bancada 3x3 aberta no mundo. A câmera fica parada em 1ª pessoa,
-// exatamente onde o jogador interagiu: o painel compacto (classes no body)
-// apenas libera o tampo à vista. O gancho de mudanças da grade segue pronto
-// para a etapa futura de itens 3D sobre a bancada.
+// Estado da bancada 3x3 aberta no mundo. A câmera (posição) fica parada em 1ª
+// pessoa, exatamente onde o jogador interagiu: só o olhar (yaw/pitch) é
+// enquadrado no tampo, em ~150 ms, para a grade 3x3 e os itens 3D caberem à
+// esquerda/centro da janela compacta; fechar devolve o olhar de origem. O
+// painel compacto (classes no body) libera o tampo à vista e o gancho de
+// mudanças da grade alimenta o display 3D sobre a bancada.
 let craftingTableOpen = false;
 let craftingTableStation = null; // { x, y, z }
 let craftingGridChangeHandler = null;
+
+// Enquadramento do olhar da bancada: duração do tween, inclinação mínima
+// para baixo (~27,5°) para o tampo inteiro entrar no quadro e o estado do
+// "olhar de casa" (onde o jogador estava antes de abrir).
+const CRAFTING_LOOK_DURATION = 0.15;
+const CRAFTING_LOOK_MIN_DOWN = 0.48;
+let savedCraftingLook = null; // { yaw, pitch }
+let craftingLookTween = null; // { fromYaw, fromPitch, toYaw, toPitch, t, duration, restore }
+
+/** Menor diferença angular de `from` até `to`, em (-π, π]. */
+function shortestYawDelta(from, to) {
+    const full = Math.PI * 2;
+    let delta = (Number(to) - Number(from)) % full;
+    if (delta > Math.PI) delta -= full;
+    if (delta < -Math.PI) delta += full;
+    return delta;
+}
+
+/**
+ * Yaw/pitch para mirar o centro do tampo da bancada a partir dos olhos do
+ * jogador. A convenção é a do Three (Euler YXZ): a frente é
+ * `(-sin yaw, sin pitch, -cos yaw)`, então `yaw = atan2(-dx, -dz)` e
+ * `pitch = atan2(dy, distância horizontal)`. O pitch nunca fica mais raso que
+ * `-CRAFTING_LOOK_MIN_DOWN` (a grade 3x3 precisa entrar no quadro) nem passa
+ * de `MAX_PITCH`.
+ */
+function craftingLookTargetFor(table) {
+    const dx = table.x + 0.5 - player.pos.x;
+    const dy = table.y + 1.0 - (player.pos.y + player.eye);
+    const dz = table.z + 0.5 - player.pos.z;
+    const horizontal = Math.hypot(dx, dz);
+    const yaw = horizontal > 1e-6 ? Math.atan2(-dx, -dz) : look.yaw;
+    const aim = Math.atan2(dy, horizontal);
+    const pitch = Math.max(-MAX_PITCH, Math.min(-CRAFTING_LOOK_MIN_DOWN, aim));
+    return { yaw, pitch };
+}
+
+function startCraftingLookTween(target, restore) {
+    if (!target) return;
+    const targetYaw = Number.isFinite(Number(target.yaw)) ? Number(target.yaw) : look.yaw;
+    const rawPitch = Number.isFinite(Number(target.pitch)) ? Number(target.pitch) : look.pitch;
+    craftingLookTween = {
+        fromYaw: look.yaw,
+        fromPitch: look.pitch,
+        toYaw: look.yaw + shortestYawDelta(look.yaw, targetYaw),
+        toPitch: Math.max(-MAX_PITCH, Math.min(MAX_PITCH, rawPitch)),
+        t: 0,
+        duration: CRAFTING_LOOK_DURATION,
+        restore: Boolean(restore),
+    };
+}
+
+/** Abre o enquadramento: guarda o olhar de onde o jogador abriu e mira o tampo. */
+function focusCraftingTableLook(tableStation) {
+    if (!tableStation) return;
+    // Reabrir no meio do retorno mantém o "olhar de casa" original.
+    if (!savedCraftingLook) savedCraftingLook = { yaw: look.yaw, pitch: look.pitch };
+    startCraftingLookTween(craftingLookTargetFor(tableStation), false);
+}
+
+/** Fecha o enquadramento: volta suave para o olhar de onde a bancada abriu. */
+function restoreCraftingTableLook() {
+    if (!savedCraftingLook) return;
+    startCraftingLookTween(savedCraftingLook, true);
+}
+
+/**
+ * Descarta o enquadramento sem animar (morte, sono ou pausa assumiram a tela):
+ * devolve o olhar de onde a bancada abriu na hora, para o jogador não ficar
+ * olhando para o tampo depois de renascer ou acordar.
+ */
+function cancelCraftingTableLook() {
+    craftingLookTween = null;
+    const home = savedCraftingLook;
+    savedCraftingLook = null;
+    if (!home) return;
+    look.yaw = home.yaw;
+    look.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, home.pitch));
+    applyLook();
+}
+
+/**
+ * Um quadro do tween de olhar da bancada (chamado no laço principal, junto
+ * de `updateCraftingTableItems`). Só gira `look.yaw`/`look.pitch` e aplica o
+ * olhar — a posição da câmera nunca é tocada. Se morte, sono ou pausa
+ * assumirem a tela, o enquadramento termina na hora no olhar de casa.
+ */
+function updateCraftingTableLook(dt) {
+    const tween = craftingLookTween;
+    if (!tween) return;
+    if (dead || sleep?.active || pauseMenuShown) {
+        cancelCraftingTableLook();
+        return;
+    }
+    const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    tween.t = Math.min(1, tween.t + step / Math.max(0.001, tween.duration));
+    const eased = 1 - (1 - tween.t) ** 3; // ease-out cúbico (o mesmo do pop-in)
+    look.yaw = tween.fromYaw + (tween.toYaw - tween.fromYaw) * eased;
+    look.pitch = tween.fromPitch + (tween.toPitch - tween.fromPitch) * eased;
+    if (tween.t >= 1) {
+        craftingLookTween = null;
+        if (tween.restore) savedCraftingLook = null;
+    }
+    applyLook();
+}
 
 function isCraftingTableOpen() { return craftingTableOpen; }
 function getCraftingTableStation() { return craftingTableStation; }
@@ -99,6 +206,8 @@ function openCraftingTablePanel(stationData) {
     lastCraftGridSnapshot = snapshotCraftingGrid(craftInv.slots, craftN);
     document.body.classList.add('crafting-table-compact-mode');
     document.body.classList.add('crafting-table-open');
+    // Enquadra o olhar no tampo (suave, ~150 ms, sem mover a câmera).
+    focusCraftingTableLook(tableStation);
     // Abriu a bancada: o display 3D do tampo recebe a estação e a grade atual.
     emitCraftingGridChange({
         action: 'open',
@@ -111,7 +220,8 @@ function openCraftingTablePanel(stationData) {
 
 function closeCraftingTablePanel() {
     // Avisa antes de limpar: o gancho ainda precisa ver `craftingTableOpen`.
-    if (craftingTableOpen) {
+    const wasOpen = craftingTableOpen;
+    if (wasOpen) {
         emitCraftingGridChange({
             action: 'close',
             station: null,
@@ -124,6 +234,9 @@ function closeCraftingTablePanel() {
     lastCraftGridSnapshot = null;
     document.body.classList.remove('crafting-table-open');
     document.body.classList.remove('crafting-table-compact-mode');
+    // Só quem fechou uma bancada devolve o olhar de origem (abrir um baú ou o
+    // inventário comum chama este fechamento sem ter enquadrado nada).
+    if (wasOpen) restoreCraftingTableLook();
 }
 
 let armorSlotEls = [], armorPlaceholders = [];
@@ -1474,6 +1587,8 @@ function takeDamage(amount, source = 'generic') {
 function die(source = 'generic') {
     if (inventoryOpen) closeInventory(false);
     else closeCraftingTablePanel();
+    // A morte assume a tela: o enquadramento do olhar da bancada não anima.
+    cancelCraftingTableLook();
     if (chat.open) closeChat({ relock: false });
     setDead(true);
     setTouchActive(false);
@@ -1712,5 +1827,5 @@ export function setInvuln(valor) { invuln = valor; }
 export function setLastPointerKind(valor) { lastPointerKind = valor; }
 
 export {
-    LIE_PITCH, LOOK_SENSITIVITY, LOOK_SPEED, MAX_EVENT_DELTA, activateSlot, addExhaustion, applyAmbientLevels, applyInventoryLayout, applyTouchLayout, armorPlaceholders, armorSlotEls, beginPieceDrag, bindingCode, buildInventoryUI, buildRecipeList, cancelCraftRightDrag, chatCommandContext, chatCompleter, chatInputElement, chatNow, chatRenderSignature, chatUnlockPending, chestSlotEls, clearSuffocationFeedback, closeChat, closeInventory, completeChat, craftDragPoint, craftN, craftResult, craftRightDrag, craftSlotEls, deathEl, debugEl, debugFrameSamples, debugOption, debugVisible, die, endPieceDrag, ensureSurvivalIcons, focusSlot, focusableSlots, fps, fpsFrames, fpsTime, furnaceClick, furnaceSlotEls, getCraftingTableStation, giveBack, handleInventoryKey, handleOutputClick, hotbarEls, hotbarHtml, hoveredStack, hungerStageShown, hurtEl, hurtFlash, inputBindings, invHover, invLastClick, invMouse, invSlotEls, inventoryPlayerRotation, inventoryTouchGesture, inventoryUnlockPending, isCraftingTableOpen, invuln, lastPointerKind, movePieceDrag, onCraftDragMove, onInventoryKeyDown, onInventoryMouseDown, onInventoryMouseMove, openChat, openInventory, outSlotEl, pickChatSuggestion, playFootsteps, playMiningHits, quickToFurnace, recipeBook, reducedMotion, refreshSlot, regenTimer, renderChat, renderChatSuggest, renderCreativeCatalog, renderInventory, renderInventoryTouchHeld, resetRovingTabIndex, resetStats, restoreTouchFullscreen, setAriaLabel, setCraftingGridChangeHandler, setDebugVisible, setFingerAim, setRecipeBookOpen, setTouchEditing, soundEngine, starveTimer, submitChat, suffocationFeedback, survivalIcons, syncHungerWarning, syncSuffocationFeedback, takeDamage, throwStack, touchDrag, touchLookScale, touchNdc, touchRaycaster, touchScale, uiShown, updateAmbient, updateArmorUI, updateBreathUI, updateDebug, updateEating, updateHotbarUI, updateInventoryFloaters, updateSurvival, updateSurvivalIcons, updateSurvivalUI,
+    LIE_PITCH, LOOK_SENSITIVITY, LOOK_SPEED, MAX_EVENT_DELTA, activateSlot, addExhaustion, applyAmbientLevels, applyInventoryLayout, applyTouchLayout, armorPlaceholders, armorSlotEls, beginPieceDrag, bindingCode, buildInventoryUI, buildRecipeList, cancelCraftRightDrag, chatCommandContext, chatCompleter, chatInputElement, chatNow, chatRenderSignature, chatUnlockPending, chestSlotEls, clearSuffocationFeedback, closeChat, closeInventory, completeChat, craftDragPoint, craftN, craftResult, craftRightDrag, craftSlotEls, deathEl, debugEl, debugFrameSamples, debugOption, debugVisible, die, endPieceDrag, ensureSurvivalIcons, focusSlot, focusableSlots, fps, fpsFrames, fpsTime, furnaceClick, furnaceSlotEls, getCraftingTableStation, giveBack, handleInventoryKey, handleOutputClick, hotbarEls, hotbarHtml, hoveredStack, hungerStageShown, hurtEl, hurtFlash, inputBindings, invHover, invLastClick, invMouse, invSlotEls, inventoryPlayerRotation, inventoryTouchGesture, inventoryUnlockPending, isCraftingTableOpen, invuln, lastPointerKind, movePieceDrag, onCraftDragMove, onInventoryKeyDown, onInventoryMouseDown, onInventoryMouseMove, openChat, openInventory, outSlotEl, pickChatSuggestion, playFootsteps, playMiningHits, quickToFurnace, recipeBook, reducedMotion, refreshSlot, regenTimer, renderChat, renderChatSuggest, renderCreativeCatalog, renderInventory, renderInventoryTouchHeld, resetRovingTabIndex, resetStats, restoreTouchFullscreen, setAriaLabel, setCraftingGridChangeHandler, setDebugVisible, setFingerAim, setRecipeBookOpen, setTouchEditing, soundEngine, starveTimer, submitChat, suffocationFeedback, survivalIcons, syncHungerWarning, syncSuffocationFeedback, takeDamage, throwStack, touchDrag, touchLookScale, touchNdc, touchRaycaster, touchScale, uiShown, updateAmbient, updateArmorUI, updateBreathUI, updateDebug, updateEating, updateHotbarUI, updateInventoryFloaters, updateCraftingTableLook, updateSurvival, updateSurvivalIcons, updateSurvivalUI,
 };
