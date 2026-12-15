@@ -573,3 +573,53 @@ test('o display só é criado com cena e THREE e a luz é chamada com o centro d
     approx(call.z, 8 + 0.5, 1e-12);
     display.dispose();
 });
+
+// BUG-20261215 (definitivo): ciclo completo abrir → colocar bloco e sprite em
+// slots distintos → malhas visíveis acima do tampo → fechar e limpar.
+test('ciclo da bancada: bloco e sprite em slots distintos ficam visíveis acima do tampo e somem ao fechar', () => {
+    const scene = new THREE.Scene();
+    const display = createCraftingTableItemDisplay({
+        THREE, scene, items: ITEMS, blocks: BLOCKS, buildCubeGeo, buildSpriteGeo, spritePixels,
+        createTallGrassGeometry, materials: makeMaterials(), lightObject: () => {},
+    });
+    const table = { x: 10, y: 64, z: -5 };
+    const spriteId = Number(Object.entries(ITEMS).find(([, it]) => it.sprite && it.sprite.kind !== 'block' && !it.maxDurability)[0]);
+    const slots = Array(9).fill(null);
+    slots[0] = { id: ID.STONE, count: 1 };   // canto fundo-esquerdo
+    slots[8] = { id: spriteId, count: 1 };   // canto frente-direito
+
+    display.setStation(table, { playerX: 10.5, playerZ: 0 });
+    display.syncSlots(slots, { animate: false });
+    assert.equal(display.root.parent, scene, 'grupo raiz entra na cena');
+    assert.equal(display.root.visible, true);
+    approx(display.root.position.y, table.y + 1.0, 1e-9, 'raiz no topo da bancada: ');
+    display.root.updateMatrixWorld(true);
+
+    const meshes = [];
+    display.root.traverse((o) => { if (o.isMesh) meshes.push(o); });
+    assert.equal(meshes.length, 2, 'um mini-item por slot ocupado');
+    const slotsWithMesh = new Set(meshes.map((m) => m.parent.parent.name));
+    assert.deepEqual([...slotsWithMesh].sort(), ['crafting-slot-0', 'crafting-slot-8']);
+    for (const mesh of meshes) {
+        let visible = true;
+        for (let o = mesh; o && o !== scene; o = o.parent) visible = visible && o.visible;
+        assert.equal(visible, true, 'malha e todos os ancestrais visíveis');
+        assert.equal(mesh.frustumCulled, false);
+        assert.ok(mesh.geometry.attributes.position.count > 0, 'geometria não vazia');
+        assert.ok(mesh.parent.children.length > 0 && display.root.children.length === 9);
+        const world = mesh.getWorldPosition(new THREE.Vector3());
+        assert.ok(world.y > table.y + 1.0, `malha acima do tampo (y=${world.y})`);
+        assert.ok(mesh.material.vertexColors === Boolean(mesh.geometry.attributes.color),
+            'vertexColors só ligado quando a geometria tem atributo color (senão fica preto)');
+    }
+    // Os dois slots ficam em quadrantes opostos da grade (não sobrepostos).
+    const [a, b] = [display.getSlotWorldPosition(0), display.getSlotWorldPosition(8)];
+    assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 2 * CELL, 'slots 0 e 8 em extremos da grade 3x3');
+
+    display.clear();
+    assert.equal(display.root.parent, null, 'fechar tira o grupo da cena');
+    assert.equal(display.root.visible, false);
+    let leftovers = 0;
+    display.root.traverse((o) => { if (o.isMesh) leftovers++; });
+    assert.equal(leftovers, 0, 'sem malhas sobrando depois de fechar');
+});

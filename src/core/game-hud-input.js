@@ -162,6 +162,15 @@ function updateCraftingTableLook(dt) {
     applyLook();
 }
 
+function selectedItemText() {
+    const s = inventory.slots[selectedSlot];
+    if (!s) return 'mão vazia';
+    const it = ITEMS[s.id];
+    let t = `${it.name} x${s.count}`;
+    if (it.maxDurability) t += ` (durabilidade ${it.maxDurability - (s.damage || 0)}/${it.maxDurability})`;
+    return t;
+}
+
 function isCraftingTableOpen() { return craftingTableOpen; }
 function getCraftingTableStation() { return craftingTableStation; }
 function setCraftingGridChangeHandler(handler) {

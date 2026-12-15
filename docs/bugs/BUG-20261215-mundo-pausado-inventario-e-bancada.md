@@ -81,3 +81,83 @@ Soltar o pointer lock para exibir uma interface não deve, por si só, pausar a
 simulação. Ao alterar a condição de `worldRunning`, preservar os bloqueios de
 input e as exceções explícitas de pausa, morte e sono; cobrir cada modo de
 inventário com um teste de regressão.
+
+## Causa Raiz Definitiva (revisão após a 3ª tentativa)
+
+`animate()` lançava `ReferenceError: station is not defined` **a cada quadro**
+com qualquer painel aberto (inventário, bancada, baú, fornalha). O bloco
+`if (inventoryOpen && station && station.type === 'furnace')` do loop usa
+`station`, mas o `game.js` nunca o importou de `game-state.js` (o código veio da
+refatoração `ebcce33`). O defeito ficou **latente**: com o painel aberto o
+pointer lock é solto, `worldRunning` era falso e o bloco nunca executava. A
+correção #335 tornou `worldRunning` verdadeiro com painel aberto e passou a
+executá-lo. A exceção sai **antes de `renderer.render()`**: a física, os drops e
+o relógio ainda avançavam, mas nenhum quadro era desenhado, então a tela
+congelava, e tudo que `updateCraftingTableItems` pusera na cena nunca chegava à
+tela.
+
+### Por que os testes não pegaram
+
+Os testes anteriores conferiam **texto** de `game.js` por regex e nunca
+executavam `animate()` nem verificavam bindings; por isso ficaram verdes
+(`2191 testes, 0 falhas`) com o jogo quebrado. A cobertura de geometria do display
+também estava certa, mas só prova o que a cena contém, não o que chega à tela.
+
+### Correção definitiva
+
+- `game.js` importa `station` de `game-state.js` com alias (`station as panelStation`),
+  para não colidir com os `const station` locais do mesmo arquivo (o teste
+  `game-core-modularity` trata essa colisão como escrita em binding importado).
+- `selectedItemText` passou para `game-hud-input.js` (seu único consumidor).
+- `updateCraftingTableItems` ganhou uma guarda (`try/catch` + log único): o
+  display 3D é cosmético e roda **antes** do render; se falhar, ele se desliga e o
+  quadro continua. Nunca mais pode congelar o mundo.
+- `service-worker.js`: `CACHE_VERSION` v78 → v79 (a casca já listava
+  `src/player/crafting-table-items.js`; o importmap carimbado troca o hash dos
+  módulos alterados).
+
+### Evidência
+
+Reproduzido e verificado em navegador real (Chromium headless com WebGL2 via
+SwiftShader, jogo servido por `tools/serve.mjs`, entrada real por teclado):
+
+| Situação (janela de ~0,6 s) | Antes | Depois |
+| --- | --- | --- |
+| Inventário `E` aberto | 0 quadros renderizados, 37 exceções | dezenas de quadros, 0 exceções, jogador e drop caem, relógio avança |
+| Bancada 3×3 / fornalha | idem | mundo vivo, 0 exceções |
+| Menu de pausa | parado | continua parado (esperado) |
+| Tela de morte | parada | continua parada (esperado) |
+
+Uma análise estática `no-undef` (ESLint, só em ambiente de desenvolvimento) nos
+módulos do núcleo achou exatamente dois identificadores sem binding: `station`
+(`game.js`) e `selectedItemText` (`game-hud-input.js`, painel F3 de depuração:
+mesma falha a cada quadro com F3 ligado).
+
+### Validação
+
+`npm run stamp`, `npm run check` e `npm test` (@@TESTS@@) em Node 22, a versão do
+CI. Em Node 20 três testes falham por `navigator is not defined` (o global só
+existe a partir do Node 21): é limitação do ambiente local, não do jogo.
+
+### Testes adicionados
+
+- `tests/inventory-world-running.test.mjs`: todo identificador de estado de painel
+  usado em `animate()` precisa estar importado/declarado em `game.js` (**reprova
+  se o import de `station` for removido**, verificado); `selectedItemText` existe;
+  o display está protegido e roda antes do render; matriz de `worldRunning` /
+  `ambientWorldRunning` para inventário 2×2, bancada, baú e fornalha (single e
+  online) — verdadeiro aberto, falso em pausa e morte.
+- `tests/crafting-table-items.test.mjs`: ciclo abrir → bloco e sprite em slots
+  distintos → malhas `visible`, `frustumCulled === false`, `children.length > 0`,
+  `y > tableY + 1.0` → fechar limpa e remove da cena.
+
+## Regra de Prevenção (definitiva)
+
+1. **Nada que seja só cosmético pode ficar no caminho do `renderer.render()`
+   sem proteção.** Exceção no topo de `animate()` = tela congelada, mesmo com a
+   simulação rodando.
+2. **Ao ampliar a condição de `worldRunning`, execute os blocos que ela passa a
+   liberar**: código latente atrás de uma guarda antiga é dívida escondida.
+3. **Teste de texto não prova que o loop roda.** Para mudança em `animate()`,
+   confira bindings (`no-undef`) e, quando possível, rode o jogo num navegador e
+   conte quadros e exceções com o painel aberto.

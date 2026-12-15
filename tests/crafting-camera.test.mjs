@@ -199,7 +199,7 @@ test('contrato de integração: bancada abre e fecha sem mover a câmera em 1ª 
     assert.match(game, /const ambientWorldRunning = worldRunning;/);
     assert.doesNotMatch(game, /craftingAmbient/);
     assert.match(game, /function handleCraftingGridChange\(change\) \{\s*const display = initCraftingTableItems\(\);/);
-    assert.match(game, /function updateCraftingTableItems\(dt\) \{\s*const display = initCraftingTableItems\(\);/);
+    assert.match(game, /function updateCraftingTableItemsUnsafe\(dt\) \{\s*const display = initCraftingTableItems\(\);/);
     assert.match(game, /function setCraftingTableItemsStation\(station\) \{[\s\S]*?previous\.x === station\.x && previous\.y === station\.y && previous\.z === station\.z\) return false;/);
     const updateItems = game.match(/function updateCraftingTableItems\(dt\) \{[\s\S]*?\n\}/)?.[0];
     assert.ok(updateItems, 'updateCraftingTableItems existe');

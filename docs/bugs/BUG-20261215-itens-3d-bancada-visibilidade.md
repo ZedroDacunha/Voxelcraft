@@ -185,3 +185,82 @@ ao ponto de origem.
 7. **Fechamento de painel alheio não mexe no olhar.** `closeCraftingTablePanel`
    só restaura `savedCraftingLook` quando havia de fato uma bancada aberta
    (`wasOpen`).
+
+## Causa Raiz Definitiva (revisão após a 3ª tentativa)
+
+Os itens 3D **e** o mundo congelado tinham **a mesma causa**:
+
+`animate()` lançava `ReferenceError: station is not defined` **a cada quadro**
+com qualquer painel aberto (inventário, bancada, baú, fornalha). O bloco
+`if (inventoryOpen && station && station.type === 'furnace')` do loop usa
+`station`, mas o `game.js` nunca o importou de `game-state.js` (o código veio da
+refatoração `ebcce33`). O defeito ficou **latente**: com o painel aberto o
+pointer lock é solto, `worldRunning` era falso e o bloco nunca executava. A
+correção #335 tornou `worldRunning` verdadeiro com painel aberto e passou a
+executá-lo. A exceção sai **antes de `renderer.render()`**: a física, os drops e
+o relógio ainda avançavam, mas nenhum quadro era desenhado, então a tela
+congelava, e tudo que `updateCraftingTableItems` pusera na cena nunca chegava à
+tela.
+
+As correções anteriores deste relatório (`vertexColors`, `frustumCulled`,
+`syncSlots({ animate: false })`, enquadramento do olhar) estavam corretas, mas
+**invisíveis**: o display montava a cena no topo do quadro e o quadro morria antes
+do render.
+
+### Evidência visual e geométrica
+
+Reproduzido e verificado em navegador real (Chromium headless com WebGL2 via
+SwiftShader, jogo servido por `tools/serve.mjs`, entrada real por teclado):
+
+| Situação (janela de ~0,6 s) | Antes | Depois |
+| --- | --- | --- |
+| Inventário `E` aberto | 0 quadros renderizados, 37 exceções | dezenas de quadros, 0 exceções, jogador e drop caem, relógio avança |
+| Bancada 3×3 / fornalha | idem | mundo vivo, 0 exceções |
+| Menu de pausa | parado | continua parado (esperado) |
+| Tela de morte | parada | continua parada (esperado) |
+
+Uma análise estática `no-undef` (ESLint, só em ambiente de desenvolvimento) nos
+módulos do núcleo achou exatamente dois identificadores sem binding: `station`
+(`game.js`) e `selectedItemText` (`game-hud-input.js`, painel F3 de depuração:
+mesma falha a cada quadro com F3 ligado).
+
+Com o `station` corrigido, num campo aberto, a bancada com a grade preenchida
+mostra no tampo cubos de pedra e terra, **folhas verdes** (`cutout`, não pretas) e
+os sprites deitados. Também medimos a projeção dos 9 quadrantes na tela: nos
+tamanhos 1920×1080, 1280×720, 900×560, 800×400 e 400×800 os nove ficam dentro da
+tela e **nenhum** fica coberto pelo painel compacto (hipótese de sobreposição do
+painel investigada e descartada).
+
+### Correção definitiva
+
+- `game.js` importa `station` de `game-state.js` com alias (`station as panelStation`),
+  para não colidir com os `const station` locais do mesmo arquivo (o teste
+  `game-core-modularity` trata essa colisão como escrita em binding importado).
+- `selectedItemText` passou para `game-hud-input.js` (seu único consumidor).
+- `updateCraftingTableItems` ganhou uma guarda (`try/catch` + log único): o
+  display 3D é cosmético e roda **antes** do render; se falhar, ele se desliga e o
+  quadro continua. Nunca mais pode congelar o mundo.
+- `service-worker.js`: `CACHE_VERSION` v78 → v79 (a casca já listava
+  `src/player/crafting-table-items.js`; o importmap carimbado troca o hash dos
+  módulos alterados).
+
+### Testes adicionados
+
+- `tests/inventory-world-running.test.mjs`: todo identificador de estado de painel
+  usado em `animate()` precisa estar importado/declarado em `game.js` (**reprova
+  se o import de `station` for removido**, verificado); `selectedItemText` existe;
+  o display está protegido e roda antes do render; matriz de `worldRunning` /
+  `ambientWorldRunning` para inventário 2×2, bancada, baú e fornalha (single e
+  online) — verdadeiro aberto, falso em pausa e morte.
+- `tests/crafting-table-items.test.mjs`: ciclo abrir → bloco e sprite em slots
+  distintos → malhas `visible`, `frustumCulled === false`, `children.length > 0`,
+  `y > tableY + 1.0` → fechar limpa e remove da cena.
+
+## Regra de Prevenção (definitiva)
+
+1. **Não diagnostique "não aparece" só pela cena.** Cena correta + tela vazia =
+   confira se o quadro é desenhado (contador de `renderer.info.render.frame` e
+   exceções por quadro) antes de mexer em material, culling ou câmera.
+2. **O display da bancada é cosmético e roda antes do render: sempre protegido.**
+3. **Ao validar visualmente, use campo aberto**: no ponto de spawn há copas de
+   árvore e o jogador pode estar abaixo do tampo, o que simula um falso defeito.

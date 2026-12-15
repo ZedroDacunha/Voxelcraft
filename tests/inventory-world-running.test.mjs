@@ -53,3 +53,73 @@ test('a consulta de abrigo contra trovão não lê worldRunning fora de animate(
     assert.match(shelter, /playing\(\) \|\| chat\.open \|\| \(inventoryOpen && !pauseMenuShown\)/);
     assert.doesNotMatch(shelter, /\bworldRunning\b/);
 });
+
+// ---------------------------------------------------------------------------
+// BUG-20261215 (causa raiz definitiva): `animate()` lançava
+// `ReferenceError: station is not defined` a cada quadro com qualquer painel
+// aberto, ANTES de `renderer.render()`. A física ainda rodava, mas nenhum quadro
+// era desenhado: mundo "congelado" e itens 3D da bancada nunca apareciam. Os
+// testes antigos só olhavam texto e nunca notaram o identificador sem binding.
+// ---------------------------------------------------------------------------
+const hudInput = readFileSync(new URL('../src/core/game-hud-input.js', import.meta.url), 'utf8');
+
+/** Nomes que o módulo enxerga: imports + declarações de nível de módulo. */
+function boundNames(source) {
+    const names = new Set();
+    for (const m of source.matchAll(/^import\s*\{([\s\S]*?)\}\s*from\s*['"][^'"]+['"];?/gm)) {
+        for (const part of m[1].split(',')) {
+            const name = part.replace(/\/\/.*$/gm, '').trim().split(/\s+as\s+/).pop().trim();
+            if (name) names.add(name);
+        }
+    }
+    for (const m of source.matchAll(/^(?:export\s+)?(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm)) names.add(m[1]);
+    return names;
+}
+
+test('animate() só usa estado de painel que o game.js realmente importa', () => {
+    const bound = boundNames(game);
+    const animate = game.match(/function animate\(\) \{[\s\S]*?\n\}\n\ndocument\.getElementById\('world-loading'\)/)?.[0];
+    assert.ok(animate, 'corpo de animate() encontrado');
+    for (const name of ['panelStation', 'furnaceDirty', 'setFurnaceDirty', 'renderInventory', 'updateFurnaceBars',
+        'inventoryOpen', 'pauseMenuShown', 'dead', 'chat', 'sleep']) {
+        if (new RegExp(`(?<![\\w$.])${name}(?![\\w$])`).test(animate)) {
+            assert.ok(bound.has(name), `animate() usa "${name}" sem import/declaração: ReferenceError a cada quadro com painel aberto`);
+        }
+    }
+    assert.match(animate, /inventoryOpen && panelStation && panelStation\.type === 'furnace'/, 'bloco da fornalha continua no loop');
+    assert.ok(bound.has('panelStation'), 'panelStation (alias de station) vem de game-state.js');
+});
+
+test('o painel de depuração F3 não referencia função inexistente', () => {
+    const bound = boundNames(hudInput);
+    assert.match(hudInput, /\$\{selectedItemText\(\)\}/);
+    assert.ok(bound.has('selectedItemText'), 'selectedItemText existe em game-hud-input.js (antes: ReferenceError por quadro com F3)');
+    assert.doesNotMatch(game, /function selectedItemText\(/, 'sem cópia duplicada em game.js');
+});
+
+test('o display 3D da bancada nunca derruba o loop de render', () => {
+    assert.match(game, /function updateCraftingTableItems\(dt\) \{\s*if \(craftingTableItemsFailed\) return;\s*try \{\s*updateCraftingTableItemsUnsafe\(dt\);\s*\} catch/);
+    const animate = game.match(/function animate\(\) \{[\s\S]*?\n\}\n\ndocument\.getElementById\('world-loading'\)/)[0];
+    assert.ok(animate.indexOf('updateCraftingTableItems(dt)') < animate.indexOf('renderer.render(scene, visualCamera)'),
+        'o display roda antes do render e por isso precisa ser protegido');
+});
+
+test('worldRunning e ambientWorldRunning: inventário 2x2, bancada, baú e fornalha rodam; pausa e morte não', () => {
+    const inventoryWorldActive = game.match(/const inventoryWorldActive = Boolean\(([^;]+)\);/)[1];
+    const worldRule = game.match(/const worldRunning = ([^;]+);/)[1];
+    assert.match(game, /const ambientWorldRunning = worldRunning;/);
+    const state = (extra) => ({ pauseMenuShown: false, dead: false, inventoryOpen: true, playing: () => false, chat: { open: false }, ...extra });
+    const run = (s) => runInNewContext(
+        `const inventoryWorldActive = Boolean(${inventoryWorldActive}); const worldRunning = Boolean(${worldRule});
+         const ambientWorldRunning = worldRunning; JSON.stringify({ worldRunning, ambientWorldRunning })`, s);
+    const on = JSON.stringify({ worldRunning: true, ambientWorldRunning: true });
+    const off = JSON.stringify({ worldRunning: false, ambientWorldRunning: false });
+    for (const station of [null, { type: 'crafting' }, { type: 'chest' }, { type: 'furnace' }]) {
+        for (const online of [false, true]) {
+            const open = run(state({ station, online }));
+            assert.equal(open, on, `painel ${station?.type ?? 'inventário 2x2'} (online=${online})`);
+            assert.equal(run(state({ station, online, pauseMenuShown: true })), off);
+            assert.equal(run(state({ station, online, dead: true })), off);
+        }
+    }
+});

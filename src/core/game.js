@@ -173,7 +173,7 @@ import {
     isCrouching, particleSceneLights, pauseMenuShown, pendingAppleCrumbBites, perf, player, playing, pressedKeys,
     readParticleHeldLight,
     readObjectLight, refreshHeldItem, resetInputFlags, resetMining, resetTouchStickVisual, resolutionMode,
-    saveGame, saveManager, showToast, sleep, spawnItemEntity, spawnPoint, spriteMaterial, startPlay, swordSwing,
+    saveGame, saveManager, showToast, sleep, spawnItemEntity, spawnPoint, spriteMaterial, startPlay, station as panelStation, swordSwing,
     syncPauseMenu, touchEditing, touchImmersive, touchLook, touchMode, touchPieceElement, touchStick,
     updateFurnaceBars, updateSky, updateThirdPerson, urlParams, waitForWorldRegion, worldClock, gameMode,
     isCreative, setGameMode, setTouchBreakPointerId, touchBreakPointerId, THREE, PointerLockControls,
@@ -284,7 +284,23 @@ function handleCraftingGridChange(change) {
     if (Array.isArray(change.slots)) display.syncSlots(change.slots);
 }
 
+// O display 3D é cosmético e roda no topo de `animate()`, antes do `renderer.render`.
+// Uma exceção aqui abortaria o quadro inteiro (mundo "congelado"): foi exatamente
+// como um ReferenceError em `animate()` escondeu o mundo e os itens da bancada.
+// Por isso ele nunca pode derrubar o loop: falhou, desliga o display e loga uma vez.
+let craftingTableItemsFailed = false;
 function updateCraftingTableItems(dt) {
+    if (craftingTableItemsFailed) return;
+    try {
+        updateCraftingTableItemsUnsafe(dt);
+    } catch (error) {
+        craftingTableItemsFailed = true;
+        console.error('Itens 3D da bancada desativados após falha:', error);
+        try { clearCraftingTableItems(); } catch { /* sem display para limpar */ }
+    }
+}
+
+function updateCraftingTableItemsUnsafe(dt) {
     const display = initCraftingTableItems();
     if (!display) return;
     const station = isCraftingTableOpen() && inventoryOpen && !pauseMenuShown && !dead
@@ -699,15 +715,6 @@ setSaveIndicator(createWorldSaveIndicator(
  * soltar o botão, abrir inventário/chat, dormir ou morrer.
  */
 
-
-function selectedItemText() {
-    const s = inventory.slots[selectedSlot];
-    if (!s) return 'mão vazia';
-    const it = ITEMS[s.id];
-    let t = `${it.name} x${s.count}`;
-    if (it.maxDurability) t += ` (durabilidade ${it.maxDurability - (s.damage || 0)}/${it.maxDurability})`;
-    return t;
-}
 
 function selectSlot(n) {
     if (n === selectedSlot) return;
@@ -2319,7 +2326,7 @@ function animate() {
         }
         updateFurnaces(dt);
         world.furnaceSmoke.update(dt, GAME_SETTINGS.particles === 'off' ? NO_FURNACES : furnaces, world, player.pos);
-        if (inventoryOpen && station && station.type === 'furnace') {
+        if (inventoryOpen && panelStation && panelStation.type === 'furnace') {
             if (furnaceDirty) { setFurnaceDirty(false); renderInventory(); }
             else updateFurnaceBars();
         }
