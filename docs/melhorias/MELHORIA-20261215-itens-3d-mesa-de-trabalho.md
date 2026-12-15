@@ -79,13 +79,21 @@ craft).
 - [[tests/crafting-table-items.test.mjs]]
 - [[tests/crafting-camera.test.mjs]]
 - [[docs/melhorias/MELHORIA-20261215-itens-3d-mesa-de-trabalho.md]]
+- [[docs/bugs/BUG-20261215-itens-3d-bancada-visibilidade.md]] (rodada seguinte: visibilidade)
 
 ## Validação
 - `npm run stamp`: `index.html` carimbado.
-- `npm run check`: sintaxe 500/500 arquivos ok; importmap e versões em dia.
+- `npm run check`: sintaxe ok; importmap e versões em dia.
 - `npm test`: suíte completa 100% verde (0 falhas).
-- `node --test tests/crafting-table-items.test.mjs`: 10 testes, 0 falhas.
+- `node --test tests/crafting-table-items.test.mjs`: 10 testes na entrega original (hoje 12, ver
+  [[BUG-20261215-itens-3d-bancada-visibilidade]]).
 - `node --test tests/crafting-camera.test.mjs`: 5 testes, 0 falhas.
+
+> [!warning] Correção seguinte (PR #333)
+> Na primeira rodada os itens ainda não apareciam no jogo: faltava enquadrar o olhar no tampo,
+> `vertexColors` estava ligado em material clonado sem atributo `color` (folhas/vidro pretos) e
+> faltava sync imediata na init. Tudo isso, com testes e medições, está em
+> [[BUG-20261215-itens-3d-bancada-visibilidade]]. `CACHE_VERSION` hoje é `v76`.
 
 Validação manual visual recomendada (não executada neste ambiente): abrir a bancada no mundo,
 confirmar os itens nos nove quadrantes do tampo na orientação certa para o lado de onde o

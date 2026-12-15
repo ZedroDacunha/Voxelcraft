@@ -55,8 +55,15 @@ câmera indesejado, mão escondida e um retorno que dependia de estado de `leavi
 - [[src/player/crafting-camera.js]]
 - [[tests/crafting-camera.test.mjs]]
 - [[index.html]] (carimbo do importmap via `npm run stamp`)
+- [[docs/bugs/BUG-20261215-itens-3d-bancada-visibilidade.md]] (rodada seguinte: enquadramento do olhar)
 
 ## Validação
-- `npm run check`: sintaxe 499/499 arquivos ok; importmap em dia.
-- `npm test`: 2177 testes, 0 falhas.
+- `npm run check`: sintaxe ok; importmap em dia (o número de arquivos cresceu com a Parte 2).
+- `npm test`: suíte completa 100% verde (0 falhas).
 - `node --test tests/crafting-camera.test.mjs`: 5 testes, 0 falhas.
+
+> [!note] Atualização posterior
+> O enquadramento do olhar ao abrir/fechar a bancada (tween de ~150 ms mirando o tampo,
+> `pitch <= -0.48`, sem mover `camera.position`) e a correção de visibilidade dos itens 3D
+> (`vertexColors`/`frustumCulled`/sync imediata) estão em
+> [[BUG-20261215-itens-3d-bancada-visibilidade]] (PR #333).
