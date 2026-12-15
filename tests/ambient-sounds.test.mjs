@@ -262,7 +262,8 @@ test('o motor cala o ambiente fora do jogo e não reescreve o áudio à toa', ()
     const fn = motor.slice(motor.indexOf('function updateAmbient('));
     const body = fn.slice(0, fn.indexOf('\n    }', fn.indexOf('applyAmbientLevels')));
 
-    assert.match(body, /!playing\(\) \|\| isDead\(\) \|\| isHidden\(\)/, 'silencio tambem fora do modo toque');
+    assert.match(fn, /function updateAmbient\(dt, worldRunning = playing\(\)\)/);
+    assert.match(body, /!worldRunning \|\| isDead\(\) \|\| isHidden\(\)/, 'silêncio quando o loop está pausado');
     assert.match(body, /applyAmbientLevels\(\{ wind: 0, crickets: 0 \}\)/);
     assert.match(body, /ambientAvailability\(\{/);
     assert.match(body, /night: getDay\(\) < 0\.35/);
@@ -270,5 +271,5 @@ test('o motor cala o ambiente fora do jogo e não reescreve o áudio à toa', ()
 
     const apply = motor.slice(motor.indexOf('function applyAmbientLevels('));
     assert.match(apply.slice(0, 400), /< 0\.01/, 'só aplica quando o nível muda de verdade');
-    assert.match(source, /updateAmbient\(dt\);/, 'chamado no laço de quadros');
+    assert.match(source, /updateAmbient\(dt, ambientWorldRunning\);/, 'recebe o estado real do loop');
 });

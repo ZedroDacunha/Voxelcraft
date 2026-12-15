@@ -81,10 +81,11 @@ export function createSoundEngine(ctx) {
         getAudio().setAmbientLevels(ambientApplied);
     }
 
-    function updateAmbient(dt) {
-        // menu, pausa, morte e aba escondida: silêncio. A fase congela, então voltar
-        // não recomeça o sorteio do zero.
-        if (!playing() || isDead() || isHidden()) {
+    function updateAmbient(dt, worldRunning = playing()) {
+        // Menu, pausa, morte e aba escondida: silêncio. A fase congela, então voltar
+        // não recomeça o sorteio do zero. O loop passa o estado efetivo do mundo
+        // para que inventários abertos não confundam pointer lock com pausa.
+        if (!worldRunning || isDead() || isHidden()) {
             applyAmbientLevels({ wind: 0, crickets: 0 });
             return;
         }

@@ -225,6 +225,7 @@ const { buildCubeGeo, buildSpriteGeo, buildHeldBedGeo } = mesher;
 // `world.itemCutoutMaterial`, `world.water.material`) só existem depois que a
 // sessão do mundo montou o `World`.
 let craftingTableItems = null;
+let craftingTableItemsStation = null;
 
 function initCraftingTableItems() {
     if (craftingTableItems) return craftingTableItems;
@@ -251,36 +252,53 @@ function initCraftingTableItems() {
     if (isCraftingTableOpen() && inventoryOpen) {
         const activeStation = getCraftingTableStation();
         if (activeStation && world?.getBlock(activeStation.x, activeStation.y, activeStation.z) === ID.CRAFTING_TABLE) {
-            craftingTableItems.setStation(activeStation, { playerX: player.pos.x, playerZ: player.pos.z });
+            setCraftingTableItemsStation(activeStation);
             craftingTableItems.syncSlots(craftInv.slots, { animate: false });
         }
     }
     return craftingTableItems;
 }
 
+function setCraftingTableItemsStation(station) {
+    if (!craftingTableItems || !station) return false;
+    const previous = craftingTableItemsStation;
+    if (previous && previous.x === station.x && previous.y === station.y && previous.z === station.z) return false;
+    craftingTableItems.setStation(station, { playerX: player.pos.x, playerZ: player.pos.z });
+    craftingTableItemsStation = { x: station.x, y: station.y, z: station.z };
+    return true;
+}
+
+function clearCraftingTableItems() {
+    craftingTableItems?.clear();
+    craftingTableItemsStation = null;
+}
+
 function handleCraftingGridChange(change) {
-    if (!craftingTableItems) return;
+    const display = initCraftingTableItems();
+    if (!display) return;
     if (!change || change.action === 'close' || !change.station) {
-        craftingTableItems.clear();
+        clearCraftingTableItems();
         return;
     }
-    craftingTableItems.setStation(change.station, { playerX: player.pos.x, playerZ: player.pos.z });
-    if (Array.isArray(change.slots)) craftingTableItems.syncSlots(change.slots);
+    setCraftingTableItemsStation(change.station);
+    if (Array.isArray(change.slots)) display.syncSlots(change.slots);
 }
 
 function updateCraftingTableItems(dt) {
-    if (!craftingTableItems) return;
-    const station = isCraftingTableOpen() && inventoryOpen ? getCraftingTableStation() : null;
+    const display = initCraftingTableItems();
+    if (!display) return;
+    const station = isCraftingTableOpen() && inventoryOpen && !pauseMenuShown && !dead
+        ? getCraftingTableStation() : null;
     // O bloco pode ter sido quebrado/trocado com o painel aberto: sem a
     // bancada no mundo o display some na hora, sem esperar o fechamento.
     const active = Boolean(station)
         && world?.getBlock(station.x, station.y, station.z) === ID.CRAFTING_TABLE;
     if (!active) {
-        craftingTableItems.clear();
+        clearCraftingTableItems();
         return;
     }
-    craftingTableItems.setStation(station, { playerX: player.pos.x, playerZ: player.pos.z });
-    craftingTableItems.update(dt, craftInv.slots);
+    setCraftingTableItemsStation(station);
+    display.update(dt, craftInv.slots);
 }
 
 // O relâmpago é lido em dois lugares (o passo do tempo aqui e o desenho no
@@ -2114,12 +2132,8 @@ function animate() {
     // anda, a água corre, os bichos vivem. Só o jogador é que fica parado,
     // porque o mouse está solto e as teclas vão para a linha de digitação.
     const inventoryWorldActive = Boolean(inventoryOpen && !pauseMenuShown && !dead);
-    const worldRunning = playing() || chat.open || inventoryWorldActive;
-    // Bancada aberta em single-player: o mundo ambiente continua rodando (céu,
-    // chuva, bichos, fornalhas) atrás do painel compacto, com inputs/física do
-    // jogador bloqueados pelo inventário aberto. A câmera não se move.
-    const craftingAmbient = isCraftingTableOpen() && inventoryOpen && !pauseMenuShown && !dead && !sleep.active && !onlineGuest;
-    const ambientWorldRunning = worldRunning || craftingAmbient;
+    const worldRunning = !pauseMenuShown && !dead && (playing() || chat.open || inventoryWorldActive);
+    const ambientWorldRunning = worldRunning;
     // Olhar da bancada: o yaw/pitch gira suave para o tampo ao abrir e volta
     // ao ponto de origem ao fechar (~150 ms); nunca toca em camera.position.
     updateCraftingTableLook(dt);
@@ -2129,7 +2143,7 @@ function animate() {
     updateCraftingTableItems(dt);
     // Tempo do mundo, jogador, drops e fornalhas também mudam sem editar voxel.
     if (worldRunning || inventoryOpen || sleep.active) saveManager.markDirty();
-    debugFrameSamples.record(rawDt * 1000, debugVisible && (worldRunning || craftingAmbient) && !document.hidden);
+    debugFrameSamples.record(rawDt * 1000, debugVisible && worldRunning && !document.hidden);
     // O coordenador usa o tempo real do quadro (sem o corte de 0,05 s): um
     // engasgo de 40 ms é exatamente o que precisa reduzir a vazão, e o corte
     // esconderia o problema. A chamada é uma média móvel de duas multiplicações.
@@ -2206,7 +2220,7 @@ function animate() {
         swimFrame.onGround=player.onGround;swimFrame.gaitAmplitude=gait.amplitude;
         advanceSwim(swimState,swimFrame);
     }
-    world.water.update(world, dt, now);
+    if (worldRunning) world.water.update(world, dt, now);
     // Luz do impacto do raio: envelope curto (0,22 s), avançado no mesmo dt.
     if (world.impactLight) advanceImpactLight(world.impactLight, dt);
     // Dreno do raio físico: um raio que entrou na fila do `world-storm.js` é
@@ -2283,7 +2297,7 @@ function animate() {
         }
         thunderQueue.consume(due);
     }
-    if (worldRunning || inventoryOpen) {
+    if (worldRunning) {
         updateWorldClock(dt);
         if (!document.hidden) {
             world.rain.weather.step(dt);
@@ -2321,17 +2335,17 @@ function animate() {
         scene.background.setHex(0x113366); 
     }
     
-    if (worldRunning || inventoryOpen) worldClouds.update(dt, camera);
+    if (worldRunning) worldClouds.update(dt, camera);
     else worldClouds.update(0, camera);
     // O chat desenha todo quadro, mas só mexe no DOM quando o texto muda (o que
     // inclui a linha que apaga sozinha).
     renderChat();
     updateHand(dt);
     updateCrackVisual(dt);
-    updateAmbient(dt);
-    updateCaveAmbience(dt);
-    updateGrassWind(dt);
-    updateWaterfall(dt);
+    updateAmbient(dt, ambientWorldRunning);
+    updateCaveAmbience(dt, ambientWorldRunning);
+    updateGrassWind(dt, ambientWorldRunning);
+    updateWaterfall(dt, ambientWorldRunning);
     // Flash de dano desligado (opção Efeitos): o vermelho nunca aparece; a
     // contagem segue para o caso de religarem no meio da pancada.
     setHurtFlash(Math.max(0,hurtFlash-dt*2));
@@ -2339,7 +2353,7 @@ function animate() {
     meshCamera.updateMatrixWorld();
     meshFrustum.setFromProjectionMatrix(meshViewProjection.multiplyMatrices(meshCamera.projectionMatrix,meshCamera.matrixWorldInverse));
     world.update(player.pos.x, player.pos.z, undefined, dt);
-    world.placedTorches.update(now);
+    if (worldRunning) world.placedTorches.update(now);
     // Cama que perdeu o chão (o jogador cavou embaixo dela) desaba: as duas
     // metades somem, cai o item e o renascimento que ela guardava se perde.
     const camasSemApoio = world.takeUnsupportedBeds();
@@ -2429,7 +2443,7 @@ function animate() {
     const eye = camera.position;
     const rainQuality = GAME_SETTINGS.particles === 'off' ? 0
         : gfx.mode === 'max' ? Infinity : typeof gfx.mode === 'number' ? gfx.mode : gfx.scale;
-    if ((worldRunning || inventoryOpen || !rainQuality) && !document.hidden) {
+    if ((worldRunning || !rainQuality) && !document.hidden) {
         const slope = 0.035 + 0.19 * windState.level;
         rain.update(dt, eye, rainQuality, intensity, worldSky.day, slope * windDirection.x, slope * windDirection.z,
             rain.weather.stormIntensity);

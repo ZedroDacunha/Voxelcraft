@@ -24,8 +24,8 @@ test('ignora intervalo de retorno e dados inválidos; reset limpa', () => {
 });
 test('integração não coleta no fundo ou sem jogo e F3 reinicia', () => {
     const source = readCoreSource();
-    // Coleta quando o mundo está rodando (jogo/chat) ou em ambient da bancada 3D single-player.
-    assert.match(source, /debugFrameSamples\.record\(rawDt \* 1000, debugVisible && \(worldRunning \|\| craftingAmbient\) && !document\.hidden\)/);
+    // Coleta só quando o mundo está efetivamente ativo (jogo, chat ou inventário).
+    assert.match(source, /debugFrameSamples\.record\(rawDt \* 1000, debugVisible && worldRunning && !document\.hidden\)/);
     assert.match(source, /debugVisible = visible;\s*debugFrameSamples\.reset\(\)/);
     assert.match(source, /visibilitychange[\s\S]*?document\.hidden\) debugFrameSamples\.record\(0, false\)/);
 });

@@ -168,7 +168,7 @@ test('o jogo liga o vento ao capim e o atualiza com o ambiente', () => {
         'a intensidade segue a fase do áudio ambiente');
     assert.match(source, /updateWindSway\(tallGrassMaterials, windState\.time, windState\.level\)/,
         'e é entregue aos materiais todo quadro');
-    assert.match(source, /updateGrassWind\(dt\)/, 'chamado no laço do jogo');
+    assert.match(source, /updateGrassWind\(dt, ambientWorldRunning\)/, 'chamado com estado explícito do mundo');
 });
 
 // ------------------------------------------------ a rajada (capim e pó juntos)
