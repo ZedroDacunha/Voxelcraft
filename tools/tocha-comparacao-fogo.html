@@ -1,0 +1,834 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Tocha — Comparação Tocha Antiga vs Nova (fogo)</title>
+<style>
+  html,body{margin:0;height:100%;background:#0a0a0c;color:#ddd;font-family:ui-monospace,Menlo,Consolas,monospace}
+  .wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;gap:18px}
+  .row{display:flex;align-items:flex-end;gap:9vw;height:72vh}
+  .col{display:flex;flex-direction:column;align-items:center;gap:14px}
+  .label{font-size:20px;letter-spacing:2px}
+  .label.antiga{color:#b98a5a}
+  .label.nova{color:#ffb05a}
+  canvas{border-radius:6px}
+  .note{max-width:760px;text-align:center;font-size:13px;color:#8a8a92;line-height:1.6}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="row">
+    <div class="col">
+      <div class="label antiga">TOCHA ANTIGA (fogo pequeno / flutuando)</div>
+      <canvas id="cv-antiga"></canvas>
+    </div>
+    <div class="col">
+      <div class="label nova">TOCHA NOVA (fogo grande / ancorado)</div>
+      <canvas id="cv-nova"></canvas>
+    </div>
+  </div>
+  <div class="note">Comparação da tocha completa: <b>ANTIGA</b> = fogo pequeno e com bases flutuando; <b>NOVA</b> = fogo grande, alto e com base <b>ancorada no carvão</b>. Ambas com bastão, carvão em brasa e 2 faixas em X.</div>
+</div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+// ============ Texturas ============
+// Madeira do bastão: CASCA DE GRAVETÓ realista — fibras e cordões VERTICAIS
+// (seguem o comprimento do bastão), sulcos escuros entre os cordões, fibras finas
+// e pequenos nós/manchas. Tons de marrom claro (estilo pixelado do jogo).
+function woodBarkRefinado(x, y) {
+  const gx = x % 32, gy = y % 32;
+  // variação base: ruído pixel a pixel (fibra áspera da casca).
+  const n = (Math.sin(gx * 0.6 + gy * 1.7) + Math.sin(gx * 1.9 - gy * 0.9) + Math.sin((gx + gy) * 2.6)) / 3;
+  // cordões de casca (riscas verticais ao longo do bastão), com wobble orgânico.
+  const cord = Math.sin(gx * 1.15 + Math.sin(gy * 0.35 + gx * 0.06) * 0.8);
+  // fibras finas (linhas alongadas no comprimento).
+  const fiber = Math.sin(gx * 6.4 + gy * 0.3 + n * 1.6);
+  // manchas / pequenos nós (rugas da casca).
+  const patch = Math.sin(gx * 2.2 + gy * 2.5) * Math.cos(gx * 1.2 - gy * 1.9);
+  let r = 156 + n * 8, g = 116 + n * 7, b = 74 + n * 6;
+  const ridge = Math.max(0, cord - 0.35) * 1.4;      // cordões (relevos): mais claros
+  r += ridge * 22; g += ridge * 17; b += ridge * 12;
+  const groove = Math.max(0, -cord - 0.35) * 1.5;    // sulcos: mais escuros
+  r -= groove * 44; g -= groove * 36; b -= groove * 26;
+  const fDark = Math.max(0, fiber - 0.72) * 2.2;     // fibras escuras
+  const fLight = Math.max(0, -fiber - 0.72) * 2.2;   // fibras claras
+  r -= fDark * 30; g -= fDark * 24; b -= fDark * 18;
+  r += fLight * 16; g += fLight * 12; b += fLight * 8;
+  const pk = Math.max(0, patch - 0.32);              // manchas/pequenos nós
+  r -= pk * 40; g -= pk * 32; b -= pk * 22;
+  const shade = Math.sin(gy * 0.5) * 4;
+  return [Math.max(0, Math.round(r + shade)), Math.max(0, Math.round(g + shade * 0.9)), Math.max(0, Math.round(b + shade * 0.8)), 255];
+}
+// Madeira CARBONADA no topo do bastão — casca carbonizada porosa, rachaduras
+// profundas (craquelure), cinza clara, subtom avermelhado e fissuras quentes.
+function woodCharred(x, y) {
+  const gx = x % 32, gy = y % 32;
+  const n = (Math.sin(gx * 0.6 + gy * 1.7) + Math.sin(gx * 1.9 - gy * 0.9) + Math.sin((gx + gy) * 2.6)) / 3;
+  const n2 = (Math.sin(gx * 3.1 + gy * 2.2) + Math.sin(gx * 5.3 - gy * 1.4)) / 2;
+  const n3 = (Math.sin(gx * 7.2 + gy * 6.1) + Math.sin(gx * 11.0 - gy * 4.4)) / 2;   // micro-porosidade
+  const cord = Math.sin(gx * 1.15 + Math.sin(gy * 0.35 + gx * 0.06) * 0.8);
+  // rachaduras (craquelure): múltiplas octaves + ramificações finas + casca descascando.
+  const crack1 = Math.sin(gx * 2.2 + gy * 1.4);
+  const crack2 = Math.sin(gx * 3.7 - gy * 2.1);
+  const crack3 = Math.sin((gx + gy) * 1.6 + gy * 0.8);
+  const crack4 = Math.sin(gx * 5.0 + gy * 3.0);   // micro-fissuras finas
+  const crack = crack1 > 0.78 || crack2 > 0.82 || crack3 > 0.80 || crack4 > 0.84;
+  const deepCrack = crack1 > 0.90 || crack2 > 0.92;
+  const fineCrack = crack4 > 0.90;                 // fissura fina
+  const ash = Math.sin(gx * 1.7 + gy * 2.1) * Math.cos(gx * 0.9 - gy * 1.3) > 0.30;
+  const ash2 = Math.sin(gx * 2.9 + gy * 1.1) > 0.55;
+  const peeling = Math.sin(gx * 0.9 + gy * 2.4) > 0.72;   // casca descascando
+  const emberTone = Math.sin(gx * 1.3 + gy * 0.7) > 0.25;
+  // MANCHAS DE FOGO (fire-kissed): relevos atingidos pelo fogo, mais claros/aquecidos.
+  const fireKiss = Math.sin(gx * 2.4 - gy * 1.1) * Math.cos(gx * 1.6 + gy * 2.2) > 0.55;
+  let r = 26 + n * 10 + n2 * 3 + n3 * 2, g = 20 + n * 8 + n2 * 2 + n3 * 2, b = 17 + n * 7 + n2 * 2 + n3 * 2;
+  const ridge = Math.max(0, cord - 0.35) * 1.4;
+  r += ridge * 10; g += ridge * 8; b += ridge * 6;
+  const groove = Math.max(0, -cord - 0.35) * 1.5;
+  r -= groove * 12; g -= groove * 10; b -= groove * 8;
+  if (crack) { r -= 16; g -= 14; b -= 12; }
+  if (deepCrack) { r -= 22; g -= 18; b -= 15; }
+  if (fineCrack) { r -= 10; g -= 8; b -= 7; }      // fissura fina: preto acentuado
+  if (deepCrack && emberTone) { r += 46; g += 12; b += 4; }   // fissura quente
+  if (ash) { r += 30; g += 28; b += 26; }
+  if (ash2) { r += 18; g += 17; b += 16; }
+  if (peeling) { r += 24; g += 22; b += 20; }      // casca descascando: resíduo claro
+  if (fireKiss) { r += 26; g += 16; b += 8; }      // manchas de fogo: relevos aquecidos
+  if (emberTone && !crack) { r += 8; g += 2; b -= 4; }       // subtom avermelhado
+  return [Math.max(0, Math.round(r)), Math.max(0, Math.round(g)), Math.max(0, Math.round(b)), 255];
+}
+// Bastão: madeira normal na base, CARBONADA no topo (linha irregular de carbonização).
+function woodStickColor(x, y) {
+  const gx = x % 32, gy = y % 32;
+  // BoxGeometry: linha y=0 da tela -> TOPO do bastão; carbonizada em gy=0 (topo).
+  const ny = 1 - gy / 31;
+  const wave = Math.sin(gx * 0.5) * 0.04 + Math.sin(gx * 1.3) * 0.02;
+  let t = (ny - (0.70 + wave)) / (0.86 - 0.70);
+  t = Math.max(0, Math.min(1, t));
+  const tt = t * t * (3 - 2 * t);
+  const wood = woodBarkRefinado(gx, gy);
+  const char = woodCharred(gx, gy);
+  // MICROFISSURAS no bastão (rachaduras finas provocadas pelo calor).
+  const micro = Math.sin(gx * 5.0 + Math.sin(gy * 0.8) * 2.0) + Math.sin(gx * 9.0 - gy * 2.0) * 0.5;
+  const crack = Math.max(0, micro - 0.85);
+  // RESIDUOS DE FULIGEM/GORDURA: riscos escuros que descem da parte carbonizada.
+  const streak = Math.max(0, Math.sin(gx * 1.7 + Math.sin(gy * 0.6 + gx * 0.05) * 1.2) - 0.75) * (ny - 0.15);
+  // manchas desgastadas de fuligem (mais intensas perto da parte queimada).
+  const soot = Math.max(0, Math.sin(gx * 2.6 + gy * 3.0) * Math.cos(gx * 1.1 - gy * 2.2)) * (ny - 0.1);
+  let rr = Math.round(wood[0] * (1 - tt) + char[0] * tt);
+  let gg = Math.round(wood[1] * (1 - tt) + char[1] * tt);
+  let bb = Math.round(wood[2] * (1 - tt) + char[2] * tt);
+  rr -= crack * 70; gg -= crack * 58; bb -= crack * 46;          // fissuras escuras
+  rr -= streak * 50; gg -= streak * 42; bb -= streak * 34;        // riscos de fuligem
+  rr -= soot * 30; gg -= soot * 24; bb -= soot * 18;              // manchas de fuligem
+  return [Math.max(0, rr), Math.max(0, gg), Math.max(0, bb), 255];
+}
+function woodTexture() {
+  const c = document.createElement('canvas'); c.width = 32; c.height = 32;
+  const ctx = c.getContext('2d'); const img = ctx.createImageData(32, 32);
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+    const col = woodStickColor(x, y); const i = (y * 32 + x) * 4;
+    img.data[i] = col[0]; img.data[i + 1] = col[1]; img.data[i + 2] = col[2]; img.data[i + 3] = col[3];
+  }
+  ctx.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter;
+  t.generateMipmaps = false; t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true;
+  return t;
+}
+function bandCloth(x, y) {
+  const pitch = 4, tw = 2;
+  const warp = Math.floor(x / pitch) % 2 === 0;
+  const inter = (Math.floor(x / pitch) + Math.floor(y / pitch)) % 2 === 0;
+  const base = [118, 109, 98];
+  let r = base[0], g = base[1], b = base[2];
+  if (inter) { r *= 0.52; g *= 0.52; b *= 0.52; }
+  const slub = Math.sin(x * 1.3 + y * 0.7);
+  if (slub > 0.5) { r *= 0.88; g *= 0.88; b *= 0.88; }
+  if (slub < -0.6) { r *= 1.06; g *= 1.04; b *= 1.02; }
+  return [Math.min(255, r), Math.min(255, g), Math.min(255, b), 255];
+}
+function bandTexture() {
+  const c = document.createElement('canvas'); c.width = 32; c.height = 32;
+  const ctx = c.getContext('2d'); const img = ctx.createImageData(32, 32);
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+    const col = bandCloth(x, y); const i = (y * 32 + x) * 4;
+    img.data[i] = col[0]; img.data[i + 1] = col[1]; img.data[i + 2] = col[2]; img.data[i + 3] = col[3];
+  }
+  ctx.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter;
+  t.generateMipmaps = false; t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true;
+  return t;
+}
+function coalEmber(x, y, n) {
+  const grain = (Math.sin(x * 0.9 + y * 0.4) + Math.sin(x * 1.7 - y * 0.8)) / 2;
+  let r = 54 + grain * 8, g = 54 + grain * 8, b = 58 + grain * 6;
+  // rachaduras: rede rica (múltiplas octaves) com GRORRA (rebordo claro + fissura
+  // profunda) para sugerir RELEVO — carvão rachado de verdade.
+  const crackA = Math.sin(x * 2.1 + y * 1.7);
+  const crackB = Math.sin(x * 1.3 + y * 0.75);
+  const mx = Math.max(crackA, crackB);
+  const crack = mx > 0.80;
+  const fissure = crack && Math.sin(x * 3.1 + y * 1.7) > 0.86;
+  const crackEdge = crack && !fissure && Math.sin(x * 1.8 + y * 2.3) > 0.25;
+  if (crack) {
+    let cr, cg, cb;
+    const t = Math.max(0, (mx - 0.80) / 0.18);
+    cr = 170 + (255 - 170) * t; cg = 45 + (180 - 45) * t; cb = 30 + (70 - 30) * t;
+    if (n >= 2 && mx > 0.92) { cr = 255; cg = 230; cb = 140; }
+    // relevo: fissura profunda (escura) + rebordo claro (grorrra).
+    if (fissure) { cr = Math.min(cr, 120); cg = Math.min(cg, 40); cb = Math.min(cb, 25); }
+    if (crackEdge) { cr = Math.min(255, cr + 30); cg = Math.min(255, cg + 25); cb = Math.min(255, cb + 18); }
+    r = cr; g = cg; b = cb;
+  }
+  const ash = Math.sin(x * 0.3 + y * 0.25);
+  if (ash > 0.48) { r = 70; g = 66; b = 62; }
+  return [r, g, b, 255];
+}
+function coalTexture() {
+  const c = document.createElement('canvas'); c.width = 32; c.height = 32;
+  const ctx = c.getContext('2d'); const img = ctx.createImageData(32, 32);
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+    const col = coalEmber(x, y, 1); const i = (y * 32 + x) * 4;
+    img.data[i] = col[0]; img.data[i + 1] = col[1]; img.data[i + 2] = col[2]; img.data[i + 3] = col[3];
+  }
+  ctx.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter;
+  t.generateMipmaps = false; t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true;
+  return t;
+}
+function flameTexture() {
+  const w = 32, h = 48;
+  const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d'); const img = ctx.createImageData(w, h);
+  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const smooth = t => t * t * (3 - 2 * t);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    let nx = (x - w / 2) / (w / 2);
+    const ny = y / h;
+    let half = 0.72 * Math.pow(1 - ny, 0.85) + 0.10 * Math.sin(Math.PI * ny) * Math.sqrt(1 - ny);
+    // PROTUBERÂNCIAS NA BASE: saliências irregulares para os lados na base (patas de chama).
+    half += 0.09 * Math.sin(nx * 3.0 + ny * 2.0) * Math.pow(1 - ny, 1.6);
+    half += 0.05 * Math.sin(nx * 6.5 - ny * 3.0) * Math.pow(1 - ny, 2.0);
+    // Curvatura ORGÂNICA: a chama desvia/inclina de lado de forma irregular.
+    nx -= 0.12 * Math.pow(ny, 1.6);
+    nx -= 0.06 * Math.sin(ny * 4.2) * Math.pow(ny, 0.8);
+    nx -= 0.03 * Math.sin(ny * 9.0 + 1.5) * Math.pow(ny, 1.2);
+    // BORDAS ORGÂNICAS DETALHADAS: múltiplas octaves de ruído + tufos finos no topo.
+    // (a) ondulação grossa da borda; (b) ondulação média; (c) tufos finos (pontas)
+    // que ficam mais fortes quanto mais perto do topo — a chama "tremeluz" de forma
+    // irregular, não é uma linha lisa.
+    const edge1 = Math.sin(ny * 6.2 + Math.sin(nx * 4.1) * 1.9) * (0.5 + ny);
+    const edge2 = Math.sin(ny * 11.0 - Math.sin(nx * 7.3) * 2.2) * (0.3 + ny * 1.1);
+    const edge3 = Math.sin(ny * 18.0 + Math.sin(nx * 12.0) * 2.8) * (0.15 + ny * 1.4);
+    half += 0.07 * edge1 + 0.045 * edge2 + 0.03 * edge3;
+    half = Math.max(0.02, half);
+    let r = 0, g = 0, b = 0, a = 0;
+    const ax = Math.abs(nx);
+    if (ax <= half) {
+      const t = 1 - ny;
+      let col;
+      // O azul da base tem variações ricas: azul intenso no centro, azul claro/branco nas bordas.
+      if (t > 0.78) {
+        const baseT = (t - 0.78) / 0.22;
+        col = lerp([205, 220, 255], [252, 253, 248], baseT);
+      }
+      else if (t > 0.5) col = lerp([252, 253, 248], [255, 225, 110], (0.78 - t) / 0.28);
+      else if (t > 0.25) col = lerp([255, 225, 110], [255, 140, 42], (0.5 - t) / 0.25);
+      else col = lerp([255, 140, 42], [200, 50, 18], (0.25 - t) / 0.25);
+      // TURBULÊNCIA INTERNA RICA (listras de brilho que dançam): múltiplas frequências.
+      const turb = 0.05 * Math.sin(nx * 9.0 + ny * 5.0)
+                 + 0.03 * Math.sin(nx * 17.0 - ny * 9.0 + 1.3)
+                 + 0.02 * Math.sin(nx * 24.0 + ny * 14.0);
+      // TURBULÊNCIA AZUL: variação rica dentro do núcleo azul (apenas na base).
+      const blueTurb = Math.max(0, t - 0.70) * (
+        0.10 * Math.sin(nx * 8.0 + ny * 6.0)
+        + 0.06 * Math.sin(nx * 14.0 - ny * 10.0 + 0.7)
+        + 0.04 * Math.sin(nx * 20.0 + ny * 18.0));
+      const core = Math.max(0, 1 - ax / half);
+      const coreGlow = Math.max(0, 1 - ny / 0.5);
+      const br = 1 + turb + blueTurb + core * 0.6 * coreGlow;
+      // realce do azul no núcleo azulado.
+      if (t > 0.78) {
+        col = [col[0] * (1 - 0.06 * blueTurb), col[1] * (1 - 0.04 * blueTurb), col[2] * (1 + 0.06 * blueTurb)];
+      }
+      r = Math.min(255, col[0] * br); g = Math.min(255, col[1] * br); b = Math.min(255, col[2] * br);
+      const edgeFade = smooth(1 - (ax / half));
+      a = (1 - ny) * (0.55 + 0.45 * core) * edgeFade;
+      a = Math.min(1, a);
+    }
+    img.data[i] = r; img.data[i + 1] = g; img.data[i + 2] = b; img.data[i + 3] = a * 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.flipY = false;   // IMPORTANTE: a base da chama (y=0 do canvas) deve aparecer na
+                       // BASE do sprite. O flipY padrão do Three.js inverte a chama
+                       // (ponta fina em baixo) — sem isso a chama fica de ponta-cabeça.
+  tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true;
+  return tex;
+}
+function emberTexture() {
+  // mini-labareda com orientação CORRETA (igual à chama): BASE LARGA E BRILHANTE
+  // em baixo (branco-quente), PONTA FINA em cima (afunilando para o topo, vermelha).
+  const w = 10, h = 18;
+  const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d'); const img = ctx.createImageData(w, h);
+  // coordenadas NORMALIZADAS (como a textura da chama): nx em [-1,1], half normalizada.
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    const nx = (x - w / 2) / (w / 2);
+    const ny = y / (h - 1);
+    let half = 0.46 * Math.pow(ny, 0.6);   // topo -> 0 (ponta fina); base -> 0.46 (base larga)
+    // BORDAS ORGÂNICAS: ondulação irregular da borda (múltiplas octaves), mais forte no topo.
+    half += 0.08 * Math.sin(ny * 9.0 + Math.sin(nx * 5.0) * 1.6) * (0.4 + ny);
+    half += 0.04 * Math.sin(ny * 15.0 - Math.sin(nx * 9.0) * 2.2) * (0.2 + ny);
+    half = Math.max(0.01, half);
+    const ax = Math.abs(nx);
+    let r = 0, g = 0, b = 0, a = 0;
+    if (ax <= half && half > 0.001) {
+      const edge = 1 - ax / half;
+      // TURBULÊNCIA INTERNA: listras que variam o brilho da faísca.
+      const turb = 0.10 * Math.sin(nx * 12.0 + ny * 8.0);
+      const f = edge * (0.45 + 0.55 * ny) * (1 + turb);   // base brilhante, ponta mais escura
+      const aF = Math.pow(f, 1.2);
+      const t = ny;
+      r = 255;
+      g = Math.round(80 + 165 * t);
+      b = Math.round(30 + 185 * t);
+      a = aF;
+    }
+    img.data[i] = r; img.data[i + 1] = g; img.data[i + 2] = b; img.data[i + 3] = a * 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true;
+  return tex;
+}
+function glowTexture() {
+  const s = 64;
+  const canvas = document.createElement('canvas'); canvas.width = s; canvas.height = s;
+  const ctx = canvas.getContext('2d'); const img = ctx.createImageData(s, s);
+  const cx = s / 2 - 0.5, cy = s / 2 - 0.5;
+  const maxD = Math.sqrt(cx * cx + cy * cy);
+  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+    const i = (y * s + x) * 4;
+    const dx = (x - cx) / maxD, dy = (y - cy) / maxD;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    // TURBULÊNCIA INTERNA: manchas quentes (branco) e frias (laranja) no halo.
+    const tx = dx * 3.0, ty = dy * 3.0;
+    const turb = 0.10 * Math.sin(tx * 6.0 + ty * 4.0)
+               + 0.06 * Math.sin(tx * 11.0 - ty * 8.0 + 1.2)
+               + 0.04 * Math.sin(tx * 17.0 + ty * 15.0 + 2.1);
+    const f = Math.max(0, 1 - d) * (1 + turb);
+    const a = Math.pow(Math.max(0, f), 2.4);
+    let r, g, b;
+    if (f > 0.66) { r = 255; g = 242; b = 215; }
+    else if (f > 0.33) { r = 255; g = 170; b = 80; }
+    else { r = 255; g = 115; b = 50; }
+    if (f > 0.78) { r = r * 0.82; g = g * 0.86; b = b * 1.10; }
+    img.data[i] = r; img.data[i + 1] = g; img.data[i + 2] = b; img.data[i + 3] = a * 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true;
+  return tex;
+}
+
+// ============ Geometria da tocha (bastão + carvão + faixas) ============
+function roundedBox(size, radius, segments) {
+  const s = size / 2, r = Math.min(radius, s * 0.9);
+  const geo = new THREE.BufferGeometry();
+  const pos = [], uv = [], idx = [];
+  const step = (2 * Math.PI) / segments;
+  const ring = [];
+  for (let i = 0; i <= segments; i++) {
+    const a = i * step;
+    ring.push([Math.cos(a), Math.sin(a)]);
+  }
+  // 6 faces (cubica com cantos arredondados via subdivisao simples) — uso BoxGeometry arredondado manual simplificado
+  // Aqui usamos uma aproximação: cubo com cantos arredondados por spheres nos cantos + faces.
+  // Para a comparação, um cubo arredondado simples:
+  const g = new THREE.BoxGeometry(size, size, size, segments, segments, segments);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const dx = Math.max(0, Math.abs(x) - (s - r));
+    const dy = Math.max(0, Math.abs(y) - (s - r));
+    const dz = Math.max(0, Math.abs(z) - (s - r));
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (d > r) {
+      const f = r / d;
+      p.setXYZ(i, x * f, y * f, z * f);
+    }
+  }
+  g.computeVertexNormals();
+  return g;
+}
+function squirclePoint(half, a, e) {
+  return [half * Math.sign(Math.cos(a)) * Math.pow(Math.abs(Math.cos(a)), e), half * Math.sign(Math.sin(a)) * Math.pow(Math.abs(Math.sin(a)), e)];
+}
+function roundedBand(coalHalf, relief, bandThick, bandH, exponent, bandMat) {
+  const innerHalf = coalHalf + relief, outerHalf = innerHalf + bandThick;
+  const cx = (innerHalf + outerHalf) / 2;
+  const N = 96, C = 20;
+  const e = 2 / exponent;
+  const pos = [], uv = [], idx = [];
+  for (let i = 0; i <= N; i++) {
+    const a = (i / N) * Math.PI * 2;
+    const [px, pz] = squirclePoint(cx, a, e);
+    for (let j = 0; j <= C; j++) {
+      const v = j / C;
+      const sx = (v - 0.5) * bandThick, sy = (v - 0.5) * bandH;
+      const sxp = Math.sign(Math.cos(a)) * Math.pow(Math.abs(Math.cos(a)), e);
+      const syp = Math.sign(Math.sin(a)) * Math.pow(Math.abs(Math.sin(a)), e);
+      const nx = sxp, nz = syp;
+      const len = Math.hypot(nx, nz) || 1;
+      const nxn = nx / len, nzn = nz / len;
+      pos.push(px + nxn * sx, sy, pz + nzn * sx);
+      uv.push(j / C, i / N);
+    }
+  }
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < C; j++) {
+      const a = i * (C + 1) + j, b = a + C + 1;
+      idx.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, bandMat);
+  mesh.side = THREE.DoubleSide;
+  return mesh;
+}
+// Nó (amarra) QUADRADO (mais quadrado, menos redondo): figura-8 com LOBOS SQUIRCLE
+// (quadrado arredondado, como as faixas) e tubo de SECÇÃO QUADRADA (fita/tecido).
+function makeKnot(bandThick, bandMat) {
+  const size = bandThick * 1.7;
+  const L = size * 0.5, R = L;                // lobos que se cruzam no centro
+  const e = 0.5;                            // quadrado arredondado (mesmo das faixas)
+  const halfW = bandThick * 0.5, halfH = bandThick * 0.34;
+  const N = 96, C = 16;
+  const raw = [];
+  for (let i = 0; i < N; i++) {
+    const loop = i < N / 2 ? -1 : 1;
+    const a = ((i % (N / 2)) / (N / 2)) * Math.PI * 2;
+    const [lx, ly] = squirclePoint(R, a, e);
+    raw.push(new THREE.Vector3(loop * L + lx, ly, 0));
+  }
+  const curve = new THREE.CatmullRomCurve3(raw, true);
+  const cs = [];
+  for (let j = 0; j < C; j++) {
+    const a = (j / C) * Math.PI * 2;
+    const ct = Math.cos(a), st = Math.sin(a);
+    const u = halfW * (ct >= 0 ? 1 : -1) * Math.pow(Math.abs(ct), e);
+    const v = halfH * (st >= 0 ? 1 : -1) * Math.pow(Math.abs(st), e);
+    cs.push([u, v]);
+  }
+  const pos = [], uv = [], idx = [];
+  const up = new THREE.Vector3(0, 0, 1);
+  for (let i = 0; i < N; i++) {
+    const P = curve.getPointAt(i / N);
+    const T = curve.getTangentAt(i / N).normalize();
+    const Nrm = new THREE.Vector3().crossVectors(T, up).normalize();
+    const B = new THREE.Vector3().crossVectors(Nrm, T).normalize();
+    for (let j = 0; j < C; j++) {
+      const [u, v] = cs[j];
+      const vert = new THREE.Vector3().addScaledVector(Nrm, u).addScaledVector(B, v).add(P);
+      pos.push(vert.x, vert.y, vert.z);
+      uv.push(j / C, i / N);
+    }
+  }
+  for (let i = 0; i < N; i++) {
+    const A = i * C, Bn = ((i + 1) % N) * C;
+    for (let j = 0; j < C; j++) {
+      const jn = (j + 1) % C;
+      const a = A + j, b = A + jn, c = Bn + jn, d = Bn + j;
+      idx.push(a, c, b, b, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, bandMat);
+  mesh.rotation.y = 0.3;
+  return mesh;
+}
+function makeStrip(y, cx, cz, coalHalf, relief, bandThick, bandH, exponent, tilt, diag, bandMat) {
+  const rot = new THREE.Group();
+  rot.rotation.set(tilt, diag, 0);
+  rot.add(roundedBand(coalHalf, relief, bandThick, bandH, exponent, bandMat));
+  rot.add(makeKnot(bandThick, bandMat));
+  rot.position.set(cx, y, cz);
+  return rot;
+}
+
+// ============ Fogo (camadas) ============
+function makeFlame(tex, scale, phase, x, y, z, opts) {
+  const o = Object.assign({ color: 0xff9a45, opacity: 0.8, hMul: 1.5, sway: 0.012, rot: 0 }, opts || {});
+  const mat = new THREE.SpriteMaterial({ map: tex, color: o.color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+  const sp = new THREE.Sprite(mat);
+  sp.scale.set(scale, scale * o.hMul, 1);
+  // inclinação da chama (rotação no plano) — o fogo tem chamas que desviam para o lado.
+  sp.rotation.z = o.rot;
+  // O sprite é CENTRALIZADO: para a BASE da chama (bottom do sprite) ficar exatamente
+  // no ponto y (onde ela nasce — carvão/faixa), o centro do sprite deve estar em
+  // y + altura/2. Sem isso, a base fica ABAIXO do ponto e a chama parece flutuar.
+  sp.position.set(x, y + scale * o.hMul * 0.5, z);
+  return { sprite: sp, baseScale: scale, baseX: x, baseY: y, baseZ: z, phase, sway: o.sway, hMul: o.hMul, opacity: o.opacity, rot: o.rot };
+}
+function makeFlameCluster(tex, x, y, z, mainScale, seed, mainHmul) {
+  const flames = [];
+  const phase = (seed === undefined ? Math.random() : seed) * 6.28;
+  const H = mainHmul === undefined ? 1.9 : mainHmul;
+  // REGRA: TODAS as chamas nascem DA MESMA BASE (ponto y), ancoradas no carvão/faixa —
+  // nada "flutua" no ar sem sair de um ponto. O volume concentra-se na chama
+  // principal (cheia e alta); as secundárias nascem da mesma base com leves
+  // offsets horizontais, dando volume sem parecer chamas soltas.
+  flames.push(makeFlame(tex, mainScale, phase + 0.0, x, y, z, { color: 0xff9a45, opacity: 0.9, hMul: H, sway: 0.020 }));
+  // núcleo AZUL PROFUNDO (base): camada azul mais intensa/escura, profundidade ao núcleo azul.
+  flames.push(makeFlame(tex, mainScale * 0.72, phase + 0.6, x, y, z, { color: 0x4a7bff, opacity: 0.55, hMul: 0.92, sway: 0.014 }));
+  flames.push(makeFlame(tex, mainScale * 0.55, phase + 1.1, x, y, z, { color: 0xe6efff, opacity: 1.0, hMul: 0.85, sway: 0.012 }));
+  flames.push(makeFlame(tex, mainScale * 0.32, phase + 1.8, x, y, z, { color: 0xffffff, opacity: 0.95, hMul: 0.6, sway: 0.010 }));
+  // PONTA(S) FINA(S) no topo: nascem DA MESMA BASE (não flutuam), altas/finas e
+  // vermelhas — dão o detalhe das pontas da chama que se estendem acima do volume.
+  flames.push(makeFlame(tex, mainScale * 0.52, phase + 2.3, x + 0.004, y, z + 0.003, { color: 0xff4a1a, opacity: 0.5, hMul: H * 1.45, sway: 0.022 }));
+  flames.push(makeFlame(tex, mainScale * 0.38, phase + 2.9, x - 0.006, y, z - 0.004, { color: 0xff5522, opacity: 0.45, hMul: H * 1.25, sway: 0.025 }));
+  // CHAMAS INCLINADAS para os lados: nascem DA MESMA BASE e se inclinam/desviam
+  // para um lado (contorno orgânico do fogo, não só chamas perfeitamente retas).
+  flames.push(makeFlame(tex, mainScale * 0.62, phase + 4.1, x + 0.020, y, z + 0.010, { color: 0xff7a2a, opacity: 0.55, hMul: H * 1.05, sway: 0.02, rot: 0.30 }));
+  flames.push(makeFlame(tex, mainScale * 0.46, phase + 4.8, x - 0.022, y, z - 0.011, { color: 0xff6a28, opacity: 0.5, hMul: H * 0.95, sway: 0.022, rot: -0.26 }));
+  flames.push(makeFlame(tex, mainScale * 0.40, phase + 5.4, x + 0.014, y, z - 0.016, { color: 0xff8a35, opacity: 0.45, hMul: H * 0.9, sway: 0.024, rot: -0.22 }));
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * 6.283 + phase * 0.5;
+    const rad = mainScale * 0.5 * (0.7 + (i % 2) * 0.4);
+    flames.push(makeFlame(tex, mainScale * (0.42 + (i % 2) * 0.16), phase + 3.1 + i * 0.7,
+      x + Math.cos(a) * rad, y, z + Math.sin(a) * rad,
+      { color: 0xff8a3a, opacity: 0.7, hMul: H * 0.9, sway: 0.018 }));
+  }
+  return flames;
+}
+function makeEmber(tex, x, y, z, size, life, height, seed) {
+  // mini-labareda (base larga embaixo, ponta fina em cima), com temperatura própria.
+  const hot = new THREE.Color().setHSL(0.085 + Math.random() * 0.02, 1, 0.68 + Math.random() * 0.12);
+  const cool = new THREE.Color().setHSL(0.07, 1, 0.42 + Math.random() * 0.06);
+  const mat = new THREE.SpriteMaterial({ map: tex, color: hot, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+  const sp = new THREE.Sprite(mat);
+  sp.scale.set(size, size * 1.8, 1);
+  sp.position.set(x, y, z);
+  return { sprite: sp, baseX: x, baseY: y, baseZ: z, size, life, height, hot, cool, phase: (seed === undefined ? Math.random() : seed) * 6.28, sway: 0.015 + Math.random() * 0.02, spin: (Math.random() - 0.5) * 0.9, age: Math.random() * life };
+}
+function makeGlow(tex, scale, x, y, z, color, opacity, phase) {
+  const mat = new THREE.SpriteMaterial({ map: tex, color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+  const sp = new THREE.Sprite(mat);
+  sp.scale.set(scale, scale, 1);
+  sp.position.set(x, y, z);
+  return { sprite: sp, baseScale: scale, baseX: x, baseY: y, baseZ: z, opacity,
+    phase: phase === undefined ? Math.random() * 6.28 : phase, sway: 0.02 + Math.random() * 0.03 };
+}
+
+// FUMO (smoke): penacho acima da chama. Texturas de puffs MACIOS com bordas wispy
+// orgânicas (3 variantes). Blending NORMAL (não aditiva), cinza, bordas macias.
+function smokeTextures() {
+  const out = [];
+  const seeds = [0, 1.7, 3.1];
+  for (const sd of seeds) {
+    const s = 64;
+    const c = document.createElement('canvas'); c.width = s; c.height = s;
+    const g = c.getContext('2d'); const img = g.createImageData(s, s);
+    const cx = s / 2 - 0.5, cy = s / 2 - 0.5;
+    const maxD = Math.sqrt(cx * cx + cy * cy);
+    for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+      const i = (y * s + x) * 4;
+      const dx = x - cx, dy = y - cy;
+      const d = Math.sqrt(dx * dx + dy * dy) / maxD;
+      const ang = Math.atan2(dy, dx);
+      const base = Math.max(0, 1 - d);
+      const wisp = 0.70 + 0.20 * Math.sin(ang * 3 + sd) + 0.10 * Math.sin(ang * 7 + sd * 1.7);
+      // bordas orgânicas (múltiplos lobos angulares) + motilhões internos suaves.
+      const lobe = 1.0 + 0.07 * Math.sin(ang * 4 + sd * 2.3) + 0.05 * Math.sin(ang * 11 + sd * 0.7);
+      const nx = dx / maxD * 6.0, ny = dy / maxD * 6.0;
+      const mottle = 1.0 + 0.16 * Math.sin(nx * 2.3 + ny * 1.7 + sd)
+                     + 0.10 * Math.sin(nx * 5.1 - ny * 4.2 + sd * 1.4)
+                     + 0.06 * Math.sin(nx * 9.0 + ny * 8.0 + sd * 0.5);
+      const edge = Math.pow(base, 1.6) * Math.max(0, wisp) * lobe * Math.max(0, mottle);
+      const a = Math.min(1, edge);
+      img.data[i] = 255; img.data[i + 1] = 255; img.data[i + 2] = 255;
+      img.data[i + 3] = a * 255;
+    }
+    g.putImageData(img, 0, 0);
+    const t = new THREE.CanvasTexture(c);
+    t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter;
+    t.generateMipmaps = false; t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true;
+    out.push(t);
+  }
+  return out;
+}
+// Cor do fogo: bafos de fumo próximos à chama são iluminados por ela (brilho
+// quente que tremeluz com a chama e esmaece conforme a fumaça sobe).
+const FIRE_GLOW = new THREE.Color(0xff8a3a);
+
+function makeSmoke(tex, x, y, z, size, life, height, driftX, driftZ, spin, seed) {
+  const hot = new THREE.Color(0xc9c2b8);    // quente/iluminado pelo fogo (base)
+  const cool = new THREE.Color(0x6e6e76);   // frio/cinza (alto)
+  const mat = new THREE.SpriteMaterial({ map: tex, color: hot, blending: THREE.NormalBlending, depthWrite: false, transparent: true });
+  const sp = new THREE.Sprite(mat);
+  sp.scale.set(size, size, 1);
+  sp.position.set(x, y, z);
+  return { sprite: sp, baseX: x, baseY: y, baseZ: z, size, life, height, driftX, driftZ, spin, hot, cool, peak: 0.28 + Math.random() * 0.14, phase: (seed === undefined ? Math.random() : seed) * 6.28, age: Math.random() * life };
+}
+
+// ============ Construção da tocha (corpo + fogo) ============
+const COAL_HALF = 0.135, BAND_RELIEF = 0.016, BAND_THICK = 0.022, BAND_H = 0.06, BAND_EXPONENT = 4;
+const COAL_Y = 0.72, COAL_CX = 0.02, COAL_CZ = 0.015;
+const STRIP_DEFS = [{ y: 0.72, tilt: 0.4, diag: 0 }, { y: 0.72, tilt: -0.4, diag: 1.4 }];
+
+function buildTorch(mode) {
+  const group = new THREE.Group();
+  const woodMat = new THREE.MeshLambertMaterial({ map: woodTexture() });
+  const bandMat = new THREE.MeshLambertMaterial({ map: bandTexture() });
+  bandMat.side = THREE.DoubleSide;
+  // REFLEXO DO FOGO na faixa: brilho quente (emissive) que tremeluz com o fogo.
+  bandMat.emissive = new THREE.Color(0xff5a1e);
+  bandMat.emissiveIntensity = 0.0;
+  const coalMat = new THREE.MeshStandardMaterial({ map: coalTexture(), emissiveMap: coalTexture(), emissive: 0xff2a10, emissiveIntensity: 1.0, roughness: 0.9 });
+
+  // bastão
+  const stick = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.60, 0.1), woodMat);
+  stick.position.set(COAL_CX, 0.30, COAL_CZ);   // centralizado no centro do carvão
+  group.add(stick);
+  // carvão
+  const coal = new THREE.Mesh(roundedBox(0.27, 0.06, 5), coalMat);
+  coal.position.set(COAL_CX, COAL_Y, COAL_CZ);
+  group.add(coal);
+  // faixas
+  for (const s of STRIP_DEFS) group.add(makeStrip(s.y, COAL_CX, COAL_CZ, COAL_HALF, BAND_RELIEF, BAND_THICK, BAND_H, BAND_EXPONENT, s.tilt, s.diag, bandMat));
+
+  // fogo
+  const flameTex = flameTexture(), emberTex = emberTexture(), glowTex = glowTexture();
+  const fire = [], embers = [], glows = [];
+  const coalTop = COAL_Y + 0.135;
+  if (mode === 'old') {
+    // fogo pequeno e flutuando (bases soltas)
+    const clusters = [[0.02, coalTop + 0.20, 0.015, 0.10], [0.055, coalTop + 0.22, 0.035, 0.07], [-0.035, coalTop + 0.22, 0.02, 0.07]];
+    for (const [fx, fy, fz, fs] of clusters) {
+      for (const f of makeFlameCluster(flameTex, fx, fy, fz, fs, Math.random(), 1.5)) { group.add(f.sprite); fire.push(f); }
+    }
+    const g = makeGlow(glowTex, 0.5, 0.02, coalTop + 0.16, 0.015, 0xffb070, 0.15);
+    group.add(g.sprite); glows.push(g);
+  } else {
+    // fogo ENVOLVENDO o carvão: anel de chamas com bases na superfície + central + secundária
+    const C_SCALE = 0.25, C_HMUL = 2.3;
+    const C_H = C_SCALE * C_HMUL;                // altura da chama central
+    const C_Y = coalTop - 0.04;                  // base da chama (encaixada no carvão)
+    for (const f of makeFlameCluster(flameTex, 0.02, C_Y, 0.015, C_SCALE, Math.random(), C_HMUL)) { group.add(f.sprite); fire.push(f); }
+    const S_SCALE = 0.16, S_HMUL = 2.8;
+    const S_Y = coalTop - 0.03;                  // base da chama (encaixada no carvão)
+    for (const f of makeFlameCluster(flameTex, 0.05, S_Y, -0.02, S_SCALE, Math.random(), S_HMUL)) { group.add(f.sprite); fire.push(f); }
+    const wrapN = 11, wrapR = COAL_HALF * 0.85;
+    for (let i = 0; i < wrapN; i++) {
+      const a = (i / wrapN) * Math.PI * 2;
+      const wx = COAL_CX + Math.cos(a) * wrapR, wz = COAL_CZ + Math.sin(a) * wrapR;
+      const wy = coalTop - 0.03;
+      const fs = 0.085 + (i % 2) * 0.015;
+      for (const f of makeFlameCluster(flameTex, wx, wy, wz, fs, Math.random(), 1.9)) { group.add(f.sprite); fire.push(f); }
+      // brasa dessa chama do anel (tamanhos variados).
+      const e = makeEmber(emberTex, wx, wy + fs * 1.9, wz, 0.012 + (i % 3) * 0.004, 2.0, 0.18 + (i % 3) * 0.05, Math.random());
+      group.add(e.sprite); embers.push(e);
+    }
+    // brasas da chama central (pontos com temperatura variada).
+    for (let k = 0; k < 6; k++) {
+      const e = makeEmber(emberTex, (Math.random() - 0.5) * 0.06, C_Y + C_H * 0.4, (Math.random() - 0.5) * 0.06, 0.014 + Math.random() * 0.010, 2.2 + Math.random() * 0.8, 0.26 + Math.random() * 0.16, Math.random());
+      group.add(e.sprite); embers.push(e);
+    }
+    // brilho ENVOLVENDO o carvão (anel, forma squircle)
+    const coalGlowE = 2 / BAND_EXPONENT;
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      const [gx, gz] = squirclePoint(COAL_HALF * 0.92, a, coalGlowE);
+      const g = makeGlow(glowTex, 0.34, COAL_CX + gx, coalTop - 0.01, COAL_CZ + gz, 0xffb070, 0.12);
+      group.add(g.sprite); glows.push(g);
+    }
+    const g = makeGlow(glowTex, 0.5, 0.02, coalTop + 0.05, 0.015, 0xffb070, 0.13);
+    group.add(g.sprite); glows.push(g);
+  }
+  // faixas com fogo: novo ENVOLVE o anel da faixa; antigo fogo só na frente
+  for (const s of STRIP_DEFS) {
+    const outerHalf = (COAL_HALF + BAND_RELIEF) + BAND_THICK;
+    const e = 2 / BAND_EXPONENT;
+    if (mode === 'new') {
+      // anel de fogo envolvendo a faixa (bases no anel)
+      const bandN = 6;
+      for (let i = 0; i < bandN; i++) {
+        const a = (i / bandN) * Math.PI * 2;
+        const [bx, bz] = squirclePoint(outerHalf + 0.008, a, e);
+        const local = new THREE.Vector3(bx, -BAND_H * 0.5 + BAND_THICK * 0.4, bz);
+        local.applyEuler(new THREE.Euler(s.tilt, s.diag, 0));
+        const fx = local.x + COAL_CX, fy = local.y + s.y, fz = local.z + COAL_CZ;
+        for (const f of makeFlameCluster(flameTex, fx, fy, fz, 0.065, Math.random(), 1.7)) { group.add(f.sprite); fire.push(f); }
+      }
+      // brilho ENVOLVENDO o anel da faixa (forma squircle)
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2;
+        const [bgx, bgz] = squirclePoint(outerHalf + 0.008, a, e);
+        const bgLocal = new THREE.Vector3(bgx, -BAND_H * 0.5 + BAND_THICK * 0.4, bgz);
+        bgLocal.applyEuler(new THREE.Euler(s.tilt, s.diag, 0));
+        const bg = makeGlow(glowTex, 0.17, bgLocal.x + COAL_CX, bgLocal.y + s.y + 0.02, bgLocal.z + COAL_CZ, 0xff9a55, 0.10);
+        group.add(bg.sprite); glows.push(bg);
+      }
+    } else {
+      const frontLocal = new THREE.Vector3(0, -BAND_H * 0.5 + BAND_THICK * 0.4, outerHalf);
+      frontLocal.applyEuler(new THREE.Euler(s.tilt, s.diag, 0));
+      const fx = frontLocal.x + COAL_CX, fy = frontLocal.y + s.y, fz = frontLocal.z + COAL_CZ;
+      for (const f of makeFlameCluster(flameTex, fx, fy + 0.02, fz, 0.05, Math.random(), 1.9)) { group.add(f.sprite); fire.push(f); }
+      const bg = makeGlow(glowTex, 0.18, fx, fy + 0.05, fz, 0xff9a55, 0.13);
+      group.add(bg.sprite); glows.push(bg);
+    }
+  }
+  // FUMO: penacho acima da chama (origem na chama de cada lado).
+  const smokeTex = smokeTextures();
+  const smoke = [];
+  const smokeY = mode === 'new' ? coalTop + 0.52 : coalTop + 0.30;
+  for (let i = 0; i < 12; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const rad = Math.random() * 0.09;
+    const s = makeSmoke(smokeTex[i % smokeTex.length],
+      COAL_CX + Math.cos(a) * rad, smokeY + Math.random() * 0.06, COAL_CZ + Math.sin(a) * rad,
+      0.16 + Math.random() * 0.10, 3.0 + Math.random() * 2.0, 0.9 + Math.random() * 0.7,
+      (Math.random() - 0.5) * 0.10, (Math.random() - 0.5) * 0.10, 0.15 + Math.random() * 0.25, Math.random());
+    group.add(s.sprite); smoke.push(s);
+  }
+  // LUZ DO FOGO: pequenos pontos quentes EM CÍRCULO ao redor do carvão (frente,
+  // lateral, trás), iluminando TODAS as faces do bastão + carvão/faixas com luz
+  // quente e trêmula — não apenas uma face.
+  const fireLightRing = [];
+  for (let i = 0; i < 3; i++) {
+    const ang = (Math.PI * 2 * i) / 3;
+    const light = new THREE.PointLight(0xff8a3a, 0, 5.5, 2);
+    light.position.set(
+      COAL_CX + Math.sin(ang) * 0.28,
+      coalTop - 0.02,
+      COAL_CZ + Math.cos(ang) * 0.28
+    );
+    fireLightRing.push(light);
+    group.add(light);
+  }
+  return { group, coalMat, bandMat, fireLightRing, fire, embers, glows, smoke };
+}
+
+// ============ Cena (comparativo) ============
+function setupSide(canvasId, mode) {
+  const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById(canvasId), antialias: false });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setSize(520, 840);
+  renderer.setClearColor(0x14161a, 1);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(42, 520 / 840, 0.1, 50);
+  camera.position.set(0, 0.85, 5.2);
+  camera.lookAt(0, 0.75, 0);
+  const hemi = new THREE.HemisphereLight(0xeef6ff, 0x8a6a48, 1.25);
+  const sun = new THREE.DirectionalLight(0xfff7e6, 1.5);
+  sun.position.set(6, 9, 7);
+  scene.add(hemi, sun);
+  const { group, coalMat, bandMat, fireLightRing, fire, embers, glows, smoke } = buildTorch(mode);
+  scene.add(group);
+  return { renderer, scene, camera, coalMat, bandMat, fireLightRing, fire, embers, glows, smoke };
+}
+
+const before = setupSide('cv-antiga', 'old');
+const after = setupSide('cv-nova', 'new');
+
+let prev = performance.now();
+function tick(now) {
+  const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+  for (const side of [before, after]) {
+    side.fire.forEach(f => {
+      const t = now * 0.008 + f.phase;
+      const flick = Math.max(0, 0.6 + 0.4 * Math.sin(t * 3.3 + f.phase) * Math.sin(t * 7.1 + f.phase * 1.3) + 0.12 * Math.sin(t * 11.7 + f.phase * 2.1));
+      f.sprite.scale.set(f.baseScale * flick, f.baseScale * f.hMul * flick, 1);
+      f.sprite.material.opacity = f.opacity * (0.65 + 0.35 * flick);
+      f.sprite.position.x = f.baseX + Math.sin(t * 2.0 + f.phase * 1.7) * f.sway * 0.7
+                           + Math.sin(t * 3.1 + f.phase * 2.2) * f.sway * 0.35;
+      f.sprite.position.z = f.baseZ + Math.cos(t * 1.7 + f.phase * 2.3) * f.sway * 0.7
+                           + Math.cos(t * 2.6 + f.phase * 1.9) * f.sway * 0.35;
+      // base fixa no carvão: centro do sprite = base + altura/2 (+ balanço mínimo).
+      f.sprite.position.y = f.baseY + f.baseScale * f.hMul * 0.5 + Math.sin(t * 2.2 + f.phase) * 0.006;
+    });
+    // brasas: sobem, derivam (mais orgânico), giram devagar, tremeluzem, RESFRIAM e desvanecem.
+    side.embers.forEach(e => {
+      e.age += dt;
+      if (e.age > e.life) e.age -= e.life;
+      const p = e.age / e.life;
+      const twinkle = 0.5 + 0.5 * Math.sin(now * 0.022 + e.phase) * Math.sin(now * 0.013 + e.phase * 1.7);
+      const fadeIn = Math.min(1, p / 0.12);
+      const fadeOut = 1 - Math.min(1, Math.max(0, (p - 0.75) / 0.25));
+      const s = e.size * (0.65 + 0.75 * twinkle) * (1 - p * 0.35);
+      // deriva ORGÂNICA: dois movimentos circulares com frequências diferentes.
+      const sw = e.sway * (1 - p * 0.3);
+      const dx = Math.sin(now * 0.003 + e.phase) * sw + Math.sin(now * 0.0051 + e.phase * 2.2) * sw * 0.5;
+      const dz = Math.cos(now * 0.0027 + e.phase * 1.4) * sw + Math.cos(now * 0.0043 + e.phase * 1.9) * sw * 0.5;
+      e.sprite.position.set(e.baseX + dx, e.baseY + p * e.height + Math.sin(now * 0.004 + e.phase * 1.6) * 0.004 * p, e.baseZ + dz);
+      e.sprite.scale.set(s, s * 1.8, 1);   // proporção da mini-labareda (ponta no topo)
+      e.sprite.rotation.z = e.spin * e.age;
+      // resfriamento (smoothstep): branco-quente -> laranja-vermelho conforme sobe.
+      const tt = Math.min(1, p * 0.9);
+      e.sprite.material.color.copy(e.hot).lerp(e.cool, tt * tt * (3 - 2 * tt));
+      e.sprite.material.opacity = Math.max(0, twinkle * fadeIn * fadeOut);
+    });
+    const lightFlick = 0.75 + 0.25 * Math.sin(now * 0.013) * Math.sin(now * 0.007 + 1.7) + 0.08 * Math.sin(now * 0.022);
+    side.glows.forEach(g => {
+      const t = now * 0.006 + g.phase;
+      const breathe = 0.9 + 0.10 * Math.sin(t * 2.3 + g.phase) * Math.sin(t * 5.0 + g.phase * 1.3);
+      const s = g.baseScale * (0.90 + 0.10 * lightFlick) * (0.97 + 0.03 * breathe);
+      g.sprite.scale.set(s, s, 1);
+      g.sprite.material.opacity = g.opacity * (0.40 + 0.30 * lightFlick) * (0.9 + 0.1 * breathe);
+      g.sprite.position.x = g.baseX + Math.sin(t * 1.6 + g.phase) * g.sway * 0.5
+                           + Math.sin(t * 2.7 + g.phase * 1.7) * g.sway * 0.25;
+      g.sprite.position.z = g.baseZ + Math.cos(t * 1.4 + g.phase * 1.2) * g.sway * 0.5
+                           + Math.cos(t * 2.4 + g.phase * 1.5) * g.sway * 0.25;
+    });
+    // luz do fogo: ilumina a tocha de TODOS os lados (3 pontos ao redor), quente e trêmula.
+    const fireFlick = Math.max(0, 0.55 + 0.45 * Math.sin(now * 0.008 + 1.1) * Math.sin(now * 0.014 + 0.7) + 0.12 * Math.sin(now * 0.022 + 2.3));
+    for (const l of side.fireLightRing) l.intensity = 1.2 * fireFlick;
+    // REFLEXO DO FOGO: carvão PISCA EM VERMELHO e a faixa reflete o fogo — ambos tremeluzem.
+    side.coalMat.emissiveIntensity = (1.2 + 0.9 * fireFlick) + 0.2 * Math.sin(now * 0.012);
+    side.bandMat.emissiveIntensity = 0.32 * fireFlick;   // reflexo mais fraco na faixa (tecido)
+    // fumo: penacho acima da chama — sobe, deriva, cresce, gira, desvanece, resfria.
+    side.smoke.forEach(s => {
+      s.age += dt;
+      if (s.age > s.life) s.age -= s.life;
+      const p = s.age / s.life;
+      const rise = s.height * (1 - (1 - p) * (1 - p));
+      const sway = 0.02 + p * 0.05;
+      const wob = Math.sin(now * 0.0022 + s.phase * 1.8) * 0.006 * (1 - p * 0.4);
+      s.sprite.position.set(s.baseX + s.driftX * p * p + Math.sin(now * 0.0016 + s.phase) * sway, s.baseY + rise + wob, s.baseZ + s.driftZ * p * p + Math.cos(now * 0.0014 + s.phase * 1.3) * sway);
+      const breathe = 1 + 0.05 * Math.sin(now * 0.003 + s.phase * 2.1) * (1 - p);
+      const sc = s.size * (0.5 + p * 1.7) * breathe;
+      s.sprite.scale.set(sc, sc, 1);
+      s.sprite.rotation.z = s.spin * s.age;
+      const fade = Math.sin(Math.PI * p);
+      s.sprite.material.opacity = Math.max(0, s.peak * fade);
+      // resfriamento + ILUMINACAO pelo fogo: bafos proximos a chama (p baixo)
+      // ganham brilho quente que tremeluz com a chama e esmaece conforme sobem.
+      const baseC = s.hot.clone().lerp(s.cool, Math.min(1, p * 0.9));
+      s.sprite.material.color.copy(baseC).lerp(FIRE_GLOW, (1 - p) * fireFlick * 0.35);
+    });
+    side.renderer.render(side.scene, side.camera);
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

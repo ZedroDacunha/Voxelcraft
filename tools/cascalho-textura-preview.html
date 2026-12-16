@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cascalho · Texturas do Voxelcraft</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0 auto; padding: 24px; max-width: 1060px; background: #19221c; color: #edf0e7; font: 16px/1.5 system-ui,sans-serif }
+  h1 { font-size: 2rem; margin: 0 0 1rem }
+  section { display: flex; flex-wrap: wrap; align-items: start; gap: 12px }
+  figure { margin: 0; padding: 12px; background: #263228; border: 1px solid #526552; max-width: 100% }
+  canvas { display: block; image-rendering: pixelated; max-width: 100%; height: auto }
+  figcaption { margin-top: 8px; color: #d6dece; font-size: 0.9rem }
+</style>
+<main>
+<h1>Cascalho de margem de rio</h1>
+<section aria-label="Estudo da textura">
+  <figure><canvas id="tile"></canvas><figcaption>Tile ampliado · 32 × 32 texels</figcaption></figure>
+  <figure><canvas id="mosaic"></canvas><figcaption>Mosaico · 6 × 6 blocos</figcaption></figure>
+  <figure><canvas id="neighbors"></canvas><figcaption>Grama acima, pedra abaixo.<br>Areia à esquerda, terra à direita.</figcaption></figure>
+  <figure><canvas id="icon"></canvas><figcaption>Hotbar · 1:1</figcaption></figure>
+</section>
+</main>
+<script type="module">
+import * as THREE from '../vendor/three/three.module.js';
+import { ID, ITEMS, TILE, TILE_PX, atlasTileRect } from '../world-catalog.js';
+import { createTextureTools } from '../src/textures/texture-atlas.js';
+
+const atlas = createTextureTools(THREE).createAtlasTexture().image;
+function drawTiles(id, rows, zoom) {
+    const canvas = document.getElementById(id);
+    canvas.width = rows[0].length * TILE_PX;
+    canvas.height = rows.length * TILE_PX;
+    canvas.style.width = canvas.width * zoom + 'px';
+    const ctx = canvas.getContext('2d');
+    rows.forEach((row, y) => row.forEach((tile, x) => {
+        if (tile == null) return;
+        const rect = atlasTileRect(tile);
+        ctx.drawImage(atlas, rect.x, rect.y, TILE_PX, TILE_PX,
+            x * TILE_PX, y * TILE_PX, TILE_PX, TILE_PX);
+    }));
+}
+drawTiles('tile', [[TILE.GRAVEL]], 6);
+drawTiles('mosaic', Array.from({length: 6}, () => Array(6).fill(TILE.GRAVEL)), 2);
+drawTiles('neighbors', [
+    [null, TILE.GRASS_TOP, null],
+    [TILE.SAND, TILE.GRAVEL, TILE.DIRT],
+    [null, TILE.STONE, null],
+], 2);
+drawTiles('icon', [[ITEMS[ID.GRAVEL].iconTile]], 1);
+</script>
+</html>

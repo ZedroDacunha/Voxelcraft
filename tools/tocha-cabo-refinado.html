@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voxelcraft — Tocha realista · Cabo refinado aprimorado</title>
+<style>
+  :root {
+    --bg: #171f18; --card: #243025; --card2: #1d271e; --border: #556b56;
+    --text: #eef4ec; --muted: #bfd0be; --accent: #9fe092; --accentBg: #345234;
+    --amber: #f2be6b; --amberBg: #4c3718;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px 24px 34px; font: 15px/1.48 'Segoe UI', system-ui, sans-serif;
+    background: radial-gradient(circle at 50% 0%, #243224 0%, var(--bg) 70%); color: var(--text); }
+  header, .toolbar, .showcase, footer { max-width: 1100px; margin-left: auto; margin-right: auto; }
+  header { margin-bottom: 14px; }
+  .kicker { display: inline-block; font-size: 11px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.05em; padding: 3px 10px; border-radius: 999px;
+    background: rgba(159,224,146,0.14); color: var(--accent); border: 1px solid rgba(159,224,146,0.42); margin-bottom: 6px; }
+  h1 { margin: 0 0 5px; font-size: 25px; }
+  .lead { margin: 0; color: var(--muted); max-width: 1040px; font-size: 14.5px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--card2);
+    border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; }
+  .toolbar .group { display: flex; gap: 6px; align-items: center; }
+  button { font: inherit; font-size: 13.5px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--card); color: var(--text); cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accentBg); border-color: var(--accent); color: var(--accent); }
+  .showcase { background: var(--card); border: 1px solid var(--accent); border-radius: 12px; overflow: hidden; }
+  .viewer { position: relative; aspect-ratio: 16 / 11; background: linear-gradient(180deg, #2a2418 0%, #16120c 100%);
+    cursor: grab; overflow: hidden; }
+  .viewer canvas { display: block; width: 100%; height: 100%; }
+  .badge-float { position: absolute; top: 10px; left: 10px; font-size: 11px; font-weight: 700;
+    background: rgba(20,30,20,0.72); color: var(--accent); border: 1px solid var(--accent);
+    padding: 3px 8px; border-radius: 999px; }
+  .hint { position: absolute; bottom: 8px; right: 10px; font-size: 10.5px; color: rgba(255,255,255,0.85);
+    background: rgba(20,30,20,0.55); padding: 2px 8px; border-radius: 999px; }
+  .swatches { display: flex; gap: 12px; padding: 12px 14px; background: var(--card2);
+    border-top: 1px solid var(--border); flex-wrap: wrap; }
+  .swatch { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .swatch canvas { image-rendering: pixelated; background: #0d1410; border-radius: 4px; }
+  .swatch-meta { font-size: 11px; color: var(--muted); text-align: center; }
+  .swatch-meta code { display: block; color: var(--text); font-size: 10.5px; }
+  .info { padding: 12px 14px 16px; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.04em; color: var(--amber); background: var(--amberBg); border: 1px solid var(--amber);
+    padding: 2px 8px; border-radius: 999px; margin-bottom: 6px; }
+  .info h2 { margin: 0 0 5px; font-size: 17px; }
+  .info p { margin: 0; color: var(--muted); font-size: 13.5px; }
+  .stats { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .stats span { background: var(--card2); border: 1px solid var(--border); padding: 3px 8px; border-radius: 6px; }
+  footer { margin-top: 20px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <span class="kicker">Tocha · Parte 1 · O cabo</span>
+  <h1>Cabo refinado aprimorado</h1>
+  <p class="lead">Foco no <strong>cabo refinado aprimorado</strong>: um <strong>bastão de madeira</strong> fino e escuro, com veias fluidas que seguem o comprimento e escurecimento pelo calor no topo, um <strong>amarro</strong> em espiral que segura o pavio, e o <strong>pavio</strong> com camadas de cordas entrelaçadas e nó no topo. O fogo (chamas) é a Parte 2 e vem depois. Arraste para girar, scroll para zoom, e troque a luz.</p>
+</header>
+
+<div class="toolbar">
+  <div class="group">
+    <button id="light-day" class="active">☀️ Luz do dia</button>
+    <button id="light-night">🌙 Lua / caverna</button>
+  </div>
+  <div class="group">
+    <button id="btn-spin" class="active">🔄 Giro: ON</button>
+    <button id="btn-flame" class="active">🔥 Chama: ON</button>
+  </div>
+</div>
+
+<div class="showcase">
+  <div class="viewer" id="viewer">
+    <span class="badge-float">Refinado · aprimorado</span>
+    <span class="hint">Arraste p/ girar · Scroll p/ zoom</span>
+  </div>
+  <div class="swatches">
+    <div class="swatch"><canvas class="sw-wood" width="32" height="32"></canvas><div class="swatch-meta"><strong>Madeira</strong><code>bastão · veias + calor</code></div></div>
+    <div class="swatch"><canvas class="sw-rag" width="32" height="32"></canvas><div class="swatch-meta"><strong>Pavio</strong><code>tecido · cordas + nó</code></div></div>
+    <div class="swatch"><canvas class="sw-tie" width="32" height="32"></canvas><div class="swatch-meta"><strong>Amarro</strong><code>corda · espiral</code></div></div>
+  </div>
+  <div class="info">
+    <span class="tag">Cabo refinado aprimorado</span>
+    <h2>Bastão · amarro · pavio</h2>
+    <p>Bastão com veias fluidas e escurecimento pelo calor, um amarro em espiral que segura o pavio ao bastão, e o pavio com camadas de cordas enroladas e nó no topo. Detalhe realista, pronto para a Parte 2 (o fogo).</p>
+    <div class="stats"><span>Bastão: veias + calor</span><span>Amarro: espiral</span><span>Pavio: cordas + nó</span></div>
+  </div>
+</div>
+
+<footer>Prévia da Parte 1 (o cabo). Depois da sua aprovação, implemento o cabo no jogo; a chama é a Parte 2.</footer>
+
+<script type="module">
+import * as THREE from '../vendor/three/three.module.js';
+
+// --- Texturas do cabo refinado aprimorado (32×32) ---
+// Madeira refinada: veias longas e fluidas (seguem o comprimento do bastão),
+// variação suave de tom e escurecimento térmico no topo (próximo ao pavio).
+function woodBarkRefinado(x, y) {
+    const gx = x % 32, gy = y % 32;
+    const vein = Math.sin(gx * 0.55 + Math.sin(gy * 0.25) * 1.2) > 0.6;
+    const grain = Math.sin(gx * 1.3 + gy * 0.2) > 0.3;
+    const heat = gy > 16 ? (gy - 16) / 16 * 0.8 : 0;
+    let c = vein ? [76, 50, 29] : grain ? [90, 60, 35] : [98, 68, 40];
+    const heatMix = [58, 37, 21];
+    c = [c[0] * (1 - heat) + heatMix[0] * heat, c[1] * (1 - heat) + heatMix[1] * heat, c[2] * (1 - heat) + heatMix[2] * heat];
+    const shade = Math.sin(gy * 0.5) * 5;
+    return [Math.max(0, c[0] + shade), Math.max(0, c[1] + shade * 0.9), Math.max(0, c[2] + shade * 0.8), 255];
+}
+function woodEndRefinado(x, y) {
+    const gx = (x % 32) - 16, gy = (y % 32) - 16;
+    const r = Math.sqrt(gx * gx + gy * gy);
+    const ring = Math.sin(r * 1.1) > 0.5;
+    const c = ring ? [68, 46, 27] : r < 5 ? [108, 74, 44] : [92, 64, 38];
+    return [c[0], c[1], c[2], 255];
+}
+// Pavio refinado: camadas de cordas enroladas + manchas de piche.
+function ragRefinado(x, y) {
+    const gx = x % 32, gy = y % 32;
+    const cordA = Math.sin((gx + gy) * 0.85) > 0.55;
+    const cordB = Math.sin((gx - gy) * 0.85) > 0.55;
+    const pitch = Math.sin(gx * 0.35 + gy * 0.75) > 0.82;
+    let c = cordA ? [62, 50, 34] : cordB ? [76, 60, 40] : [88, 72, 48];
+    if (pitch) c = [36, 28, 18];
+    if (gx < 4 || gx > 28 || gy < 4 || gy > 28) c = [28, 22, 14];
+    return [c[0], c[1], c[2], 255];
+}
+function ragTopRefinado(x, y) {
+    const gx = x % 32, gy = y % 32;
+    const d = Math.sqrt((gx - 16) ** 2 + (gy - 16) ** 2);
+    const knot = d < 6;
+    const rim = d > 13 && d < 18;
+    const soot = Math.sin(gx * 0.7 + gy * 0.6) > 0.4;
+    let c;
+    if (knot) c = [116, 90, 60];
+    else if (rim) c = [48, 38, 26];
+    else if (soot) c = [52, 42, 28];
+    else c = [90, 72, 48];
+    return [c[0], c[1], c[2], 255];
+}
+// Amarro: corda enrolada em espiral (diagonal), escura.
+function ragTie(x, y) {
+    const gx = x % 32, gy = y % 32;
+    const spiral = Math.sin((gx + gy) * 1.5) > 0.2;
+    const c = spiral ? [52, 38, 24] : [72, 54, 34];
+    return [c[0], c[1], c[2], 255];
+}
+
+// --- Mini atlas (slots) ---
+const SLOT = {
+  WOOD_R: 0, WOOD_END_R: 1, RAG_R: 2, RAG_TOP_R: 3, RAG_TIE: 4,
+};
+const CELL_STRIDE = 40, ATLAS_COLS = 5, ATLAS_ROWS = 1, ATLAS_W = 200, ATLAS_H = 40, PAD = 4;
+function slotUV(slot) {
+  const col = slot % ATLAS_COLS, row = Math.floor(slot / ATLAS_COLS);
+  const x0 = col * CELL_STRIDE + PAD, y0 = row * CELL_STRIDE + PAD;
+  return { u0: x0 / ATLAS_W, u1: (x0 + 32) / ATLAS_W, v0: 1 - (y0 + 32) / ATLAS_H, v1: 1 - y0 / ATLAS_H };
+}
+function buildMiniAtlas() {
+  const canvas = document.createElement('canvas');
+  canvas.width = ATLAS_W; canvas.height = ATLAS_H;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(ATLAS_W, ATLAS_H);
+  const sample = (slot, x, y) => {
+    if (slot === SLOT.WOOD_R) return woodBarkRefinado(x, y);
+    if (slot === SLOT.WOOD_END_R) return woodEndRefinado(x, y);
+    if (slot === SLOT.RAG_R) return ragRefinado(x, y);
+    if (slot === SLOT.RAG_TOP_R) return ragTopRefinado(x, y);
+    return ragTie(x, y);
+  };
+  for (let slot = 0; slot <= SLOT.RAG_TIE; slot++) {
+    const ox = slot * CELL_STRIDE + PAD, oy = PAD;
+    for (let dy = -PAD; dy < 32 + PAD; dy++) {
+      const sy = Math.max(0, Math.min(31, dy));
+      for (let dx = -PAD; dx < 32 + PAD; dx++) {
+        const sx = Math.max(0, Math.min(31, dx));
+        const c = sample(slot, sx, sy);
+        const i = ((oy + dy) * ATLAS_W + (ox + dx)) * 4;
+        img.data[i] = c[0]; img.data[i + 1] = c[1]; img.data[i + 2] = c[2]; img.data[i + 3] = c[3];
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true;
+  return tex;
+}
+
+// --- Modelo da tocha (cabo = bastão + amarro + pavio) ---
+// Cada peça é uma caixa (min/max) com tiles por face.
+function buildTorchMesh(parts, atlas) {
+  const FACES = [
+    { dir: [0,1,0], kind: 'top', shade: 1.00, corners: [{pos:[0,1,1],uv:[0,0]},{pos:[1,1,1],uv:[1,0]},{pos:[0,1,0],uv:[0,1]},{pos:[1,1,0],uv:[1,1]}] },
+    { dir: [0,-1,0], kind: 'bottom', shade: 0.56, corners: [{pos:[0,0,0],uv:[0,0]},{pos:[1,0,0],uv:[1,0]},{pos:[0,0,1],uv:[0,1]},{pos:[1,0,1],uv:[1,1]}] },
+    { dir: [0,0,1], kind: 'side', shade: 0.88, corners: [{pos:[0,0,1],uv:[0,0]},{pos:[1,0,1],uv:[1,0]},{pos:[0,1,1],uv:[0,1]},{pos:[1,1,1],uv:[1,1]}] },
+    { dir: [0,0,-1], kind: 'side', shade: 0.80, corners: [{pos:[1,0,0],uv:[0,0]},{pos:[0,0,0],uv:[1,0]},{pos:[1,1,0],uv:[0,1]},{pos:[0,1,0],uv:[1,1]}] },
+    { dir: [1,0,0], kind: 'side', shade: 0.92, corners: [{pos:[1,0,1],uv:[0,0]},{pos:[1,0,0],uv:[1,0]},{pos:[1,1,1],uv:[0,1]},{pos:[1,1,0],uv:[1,1]}] },
+    { dir: [-1,0,0], kind: 'side', shade: 0.76, corners: [{pos:[0,0,0],uv:[0,0]},{pos:[0,0,1],uv:[1,0]},{pos:[0,1,0],uv:[0,1]},{pos:[0,1,1],uv:[1,1]}] },
+  ];
+  const pos = [], norm = [], uv = [], col = [], idx = [];
+  for (const p of parts) {
+    const { min, max, tiles } = p;
+    for (const f of FACES) {
+      const { u0, u1, v0, v1 } = slotUV(tiles[f.kind]);
+      const base = pos.length / 3;
+      for (const c of f.corners) {
+        pos.push(min[0] + c.pos[0] * (max[0] - min[0]), min[1] + c.pos[1] * (max[1] - min[1]), min[2] + c.pos[2] * (max[2] - min[2]));
+        norm.push(...f.dir);
+        uv.push(c.uv[0] ? u1 : u0, c.uv[1] ? v1 : v0);
+        const light = f.shade;
+        col.push(light, light, light);
+      }
+      idx.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: atlas, vertexColors: true }));
+}
+
+// --- Definição do cabo refinado aprimorado ---
+// Bastão: haste fina (x,z ~0.10) subindo de y=0 a y=0.72.
+// Amarro: anel fino, corda enrolada em espiral que segura o pavio ao bastão.
+// Pavio: tecido com camadas de cordas enroladas e nó no topo.
+function partsRefinadoAprimorado() {
+  return [
+    { min: [0.45, 0, 0.45], max: [0.55, 0.72, 0.55], tiles: { top: SLOT.WOOD_END_R, bottom: SLOT.WOOD_END_R, side: SLOT.WOOD_R } },
+    { min: [0.42, 0.68, 0.42], max: [0.58, 0.74, 0.58], tiles: { top: SLOT.RAG_TIE, bottom: SLOT.RAG_TIE, side: SLOT.RAG_TIE } },
+    { min: [0.38, 0.72, 0.38], max: [0.62, 0.96, 0.62], tiles: { top: SLOT.RAG_TOP_R, bottom: SLOT.RAG_R, side: SLOT.RAG_R } },
+  ];
+}
+
+// --- Cena (uma única tocha grande) ---
+const viewer = document.getElementById('viewer');
+function paintSwatch(canvas, sampleFn) {
+  canvas.width = 32; canvas.height = 32;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(32, 32);
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+    const c = sampleFn(x, y);
+    const i = (y * 32 + x) * 4;
+    img.data[i] = c[0]; img.data[i + 1] = c[1]; img.data[i + 2] = c[2]; img.data[i + 3] = c[3];
+  }
+  ctx.putImageData(img, 0, 0);
+}
+paintSwatch(document.querySelector('.sw-wood'), (x, y) => woodBarkRefinado(x, y));
+paintSwatch(document.querySelector('.sw-rag'), (x, y) => ragRefinado(x, y));
+paintSwatch(document.querySelector('.sw-tie'), (x, y) => ragTie(x, y));
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+viewer.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, 16 / 11, 0.1, 50);
+const hemi = new THREE.HemisphereLight(0xdff2ff, 0x4a3a28, 0.9);
+const sun = new THREE.DirectionalLight(0xfff7e2, 1.0);
+sun.position.set(5, 8, 6);
+scene.add(hemi, sun);
+
+const atlas = buildMiniAtlas();
+const torchMesh = buildTorchMesh(partsRefinadoAprimorado(), atlas);
+// Chama (somente visual na preview): esfera luminosa no topo do pavio.
+const flame = new THREE.Mesh(
+  new THREE.SphereGeometry(0.13, 12, 12),
+  new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.92 })
+);
+flame.position.set(0.5, 1.0, 0.5);
+flame.scale.set(1, 1.5, 1);
+scene.add(torchMesh, flame);
+
+let dragging = false, lx = 0, ly = 0;
+viewer.addEventListener('pointerdown', e => { dragging = true; lx = e.clientX; ly = e.clientY; viewer.setPointerCapture(e.pointerId); });
+viewer.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY;
+  camState.yaw -= dx * 0.0085; camState.pitch = Math.max(-1.15, Math.min(1.15, camState.pitch + dy * 0.0075));
+});
+const end = () => { dragging = false; };
+viewer.addEventListener('pointerup', end); viewer.addEventListener('pointercancel', end);
+viewer.addEventListener('wheel', e => { e.preventDefault(); camState.dist = Math.max(2.4, Math.min(16, camState.dist * (1 + Math.sign(e.deltaY) * 0.09))); }, { passive: false });
+
+const PRESETS = {
+  day: { sky: 0x6a7a8c, hemiSky: 0xdff2ff, hemiGround: 0x4a3a28, hemiInt: 0.9, sunColor: 0xfff7e2, sunInt: 1.0 },
+  night: { sky: 0x10131c, hemiSky: 0x3a4a6a, hemiGround: 0x14100a, hemiInt: 0.3, sunColor: 0x8aa0c8, sunInt: 0.4 },
+};
+let lightMode = 'day', autoSpin = true, flameOn = true;
+const camState = { target: [0.5, 0.5, 0.5], yaw: 0.7, pitch: 0.12, dist: 7 };
+
+function applyLight() {
+  const p = PRESETS[lightMode];
+  scene.background = new THREE.Color(p.sky);
+  hemi.color.setHex(p.hemiSky); hemi.groundColor.setHex(p.hemiGround); hemi.intensity = p.hemiInt;
+  sun.color.setHex(p.sunColor); sun.intensity = p.sunInt;
+  flame.visible = flameOn;
+}
+function resize() {
+  const w = Math.max(1, viewer.clientWidth), h = Math.max(1, viewer.clientHeight);
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+
+document.getElementById('light-day').addEventListener('click', () => { lightMode = 'day'; document.getElementById('light-day').classList.add('active'); document.getElementById('light-night').classList.remove('active'); applyLight(); });
+document.getElementById('light-night').addEventListener('click', () => { lightMode = 'night'; document.getElementById('light-night').classList.add('active'); document.getElementById('light-day').classList.remove('active'); applyLight(); });
+document.getElementById('btn-spin').addEventListener('click', e => { autoSpin = !autoSpin; e.currentTarget.classList.toggle('active', autoSpin); e.currentTarget.textContent = autoSpin ? '🔄 Giro: ON' : '🔄 Giro: OFF'; });
+document.getElementById('btn-flame').addEventListener('click', e => { flameOn = !flameOn; e.currentTarget.classList.toggle('active', flameOn); e.currentTarget.textContent = flameOn ? '🔥 Chama: ON' : '🔥 Chama: OFF'; applyLight(); });
+
+applyLight(); resize();
+let prev = performance.now();
+function tick(now) {
+  const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+  if (autoSpin) camState.yaw += dt * 0.3;
+  const cp = Math.cos(camState.pitch);
+  const cx = camState.target[0] + Math.sin(camState.yaw) * cp * camState.dist;
+  const cy = camState.target[1] + Math.sin(camState.pitch) * camState.dist;
+  const cz = camState.target[2] + Math.cos(camState.yaw) * cp * camState.dist;
+  camera.position.set(cx, cy, cz); camera.lookAt(...camState.target);
+  if (flameOn) flame.scale.y = 1.5 + Math.sin(now * 0.012) * 0.12;
+  renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

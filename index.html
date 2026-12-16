@@ -1,0 +1,809 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Voxelcraft — Voxel Sandbox no navegador</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#171717">
+<meta name="description" content="Sandbox voxel no navegador: minere, construa, explore cavernas e sobreviva — sozinho ou em dupla online, sem instalar nada.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Voxelcraft — Voxel Sandbox no navegador">
+<meta property="og:description" content="Minere, construa, explore cavernas e sobreviva num mundo de blocos — sozinho ou em dupla online, direto no navegador.">
+<meta property="og:image" content="menu-panorama.webp">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Voxel">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
+<link rel="stylesheet" href="styles.css?v=8e97bfd97d">
+<link rel="stylesheet" href="inventory.css?v=c551d96529">
+<!-- importmap:start (gerado por tools/stamp-importmap.mjs; não editar à mão) -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/three.module.js?v=76dea8151b",
+    "three/addons/": "./vendor/three/addons/",
+    "./asset-versions.js": "./asset-versions.js?v=d42b8dc6ff",
+    "./src/audio/haptics.js": "./src/audio/haptics.js?v=21e1093a7f",
+    "./src/audio/sound-engine.js": "./src/audio/sound-engine.js?v=511037f3a5",
+    "./src/core/game-block-actions.js": "./src/core/game-block-actions.js?v=241134e529",
+    "./src/core/game-hud-input.js": "./src/core/game-hud-input.js?v=7735e54a29",
+    "./src/core/game-pause-menu.js": "./src/core/game-pause-menu.js?v=f625baba0f",
+    "./src/core/game-pointer-lock.js": "./src/core/game-pointer-lock.js?v=0ebfb2822f",
+    "./src/core/game-render-environment.js": "./src/core/game-render-environment.js?v=7d5483181c",
+    "./src/core/game-state.js": "./src/core/game-state.js?v=c6d412582c",
+    "./src/core/game-suffocation-feedback.js": "./src/core/game-suffocation-feedback.js?v=ba9dfb7fd0",
+    "./src/core/game-world-session.js": "./src/core/game-world-session.js?v=631659bf3b",
+    "./src/core/game.js": "./src/core/game.js?v=9876bdf2a3",
+    "./src/core/worker-coordinator.js": "./src/core/worker-coordinator.js?v=9791b447da",
+    "./src/entities/ai-sensor-budget.js": "./src/entities/ai-sensor-budget.js?v=a2ebc2e37b",
+    "./src/entities/creature-entity.js": "./src/entities/creature-entity.js?v=8b6aad2406",
+    "./src/entities/sheep-ai.js": "./src/entities/sheep-ai.js?v=69bfd419d4",
+    "./src/entities/sheep-entity.js": "./src/entities/sheep-entity.js?v=62284189fd",
+    "./src/entities/zombie-ai.js": "./src/entities/zombie-ai.js?v=a913780fa3",
+    "./src/entities/zombie-entity.js": "./src/entities/zombie-entity.js?v=1c3647abfd",
+    "./src/inventory/inventory-a11y.js": "./src/inventory/inventory-a11y.js?v=22a998661b",
+    "./src/inventory/inventory-armor.js": "./src/inventory/inventory-armor.js?v=0df7bbb73c",
+    "./src/inventory/inventory-assets.js": "./src/inventory/inventory-assets.js?v=430b7aa15e",
+    "./src/inventory/inventory-craft-drag.js": "./src/inventory/inventory-craft-drag.js?v=d41186597a",
+    "./src/inventory/inventory-layout.js": "./src/inventory/inventory-layout.js?v=439823a409",
+    "./src/inventory/inventory-logic.js": "./src/inventory/inventory-logic.js?v=a52e1e1d38",
+    "./src/inventory/inventory-model.js": "./src/inventory/inventory-model.js?v=b9fcff09e9",
+    "./src/inventory/inventory-player-preview.js": "./src/inventory/inventory-player-preview.js?v=b4d5cc5b35",
+    "./src/inventory/inventory-player-rotation.js": "./src/inventory/inventory-player-rotation.js?v=ddb4ef51f8",
+    "./src/inventory/inventory-recipe-book.js": "./src/inventory/inventory-recipe-book.js?v=567593a30b",
+    "./src/inventory/inventory-recipe-search.js": "./src/inventory/inventory-recipe-search.js?v=e910d2e22b",
+    "./src/inventory/inventory-touch-gesture.js": "./src/inventory/inventory-touch-gesture.js?v=4e6b5fd9cd",
+    "./src/inventory/inventory-view.js": "./src/inventory/inventory-view.js?v=ccfc239e3b",
+    "./src/menu/menu-background.js": "./src/menu/menu-background.js?v=a4ae136464",
+    "./src/menu/menu-framing.js": "./src/menu/menu-framing.js?v=1063d5c3c8",
+    "./src/menu/menu-horizon.js": "./src/menu/menu-horizon.js?v=083c218179",
+    "./src/menu/menu-music.js": "./src/menu/menu-music.js?v=da27e10149",
+    "./src/menu/menu-panorama.js": "./src/menu/menu-panorama.js?v=b0d1cfe5ea",
+    "./src/player/armor/armor-builder.js": "./src/player/armor/armor-builder.js?v=0b355e20c1",
+    "./src/player/crafting-camera.js": "./src/player/crafting-camera.js?v=e77dbaca37",
+    "./src/player/crafting-table-items.js": "./src/player/crafting-table-items.js?v=ca4646ac8d",
+    "./src/player/player-armor.js": "./src/player/player-armor.js?v=76e207527c",
+    "./src/player/player-eat-animation.js": "./src/player/player-eat-animation.js?v=fdb2268690",
+    "./src/player/player-first-person-arms.js": "./src/player/player-first-person-arms.js?v=0d9edafd52",
+    "./src/player/player-first-person-body.js": "./src/player/player-first-person-body.js?v=d961613735",
+    "./src/player/player-hair.js": "./src/player/player-hair.js?v=eb669659cc",
+    "./src/player/player-held-item.js": "./src/player/player-held-item.js?v=2e3823d3c8",
+    "./src/player/player-held-mushroom.js": "./src/player/player-held-mushroom.js?v=3f1d2677e0",
+    "./src/player/player-jump.js": "./src/player/player-jump.js?v=32f1d93157",
+    "./src/player/player-lighting.js": "./src/player/player-lighting.js?v=79af3e1b85",
+    "./src/player/player-locomotion.js": "./src/player/player-locomotion.js?v=3e848a46b8",
+    "./src/player/player-model.js": "./src/player/player-model.js?v=ac6b26a1cf",
+    "./src/player/player-outfit-proposta-botas-aventureiro.js": "./src/player/player-outfit-proposta-botas-aventureiro.js?v=fe6c7224f3",
+    "./src/player/player-outfit-proposta-calca-aventureiro.js": "./src/player/player-outfit-proposta-calca-aventureiro.js?v=96b63a8781",
+    "./src/player/player-outfit-proposta-cinto-ajustado.js": "./src/player/player-outfit-proposta-cinto-ajustado.js?v=ed750b7aeb",
+    "./src/player/player-outfit-proposta-detalhes-textura.js": "./src/player/player-outfit-proposta-detalhes-textura.js?v=32f013e870",
+    "./src/player/player-outfit-proposta-gola-textura.js": "./src/player/player-outfit-proposta-gola-textura.js?v=1b13c67626",
+    "./src/player/player-outfit-proposta-manga-textura.js": "./src/player/player-outfit-proposta-manga-textura.js?v=95eca823f2",
+    "./src/player/player-outfit-proposta-tunica-textura.js": "./src/player/player-outfit-proposta-tunica-textura.js?v=b9297d7f63",
+    "./src/player/player-outfit-tecido-textura-preview.js": "./src/player/player-outfit-tecido-textura-preview.js?v=c2233e7413",
+    "./src/player/player-outfit.js": "./src/player/player-outfit.js?v=bec56b859d",
+    "./src/player/player-physics.js": "./src/player/player-physics.js?v=7526536c89",
+    "./src/player/player-swim-animation.js": "./src/player/player-swim-animation.js?v=835bcddfd0",
+    "./src/player/player-sword-animation.js": "./src/player/player-sword-animation.js?v=6994ea82db",
+    "./src/player/player-third-person.js": "./src/player/player-third-person.js?v=eba87164cb",
+    "./src/textures/block-textures.js": "./src/textures/block-textures.js?v=2db74d6909",
+    "./src/textures/crack-textures.js": "./src/textures/crack-textures.js?v=d118107dff",
+    "./src/textures/item-textures.js": "./src/textures/item-textures.js?v=bf1581faf3",
+    "./src/textures/mushroom-textures.js": "./src/textures/mushroom-textures.js?v=e70c4fd5a9",
+    "./src/textures/ore-textures.js": "./src/textures/ore-textures.js?v=8994b16158",
+    "./src/textures/rain-textures.js": "./src/textures/rain-textures.js?v=9bde107d46",
+    "./src/textures/sheep-face-textures.js": "./src/textures/sheep-face-textures.js?v=b1032cc840",
+    "./src/textures/sheep-leg-textures.js": "./src/textures/sheep-leg-textures.js?v=dda93276b2",
+    "./src/textures/texture-atlas.js": "./src/textures/texture-atlas.js?v=003ba62029",
+    "./src/textures/wool-textures.js": "./src/textures/wool-textures.js?v=1453a8fc1f",
+    "./src/world/world-block-crack.js": "./src/world/world-block-crack.js?v=bf8e33fe70",
+    "./src/world/world-catalog.js": "./src/world/world-catalog.js?v=548adda76d",
+    "./src/world/world-cave-features-render.js": "./src/world/world-cave-features-render.js?v=8b60cf364d",
+    "./src/world/world-cave-features.js": "./src/world/world-cave-features.js?v=08fcfa84fa",
+    "./src/world/world-cave-speleothems-render.js": "./src/world/world-cave-speleothems-render.js?v=2b91cd3692",
+    "./src/world/world-cave-speleothems.js": "./src/world/world-cave-speleothems.js?v=680e2351d7",
+    "./src/world/world-constants.js": "./src/world/world-constants.js?v=d23ca47ae9",
+    "./src/world/world-falling-blocks.js": "./src/world/world-falling-blocks.js?v=d08fd1b718",
+    "./src/world/world-fxaa.js": "./src/world/world-fxaa.js?v=29c25b675b",
+    "./src/world/world-geometry.js": "./src/world/world-geometry.js?v=5fb8b0aab2",
+    "./src/world/world-lighting.js": "./src/world/world-lighting.js?v=a80aa0a2e0",
+    "./src/world/world-lightning-bolt.js": "./src/world/world-lightning-bolt.js?v=6f23760985",
+    "./src/world/world-lightning-impact.js": "./src/world/world-lightning-impact.js?v=f59b033484",
+    "./src/world/world-lightning-render.js": "./src/world/world-lightning-render.js?v=be39319192",
+    "./src/world/world-mesher-pool.js": "./src/world/world-mesher-pool.js?v=c59c275bb2",
+    "./src/world/world-mesher-render.js": "./src/world/world-mesher-render.js?v=cc73b34603",
+    "./src/world/world-mesher-worker.js": "./src/world/world-mesher-worker.js?v=a545ce1adf",
+    "./src/world/world-mesher.js": "./src/world/world-mesher.js?v=820f886ae0",
+    "./src/world/world-placed-torches.js": "./src/world/world-placed-torches.js?v=b2e211c2c0",
+    "./src/world/world-rain.js": "./src/world/world-rain.js?v=36310ec504",
+    "./src/world/world-sand-bits.js": "./src/world/world-sand-bits.js?v=550623a023",
+    "./src/world/world-storm-reaction.js": "./src/world/world-storm-reaction.js?v=6e301eeb89",
+    "./src/world/world-storm.js": "./src/world/world-storm.js?v=a012883a18",
+    "./src/world/world-thunder-shake.js": "./src/world/world-thunder-shake.js?v=86a512bf5f",
+    "./src/world/world-thunder.js": "./src/world/world-thunder.js?v=09eedcc2af",
+    "./src/world/world-water.js": "./src/world/world-water.js?v=446ad74357",
+    "./world-ambient-sounds.js": "./world-ambient-sounds.js?v=77ab95909b",
+    "./world-apple-model.js": "./world-apple-model.js?v=7316145bfe",
+    "./world-armor-durability.js": "./world-armor-durability.js?v=e61dfcc416",
+    "./world-armor-protection.js": "./world-armor-protection.js?v=ff2d1ad17a",
+    "./world-audio.js": "./world-audio.js?v=e67fc4f466",
+    "./world-bed-hand.js": "./world-bed-hand.js?v=bbcfa37b5f",
+    "./world-bed.js": "./world-bed.js?v=333e2bc08a",
+    "./world-block-icons.js": "./world-block-icons.js?v=0cd61ec7f9",
+    "./world-block-materials.js": "./world-block-materials.js?v=9f76c5f3fc",
+    "./world-block-orientation.js": "./world-block-orientation.js?v=f6af440217",
+    "./world-block-selection.js": "./world-block-selection.js?v=d84359f21f",
+    "./world-break-particles.js": "./world-break-particles.js?v=b7f61998e8",
+    "./world-brightness.js": "./world-brightness.js?v=3c4c54d4d9",
+    "./world-catalog.js": "./world-catalog.js?v=6871f1b57b",
+    "./world-caves.js": "./world-caves.js?v=b187a2d66c",
+    "./world-chat-commands.js": "./world-chat-commands.js?v=dd8c081031",
+    "./world-chat-completion.js": "./world-chat-completion.js?v=e601528554",
+    "./world-chat.js": "./world-chat.js?v=dbb76832dc",
+    "./world-clock.js": "./world-clock.js?v=77473e68d7",
+    "./world-clouds.js": "./world-clouds.js?v=f3a091036f",
+    "./world-contact-shadows.js": "./world-contact-shadows.js?v=80a1ef578e",
+    "./world-copper-armor-icons.js": "./world-copper-armor-icons.js?v=57fd55b13f",
+    "./world-creative.js": "./world-creative.js?v=0317fcd4a6",
+    "./world-creature-base.js": "./world-creature-base.js?v=798837d780",
+    "./world-creature-dust.js": "./world-creature-dust.js?v=f0d2d1296b",
+    "./world-creature.js": "./world-creature.js?v=083a847884",
+    "./world-damage-sounds.js": "./world-damage-sounds.js?v=e21cb3badb",
+    "./world-diamond-armor-icons.js": "./world-diamond-armor-icons.js?v=0f08d2d633",
+    "./world-door.js": "./world-door.js?v=00488042b1",
+    "./world-faces.js": "./world-faces.js?v=e72c54bfa4",
+    "./world-falling-leaf-collision.js": "./world-falling-leaf-collision.js?v=0756a11522",
+    "./world-falling-leaves.js": "./world-falling-leaves.js?v=e1632f027e",
+    "./world-first-person-tool.js": "./world-first-person-tool.js?v=8f4c438da3",
+    "./world-furnace-effects.js": "./world-furnace-effects.js?v=b5fc477140",
+    "./world-furnace-rules.js": "./world-furnace-rules.js?v=195bb6a8fc",
+    "./world-furnace-sounds.js": "./world-furnace-sounds.js?v=a844b58f3c",
+    "./world-gait.js": "./world-gait.js?v=cd3dfb739e",
+    "./world-game-settings.js": "./world-game-settings.js?v=c3e6ae8e71",
+    "./world-gold-armor-icons.js": "./world-gold-armor-icons.js?v=51c6342989",
+    "./world-graphics-quality.js": "./world-graphics-quality.js?v=e633032862",
+    "./world-grid.js": "./world-grid.js?v=be11481d71",
+    "./world-ground-textures.js": "./world-ground-textures.js?v=5c24679862",
+    "./world-hand-animation.js": "./world-hand-animation.js?v=5db4d45ae7",
+    "./world-haptics.js": "./world-haptics.js?v=c6f2e6888c",
+    "./world-held-torch.js": "./world-held-torch.js?v=538b2d4b0f",
+    "./world-input-bindings.js": "./world-input-bindings.js?v=3e10d701da",
+    "./world-install-prompt.js": "./world-install-prompt.js?v=bedfbf7894",
+    "./world-instanced-manager.js": "./world-instanced-manager.js?v=b2a32ad2fc",
+    "./world-interaction-rules.js": "./world-interaction-rules.js?v=e524a0904f",
+    "./world-iron-armor-icons.js": "./world-iron-armor-icons.js?v=55e7552b3c",
+    "./world-leaf-textures.js": "./world-leaf-textures.js?v=a2699edda3",
+    "./world-light-region.js": "./world-light-region.js?v=60af9e7088",
+    "./world-light-spectrum.js": "./world-light-spectrum.js?v=6e81f9665d",
+    "./world-lighting-effects.js": "./world-lighting-effects.js?v=3aae9ec45c",
+    "./world-list-store.js": "./world-list-store.js?v=cc5476e288",
+    "./world-list-view.js": "./world-list-view.js?v=9ec40da58c",
+    "./world-math.js": "./world-math.js?v=1460dea4f2",
+    "./world-meats.js": "./world-meats.js?v=011723ff44",
+    "./world-menu.js": "./world-menu.js?v=7854564fc8",
+    "./world-mesh-buffers.js": "./world-mesh-buffers.js?v=b5295f140c",
+    "./world-mineral-blocks.js": "./world-mineral-blocks.js?v=4c39bc041e",
+    "./world-mineral-textures.js": "./world-mineral-textures.js?v=8bb1ae7527",
+    "./world-minerals.js": "./world-minerals.js?v=2f66ff7350",
+    "./world-mob-hit.js": "./world-mob-hit.js?v=ce53d987e2",
+    "./world-mutton-model.js": "./world-mutton-model.js?v=7f4ef75820",
+    "./world-online-menu.js": "./world-online-menu.js?v=62401699ae",
+    "./world-online.js": "./world-online.js?v=69a13b22b2",
+    "./world-options-view.js": "./world-options-view.js?v=0bf7027469",
+    "./world-ore-generation.js": "./world-ore-generation.js?v=7fe35588d3",
+    "./world-particle-lighting.js": "./world-particle-lighting.js?v=f24fb45974",
+    "./world-performance-samples.js": "./world-performance-samples.js?v=68acd30c87",
+    "./world-pickaxe-animation.js": "./world-pickaxe-animation.js?v=ec9089044a",
+    "./world-point-lights.js": "./world-point-lights.js?v=6e4caf7f15",
+    "./world-pwa.js": "./world-pwa.js?v=aebc169c21",
+    "./world-raycast.js": "./world-raycast.js?v=e88fca5d98",
+    "./world-render-resolution.js": "./world-render-resolution.js?v=22c9815ba2",
+    "./world-save-codec.js": "./world-save-codec.js?v=83106a5e8c",
+    "./world-save-indicator.js": "./world-save-indicator.js?v=464a1a9ddc",
+    "./world-save-loader.js": "./world-save-loader.js?v=097322c79d",
+    "./world-save-lock.js": "./world-save-lock.js?v=23c360156d",
+    "./world-save-manager.js": "./world-save-manager.js?v=3902bd9079",
+    "./world-save-options.js": "./world-save-options.js?v=94603d7ae9",
+    "./world-save-recovery.js": "./world-save-recovery.js?v=9dcf4be8f1",
+    "./world-save-reset.js": "./world-save-reset.js?v=592b6481e2",
+    "./world-save-settings.js": "./world-save-settings.js?v=5867d317b8",
+    "./world-save-worker-client.js": "./world-save-worker-client.js?v=fd4d456a2d",
+    "./world-save-worker.js": "./world-save-worker.js?v=d7e2fa973b",
+    "./world-shader-precompile.js": "./world-shader-precompile.js?v=e2925a5052",
+    "./world-sheep.js": "./world-sheep.js?v=22e86a3b11",
+    "./world-sky.js": "./world-sky.js?v=c715ca46ad",
+    "./world-sleep.js": "./world-sleep.js?v=d760ea0366",
+    "./world-step-sounds.js": "./world-step-sounds.js?v=43ce35f275",
+    "./world-storage.js": "./world-storage.js?v=706891ec43",
+    "./world-survival-rules.js": "./world-survival-rules.js?v=d2242b9fb0",
+    "./world-sword-model.js": "./world-sword-model.js?v=95a69fde46",
+    "./world-tall-grass.js": "./world-tall-grass.js?v=5baf727ecc",
+    "./world-terrain-worker.js": "./world-terrain-worker.js?v=266ef15e5c",
+    "./world-terrain.js": "./world-terrain.js?v=443792388c",
+    "./world-textures.js": "./world-textures.js?v=ad919bfb03",
+    "./world-tool-rules.js": "./world-tool-rules.js?v=85347f4434",
+    "./world-tool-textures.js": "./world-tool-textures.js?v=95f39f282e",
+    "./world-touch-aim.js": "./world-touch-aim.js?v=635d914114",
+    "./world-touch-collision.js": "./world-touch-collision.js?v=eb95e6db6b",
+    "./world-touch-controls.js": "./world-touch-controls.js?v=250dbd7b1e",
+    "./world-touch-hotbar.js": "./world-touch-hotbar.js?v=ff7700878d",
+    "./world-touch-immersive.js": "./world-touch-immersive.js?v=7fa9b0ee80",
+    "./world-touch-layout.js": "./world-touch-layout.js?v=76205e0b9b",
+    "./world-touch-positions.js": "./world-touch-positions.js?v=877c6d0890",
+    "./world-touch-tap-attack.js": "./world-touch-tap-attack.js?v=d855065f48",
+    "./world-tree-shapes.js": "./world-tree-shapes.js?v=bc363bc969",
+    "./world-tree-textures.js": "./world-tree-textures.js?v=bb68d66a4e",
+    "./world-trunk-textures.js": "./world-trunk-textures.js?v=461ae3fd32",
+    "./world-water-material.js": "./world-water-material.js?v=925fa2dbbc",
+    "./world-water-sounds.js": "./world-water-sounds.js?v=b620be020b",
+    "./world-water.js": "./world-water.js?v=8e9926e59e",
+    "./world-waterfall.js": "./world-waterfall.js?v=80c041820a",
+    "./world-wind.js": "./world-wind.js?v=2f2b66b594",
+    "./world-zombie-awareness.js": "./world-zombie-awareness.js?v=428db1220f",
+    "./world-zombie-combat.js": "./world-zombie-combat.js?v=146af75122",
+    "./world-zombie-model.js": "./world-zombie-model.js?v=e3f2125c01",
+    "./world-zombie-navigation.js": "./world-zombie-navigation.js?v=38c6c95396",
+    "./world-zombie-pursuit.js": "./world-zombie-pursuit.js?v=175997dbc4",
+    "./world-zombie-spawn.js": "./world-zombie-spawn.js?v=79cae45b41",
+    "./world-zombie-step.js": "./world-zombie-step.js?v=63c114c8c4",
+    "./world-zombie-test.js": "./world-zombie-test.js?v=c79ad9cf2a",
+    "./world-zombie-visibility.js": "./world-zombie-visibility.js?v=7754172dca",
+    "./vendor/three/three.module.js": "./vendor/three/three.module.js?v=76dea8151b",
+    "./vendor/three/addons/controls/PointerLockControls.js": "./vendor/three/addons/controls/PointerLockControls.js?v=b6ac6e2331"
+  },
+  "scopes": {
+    "https://unpkg.com/three@0.160.0/examples/jsm/": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+    },
+    "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+    }
+  }
+}
+</script>
+<!-- importmap:end -->
+</head>
+<body>
+<main id="title-screen" aria-labelledby="title-screen-logo">
+    <canvas id="menu-world" aria-hidden="true"></canvas>
+    <div class="title-screen-top"><span class="menu-mark">V</span><span>MENU DO JOGO</span></div>
+    <section class="title-screen-center">
+        <div class="title-screen-logo" id="title-screen-logo" role="img" aria-label="Voxelcraft">
+            <svg class="title-logo-art" role="presentation" focusable="false" aria-hidden="true" viewBox="0 0 171 31.87">
+              <defs>
+                <!-- Contornos frontais na ordem das letras de VOXELCRAFT. -->
+                <path id="title-word" fill-rule="evenodd" clip-rule="evenodd" d="M2.76 0L7.59 0L8.08 12L8.83 14L10.05 12L13.39 0L18.23 0L13.78 14L11 21L5 21L3.89 14Z
+                  M21.56 0L33.17 0L34.95 2L33.61 19L31.45 21L19.45 21L17.66 19L19.42 2Z M22.93 16L28.88 16L29.83 5L23.99 5Z
+                  M36.5 0L42.31 0L43.86 6L44.83 6L47.14 0L52.94 0L47.53 10L51.9 21L45.9 21L44.27 15L43.28 15L40.9 21L34.9 21L40.65 10Z
+                  M54.35 0L67.88 0L67.76 5L58.98 5L58.86 8L65.72 8L65.58 13L58.67 13L58.55 16L67.48 16L67.35 21L53.35 21Z
+                  M69.29 0L74.12 0L73.88 16L81.81 16L81.8 21L68.8 21Z
+                  M85.19 0L97.76 0L97.88 5L88.13 5L88.21 16L98.13 16L98.25 21L85.25 21L83.25 19L83.26 2Z
+                  M99.17 0L111.74 0L114.79 3L115.14 10L112.33 13L116.7 21L110.7 21L106.45 14L104.47 14L104.7 21L99.7 21Z M104.3 9L110.19 9L110.02 5L104.17 5Z
+                  M118.15 21L117.39 7L119.91 0L129.58 0L133.04 7L134.15 21L129.15 21L128.72 15L122.78 15L123.15 21Z M122.47 10L128.36 10L127.03 5L123.13 5Z
+                  M133.88 0L147.42 0L147.94 5L139.16 5L139.52 9L146.39 9L146.9 14L139.97 14L140.6 21L135.6 21Z
+                  M148.82 0L164.29 0L164.95 5L160.08 5L162.05 21L156.05 21L154.23 5L149.35 5Z"/>
+                <clipPath id="title-inside"><use href="#title-word" clip-rule="evenodd"/></clipPath>
+                <linearGradient id="title-stone" x2="0" y2="1">
+                  <stop stop-color="#e4e2da"/><stop offset=".42" stop-color="#c8c8c4"/><stop offset="1" stop-color="#a2a4a4"/>
+                </linearGradient>
+                <pattern id="title-grain" width="8.75" height="7" patternUnits="userSpaceOnUse">
+                  <path fill="#676a69" opacity=".18" d="M.4 1h1.5v.7H.4zM4.2 4.2h1v1h-1zM7 2.4h.8v.6H7zM2 6h.8v.6H2z"/>
+                  <path fill="#fff" opacity=".22" d="M1.9 1h.9v.6h-.9zM4.1 3.5h1.2v.7H4.1zM.3 4h1v.6h-1zM6.3 6h1.5v.6H6.3z"/>
+                </pattern>
+              </defs>
+              <g transform="translate(2 2.8)">
+              <!-- Aresta traseira e faces expostas da extrusão. -->
+              <use href="#title-word" transform="translate(3.59 4.25) scale(.957 1)" fill="#222427" stroke="#191a1c" stroke-width="1.8" stroke-linejoin="round"/>
+              <g stroke="#25272a" stroke-width=".22" stroke-linejoin="round">
+                <path fill="#45464a" d="M7.59 0L8.08 12L11.33 16.25L10.86 4.25Z"/>
+                <path fill="#45464a" d="M8.08 12L8.83 14L12.04 18.25L11.33 16.25Z"/>
+                <path fill="#45464a" d="M18.23 0L13.78 14L16.77 18.25L21.04 4.25Z"/>
+                <path fill="#45464a" d="M13.78 14L11 21L14.12 25.25L16.77 18.25Z"/>
+                <path fill="#343639" d="M11 21L5 21L8.38 25.25L14.12 25.25Z"/>
+                <path fill="#45464a" d="M34.95 2L33.61 19L35.75 23.25L37.03 6.25Z"/>
+                <path fill="#45464a" d="M33.61 19L31.45 21L33.69 25.25L35.75 23.25Z"/>
+                <path fill="#343639" d="M31.45 21L19.45 21L22.21 25.25L33.69 25.25Z"/>
+                <path fill="#55575a" d="M19.45 21L17.66 19L20.49 23.25L22.21 25.25Z"/>
+                <path fill="#343639" d="M29.83 5L23.99 5L26.55 9.25L32.14 9.25Z"/>
+                <path fill="#45464a" d="M23.99 5L22.93 16L25.54 20.25L26.55 9.25Z"/>
+                <path fill="#45464a" d="M42.31 0L43.86 6L45.56 10.25L44.08 4.25Z"/>
+                <path fill="#45464a" d="M52.94 0L47.53 10L49.08 14.25L54.26 4.25Z"/>
+                <path fill="#343639" d="M51.9 21L45.9 21L47.52 25.25L53.26 25.25Z"/>
+                <path fill="#343639" d="M44.27 15L43.28 15L45.01 19.25L45.96 19.25Z"/>
+                <path fill="#45464a" d="M43.28 15L40.9 21L42.73 25.25L45.01 19.25Z"/>
+                <path fill="#343639" d="M40.9 21L34.9 21L36.99 25.25L42.73 25.25Z"/>
+                <path fill="#45464a" d="M67.88 0L67.76 5L68.43 9.25L68.56 4.25Z"/>
+                <path fill="#343639" d="M67.76 5L58.98 5L60.04 9.25L68.43 9.25Z"/>
+                <path fill="#45464a" d="M58.98 5L58.86 8L59.92 12.25L60.04 9.25Z"/>
+                <path fill="#45464a" d="M65.72 8L65.58 13L66.35 17.25L66.49 12.25Z"/>
+                <path fill="#343639" d="M65.58 13L58.67 13L59.74 17.25L66.35 17.25Z"/>
+                <path fill="#45464a" d="M58.67 13L58.55 16L59.62 20.25L59.74 17.25Z"/>
+                <path fill="#45464a" d="M67.48 16L67.35 21L68.05 25.25L68.17 20.25Z"/>
+                <path fill="#343639" d="M67.35 21L53.35 21L54.65 25.25L68.05 25.25Z"/>
+                <path fill="#45464a" d="M74.12 0L73.88 16L74.29 20.25L74.53 4.25Z"/>
+                <path fill="#45464a" d="M81.81 16L81.8 21L81.87 25.25L81.89 20.25Z"/>
+                <path fill="#343639" d="M81.8 21L68.8 21L69.43 25.25L81.87 25.25Z"/>
+                <path fill="#343639" d="M97.88 5L88.13 5L87.93 9.25L97.26 9.25Z"/>
+                <path fill="#343639" d="M98.25 21L85.25 21L85.18 25.25L97.62 25.25Z"/>
+                <path fill="#55575a" d="M85.25 21L83.25 19L83.26 23.25L85.18 25.25Z"/>
+                <path fill="#45464a" d="M115.14 10L112.33 13L111.09 17.25L113.78 14.25Z"/>
+                <path fill="#343639" d="M116.7 21L110.7 21L109.53 25.25L115.27 25.25Z"/>
+                <path fill="#55575a" d="M110.7 21L106.45 14L105.46 18.25L109.53 25.25Z"/>
+                <path fill="#343639" d="M106.45 14L104.47 14L103.57 18.25L105.46 18.25Z"/>
+                <path fill="#343639" d="M104.7 21L99.7 21L99 25.25L103.79 25.25Z"/>
+                <path fill="#55575a" d="M99.7 21L99.17 0L98.49 4.25L99 25.25Z"/>
+                <path fill="#55575a" d="M110.19 9L110.02 5L108.88 9.25L109.04 13.25Z"/>
+                <path fill="#343639" d="M110.02 5L104.17 5L103.28 9.25L108.88 9.25Z"/>
+                <path fill="#55575a" d="M118.15 21L117.39 7L115.93 11.25L116.66 25.25Z"/>
+                <path fill="#343639" d="M134.15 21L129.15 21L127.19 25.25L131.97 25.25Z"/>
+                <path fill="#55575a" d="M129.15 21L128.72 15L126.78 19.25L127.19 25.25Z"/>
+                <path fill="#343639" d="M128.72 15L122.78 15L121.09 19.25L126.78 19.25Z"/>
+                <path fill="#343639" d="M123.15 21L118.15 21L116.66 25.25L121.45 25.25Z"/>
+                <path fill="#55575a" d="M128.36 10L127.03 5L125.16 9.25L126.43 14.25Z"/>
+                <path fill="#343639" d="M127.03 5L123.13 5L121.43 9.25L125.16 9.25Z"/>
+                <path fill="#343639" d="M147.94 5L139.16 5L136.77 9.25L145.17 9.25Z"/>
+                <path fill="#343639" d="M146.9 14L139.97 14L137.54 18.25L144.17 18.25Z"/>
+                <path fill="#343639" d="M140.6 21L135.6 21L133.36 25.25L138.15 25.25Z"/>
+                <path fill="#55575a" d="M135.6 21L133.88 0L131.72 4.25L133.36 25.25Z"/>
+                <path fill="#343639" d="M164.95 5L160.08 5L156.78 9.25L161.45 9.25Z"/>
+                <path fill="#343639" d="M162.05 21L156.05 21L152.93 25.25L158.67 25.25Z"/>
+                <path fill="#55575a" d="M156.05 21L154.23 5L151.19 9.25L152.93 25.25Z"/>
+                <path fill="#343639" d="M154.23 5L149.35 5L146.52 9.25L151.19 9.25Z"/>
+                <path fill="#55575a" d="M149.35 5L148.82 0L146.01 4.25L146.52 9.25Z"/>
+              </g>
+              <use href="#title-word" fill="url(#title-stone)" stroke="#242529" stroke-width="1.35" stroke-linejoin="round"/>
+              <g clip-path="url(#title-inside)">
+                <use href="#title-word" fill="url(#title-grain)"/>
+                <g fill="none" stroke-width="1.05">
+                <path stroke="#f5f2e9" d="M2.76 0L7.59 0M8.83 14L10.05 12M10.05 12L13.39 0M13.39 0L18.23 0M5 21L3.89 14M3.89 14L2.76 0M21.56 0L33.17 0M17.66 19L19.42 2M19.42 2L21.56 0M22.93 16L28.88 16M28.88 16L29.83 5M36.5 0L42.31 0M43.86 6L44.83 6M44.83 6L47.14 0M47.14 0L52.94 0M45.9 21L44.27 15M34.9 21L40.65 10M40.65 10L36.5 0M54.35 0L67.88 0M58.86 8L65.72 8M58.55 16L67.48 16M53.35 21L54.35 0M69.29 0L74.12 0M73.88 16L81.81 16M68.8 21L69.29 0M85.19 0L97.76 0M88.21 16L98.13 16M83.25 19L83.26 2M83.26 2L85.19 0M99.17 0L111.74 0M99.7 21L99.17 0M104.3 9L110.19 9M110.19 9L110.02 5M118.15 21L117.39 7M117.39 7L119.91 0M119.91 0L129.58 0M129.15 21L128.72 15M122.47 10L128.36 10M128.36 10L127.03 5M133.88 0L147.42 0M139.52 9L146.39 9M135.6 21L133.88 0M148.82 0L164.29 0M156.05 21L154.23 5M149.35 5L148.82 0"/>
+                <path stroke="#686a6b" d="M7.59 0L8.08 12M8.08 12L8.83 14M18.23 0L13.78 14M13.78 14L11 21M11 21L5 21M34.95 2L33.61 19M33.61 19L31.45 21M31.45 21L19.45 21M29.83 5L23.99 5M23.99 5L22.93 16M42.31 0L43.86 6M52.94 0L47.53 10M47.53 10L51.9 21M51.9 21L45.9 21M44.27 15L43.28 15M43.28 15L40.9 21M40.9 21L34.9 21M67.88 0L67.76 5M67.76 5L58.98 5M58.98 5L58.86 8M65.72 8L65.58 13M65.58 13L58.67 13M58.67 13L58.55 16M67.48 16L67.35 21M67.35 21L53.35 21M74.12 0L73.88 16M81.81 16L81.8 21M81.8 21L68.8 21M97.76 0L97.88 5M97.88 5L88.13 5M88.13 5L88.21 16M98.13 16L98.25 21M98.25 21L85.25 21M114.79 3L115.14 10M115.14 10L112.33 13M116.7 21L110.7 21M106.45 14L104.47 14M104.47 14L104.7 21M104.7 21L99.7 21M110.02 5L104.17 5M104.17 5L104.3 9M129.58 0L133.04 7M133.04 7L134.15 21M134.15 21L129.15 21M128.72 15L122.78 15M122.78 15L123.15 21M123.15 21L118.15 21M127.03 5L123.13 5M123.13 5L122.47 10M147.42 0L147.94 5M147.94 5L139.16 5M139.16 5L139.52 9M146.39 9L146.9 14M146.9 14L139.97 14M139.97 14L140.6 21M140.6 21L135.6 21M164.29 0L164.95 5M164.95 5L160.08 5M160.08 5L162.05 21M162.05 21L156.05 21M154.23 5L149.35 5"/>
+                <path stroke="#929394" d="M33.17 0L34.95 2M19.45 21L17.66 19M85.25 21L83.25 19M111.74 0L114.79 3M112.33 13L116.7 21M110.7 21L106.45 14"/>
+                </g>
+                <!-- Fissuras curtas recortadas pelo contorno das letras. -->
+                <path d="M5.17 0L4.92 2L5.89 2L5.64 4L6.51 4M29.45 21L29.59 19.3L28.6 19.3L28.71 18L27.12 18M48.79 0L48.67 2L47.8 2L47.72 3.4M53.73 13L55.21 13L55.27 11.7L56.45 11.7L56.5 10.6M93.41 0L93.43 1.2L92.37 1.2L92.39 2.8M99.59 16.7L100.98 16.7L100.95 15.4L102.13 15.4M131.65 21L131.52 19.3L130.62 19.3L130.54 18.2M160.43 0L160.61 1.5L159.35 1.5L159.55 3.1L158.48 3.1" transform="translate(.26 .26)" fill="none" stroke="#edede6" stroke-width=".45"/>
+                <path d="M5.17 0L4.92 2L5.89 2L5.64 4L6.51 4M29.45 21L29.59 19.3L28.6 19.3L28.71 18L27.12 18M48.79 0L48.67 2L47.8 2L47.72 3.4M53.73 13L55.21 13L55.27 11.7L56.45 11.7L56.5 10.6M93.41 0L93.43 1.2L92.37 1.2L92.39 2.8M99.59 16.7L100.98 16.7L100.95 15.4L102.13 15.4M131.65 21L131.52 19.3L130.62 19.3L130.54 18.2M160.43 0L160.61 1.5L159.35 1.5L159.55 3.1L158.48 3.1" fill="none" stroke="#666867" stroke-width=".45"/>
+              </g>
+              </g>
+            </svg>
+        </div>
+        <div class="title-screen-actions">
+            <button class="classic-btn classic-btn-wide" id="btn-open-worlds">Um jogador</button>
+            <button class="classic-btn classic-btn-wide" id="online-open">Jogar online</button>
+            <div class="title-screen-secondary">
+                <button class="classic-btn" id="btn-open-options">Opções...</button>
+                <button class="classic-btn" id="btn-open-about">Sobre...</button>
+                <button class="classic-btn" id="btn-quit-game">Sair do jogo</button>
+            </div>
+            <button class="classic-btn classic-btn-wide" id="btn-install" type="button" hidden>Instalar app</button>
+            <p id="install-hint" class="quit-hint" role="status" aria-live="polite" hidden></p>
+            <p id="quit-hint" class="quit-hint" hidden>Para sair, feche esta aba do navegador.</p>
+        </div>
+    </section>
+    <footer class="title-screen-footer">
+        <span>Voxelcraft · Edição de sobrevivência</span>
+        <span>Uma aventura em blocos</span>
+    </footer>
+</main>
+<dialog class="world-dialog" id="online-dialog" aria-labelledby="online-title">
+    <h2 id="online-title">Jogar em dupla</h2>
+    <p id="online-status" role="status"></p>
+    <div id="online-choices">
+        <button class="classic-btn" id="online-host">Criar sala</button>
+        <button class="classic-btn" id="online-join">Entrar com convite</button>
+    </div>
+    <div id="online-outgoing" hidden>
+        <label class="world-field"><span id="online-output-label"></span><textarea id="online-output" rows="2" readonly></textarea></label>
+        <button class="classic-btn" id="online-copy">Copiar código</button>
+    </div>
+    <label id="online-incoming" class="world-field" hidden><span id="online-input-label"></span><textarea id="online-input" maxlength="65536" rows="2" spellcheck="false"></textarea></label>
+    <div class="world-dialog-actions">
+        <button class="classic-btn" id="online-cancel">Voltar</button>
+        <button class="classic-btn" id="online-next" hidden>Conectar</button>
+    </div>
+</dialog>
+<dialog class="world-dialog" id="online-ended" aria-labelledby="online-ended-title">
+    <h2 id="online-ended-title">Partida encerrada</h2>
+    <p>A conexão com o anfitrião foi encerrada.</p>
+    <button class="classic-btn" id="online-leave">Voltar ao menu</button>
+</dialog>
+<dialog class="world-dialog" id="about-dialog" aria-labelledby="about-title">
+    <h2 id="about-title">Sobre o Voxelcraft</h2>
+    <p>Uma aventura em blocos em primeira pessoa, feita para jogar direto no navegador.</p>
+    <div class="about-content">
+        <p><strong>Controles básicos</strong></p>
+        <p>WASD para mover, mouse para olhar, botão esquerdo para quebrar, botão direito para colocar/usar, E para inventário, Esc para pausar.</p>
+        <p><strong>Créditos</strong></p>
+        <p>Voxelcraft é um projeto experimental de jogo voxel na web. Feito com JavaScript e Three.js.</p>
+    </div>
+    <div class="world-dialog-actions">
+        <button class="classic-btn" id="about-close">Fechar</button>
+    </div>
+</dialog>
+<section id="world-menu" aria-labelledby="world-menu-title" hidden>
+    <section class="world-menu-card">
+        <button class="classic-btn world-menu-back" id="btn-back-title" aria-label="Voltar ao menu principal">‹ Menu principal</button>
+        <p class="world-menu-eyebrow">UM JOGADOR</p>
+        <h1 id="world-menu-title">Seus mundos</h1>
+        <p class="world-menu-subtitle">Escolha onde continuar ou crie um novo mundo.</p>
+        <div id="world-list-toolbar" class="world-list-toolbar" hidden>
+            <label class="world-search-label" for="world-search">Buscar por nome ou seed</label>
+            <input id="world-search" class="world-search" type="search" autocomplete="off" placeholder="Ex.: Meu mundo ou 12345" aria-controls="world-list">
+            <p id="world-list-count" class="world-list-count" aria-live="polite"></p>
+        </div>
+        <div id="world-list" class="world-list" aria-live="polite"></div>
+        <button class="btn world-create" id="btn-create-world">＋ Criar mundo</button>
+        <p id="world-menu-error" class="world-menu-error" role="alert" hidden></p>
+    </section>
+</section>
+<dialog id="options-dialog" class="world-dialog options-dialog" aria-labelledby="options-title">
+    <form method="dialog" id="options-form">
+        <h2 id="options-title">Opções</h2>
+
+        <div class="options-grid" id="options-main-grid">
+            <button type="button" class="classic-btn option-btn" id="opt-open-audio" aria-label="Áudio" aria-expanded="false" aria-controls="options-audio-grid">
+                <span class="option-text"><span class="option-name">Áudio</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn" id="opt-open-graphics" aria-label="Gráficos" aria-expanded="false" aria-controls="options-graphics-grid">
+                <span class="option-text"><span class="option-name">Gráficos</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn" id="opt-open-controls" aria-label="Controles" aria-expanded="false" aria-controls="options-controls-grid">
+                <span class="option-text"><span class="option-name">Controles</span></span>
+            </button>
+        </div>
+
+        <div class="options-grid" id="options-audio-grid" hidden>
+            <button type="button" class="classic-btn option-btn option-slider" id="opt-volume" aria-label="Volume">
+                <span class="option-track" aria-hidden="true"><span class="option-knob"></span></span>
+                <span class="option-text"><span class="option-name">Volume</span>: <span class="option-value" id="opt-volume-value">70%</span></span>
+            </button>
+        </div>
+
+        <div class="options-grid" id="options-graphics-grid" hidden>
+            <button type="button" class="classic-btn option-btn" id="opt-graphics" aria-label="Gráficos">
+                <span class="option-text"><span class="option-name">Gráficos</span>: <span class="option-value" id="opt-graphics-value">Automática</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn" id="opt-fxaa" aria-label="Suavização (FXAA)">
+                <span class="option-text"><span class="option-name">Suavização (FXAA)</span>: <span class="option-value" id="opt-fxaa-value">Ligada</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn option-slider" id="opt-brightness" aria-label="Brilho">
+                <span class="option-track" aria-hidden="true"><span class="option-knob"></span></span>
+                <span class="option-text"><span class="option-name">Brilho</span>: <span class="option-value" id="opt-brightness-value">100%</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn option-slider" id="opt-resolution" aria-label="Resolução">
+                <span class="option-track" aria-hidden="true"><span class="option-knob"></span></span>
+                <span class="option-text"><span class="option-name">Resolução</span>: <span class="option-value" id="opt-resolution-value">Janela (nativa)</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn option-slider" id="opt-fov" aria-label="Campo de visão">
+                <span class="option-track" aria-hidden="true"><span class="option-knob"></span></span>
+                <span class="option-text"><span class="option-name">Campo de visão</span>: <span class="option-value" id="opt-fov-value">75°</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn" id="opt-debug" aria-pressed="false" hidden>
+                <span class="option-text">Diagnóstico: <span id="opt-debug-value">Desligado</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn option-slider" id="opt-render-distance" aria-label="Distância de render">
+                <span class="option-track" aria-hidden="true"><span class="option-knob"></span></span>
+                <span class="option-text"><span class="option-name">Distância de render</span>: <span class="option-value" id="opt-render-distance-value">4 chunks</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn option-slider" id="opt-ui-scale" aria-label="Escala da interface">
+                <span class="option-track" aria-hidden="true"><span class="option-knob"></span></span>
+                <span class="option-text"><span class="option-name">Escala da interface</span>: <span class="option-value" id="opt-ui-scale-value">Automática</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn" id="opt-open-effects" aria-label="Efeitos" aria-expanded="false" aria-controls="options-effects-grid">
+                <span class="option-text"><span class="option-name">Efeitos</span></span>
+            </button>
+        </div>
+
+        <div class="options-grid" id="options-effects-grid" hidden>
+            <button type="button" class="classic-btn option-btn" id="opt-particles" aria-label="Partículas">
+                <span class="option-text"><span class="option-name">Partículas</span>: <span class="option-value" id="opt-particles-value">Ligadas</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn" id="opt-clouds" aria-label="Nuvens">
+                <span class="option-text"><span class="option-name">Nuvens</span>: <span class="option-value" id="opt-clouds-value">Ligadas</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn" id="opt-leaves" aria-label="Folhas">
+                <span class="option-text"><span class="option-name">Folhas</span>: <span class="option-value" id="opt-leaves-value">Ligadas</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn" id="opt-camera-bob" aria-label="Balanço da câmera">
+                <span class="option-text"><span class="option-name">Balanço da câmera</span>: <span class="option-value" id="opt-camera-bob-value">Ligado</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn" id="opt-hurt-flash" aria-label="Flash de dano">
+                <span class="option-text"><span class="option-name">Flash de dano</span>: <span class="option-value" id="opt-hurt-flash-value">Ligado</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn" id="opt-lightning-flash" aria-label="Clarão do relâmpago">
+                <span class="option-text"><span class="option-name">Clarão do relâmpago</span>: <span class="option-value" id="opt-lightning-flash-value">Normal</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn" id="opt-lightning-terrain" aria-label="Impacto do raio no terreno">
+                <span class="option-text"><span class="option-name">Impacto do raio no terreno</span>: <span class="option-value" id="opt-lightning-terrain-value">Ligado</span></span>
+            </button>
+        </div>
+
+        <div class="options-grid" id="options-controls-grid" hidden>
+            <button type="button" class="classic-btn option-btn option-slider" id="opt-sensitivity" aria-label="Sensibilidade do mouse">
+                <span class="option-track" aria-hidden="true"><span class="option-knob"></span></span>
+                <span class="option-text"><span class="option-name">Sensibilidade do mouse</span>: <span class="option-value" id="opt-sensitivity-value">100%</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn" id="opt-touch-open" aria-label="Controles de toque" aria-expanded="false" aria-controls="options-touch-grid">
+                <span class="option-text"><span class="option-name">Controles de toque</span>: <span class="option-summary" id="opt-touch-summary">Destro · 100%</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn" id="opt-open-keybinds" aria-label="Teclado" aria-expanded="false" aria-controls="options-keybinds-grid">
+                <span class="option-text"><span class="option-name">Teclado</span></span>
+            </button>
+        </div>
+
+        <div class="options-grid" id="options-touch-grid" hidden>
+            <button type="button" class="classic-btn option-btn" id="opt-touch-aim" aria-label="Modo de mira">
+                <span class="option-text"><span class="option-name">Modo de mira</span>: <span class="option-value" id="opt-touch-aim-value">Mira central</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn option-slider" id="opt-touch-sensitivity" aria-label="Sensibilidade do olhar">
+                <span class="option-track" aria-hidden="true"><span class="option-knob"></span></span>
+                <span class="option-text"><span class="option-name">Sensibilidade do olhar</span>: <span class="option-value" id="opt-touch-sensitivity-value">80%</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn" id="opt-touch-layout" aria-label="Mão">
+                <span class="option-text"><span class="option-name">Mão</span>: <span class="option-value" id="opt-touch-layout-value">Destro</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn option-slider" id="opt-touch-size" aria-label="Tamanho dos botões">
+                <span class="option-track" aria-hidden="true"><span class="option-knob"></span></span>
+                <span class="option-text"><span class="option-name">Tamanho dos botões</span>: <span class="option-value" id="opt-touch-size-value">100%</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn" id="opt-touch-vibration" aria-label="Vibração">
+                <span class="option-text"><span class="option-name">Vibração</span>: <span class="option-value" id="opt-touch-vibration-value">Ligada</span></span>
+            </button>
+            <button type="button" class="classic-btn option-btn" id="opt-touch-edit" aria-label="Editar posições">
+                <span class="option-text"><span class="option-name">Editar posições</span></span>
+            </button>
+        </div>
+
+        <div class="options-grid" id="options-keybinds-grid" hidden>
+            <button type="button" class="classic-btn option-btn keybind-btn" id="opt-bind-forward" aria-label="Andar para frente"><span class="option-text"><span class="option-name">Andar para frente</span>: <span class="option-value" id="opt-bind-forward-value">W</span></span></button>
+            <button type="button" class="classic-btn option-btn keybind-btn" id="opt-bind-back" aria-label="Andar para trás"><span class="option-text"><span class="option-name">Andar para trás</span>: <span class="option-value" id="opt-bind-back-value">S</span></span></button>
+            <button type="button" class="classic-btn option-btn keybind-btn" id="opt-bind-left" aria-label="Andar para esquerda"><span class="option-text"><span class="option-name">Andar para esquerda</span>: <span class="option-value" id="opt-bind-left-value">A</span></span></button>
+            <button type="button" class="classic-btn option-btn keybind-btn" id="opt-bind-right" aria-label="Andar para direita"><span class="option-text"><span class="option-name">Andar para direita</span>: <span class="option-value" id="opt-bind-right-value">D</span></span></button>
+            <button type="button" class="classic-btn option-btn keybind-btn" id="opt-bind-jump" aria-label="Pular / Nadar"><span class="option-text"><span class="option-name">Pular / Nadar</span>: <span class="option-value" id="opt-bind-jump-value">Espaço</span></span></button>
+            <button type="button" class="classic-btn option-btn keybind-btn" id="opt-bind-sprint" aria-label="Correr"><span class="option-text"><span class="option-name">Correr</span>: <span class="option-value" id="opt-bind-sprint-value">Shift Esq</span></span></button>
+            <button type="button" class="classic-btn option-btn keybind-btn" id="opt-bind-crouch" aria-label="Agachar / Mergulhar"><span class="option-text"><span class="option-name">Agachar / Mergulhar</span>: <span class="option-value" id="opt-bind-crouch-value">C</span></span></button>
+            <button type="button" class="classic-btn option-btn keybind-btn" id="opt-bind-inventory" aria-label="Inventário"><span class="option-text"><span class="option-name">Inventário</span>: <span class="option-value" id="opt-bind-inventory-value">E</span></span></button>
+            <button type="button" class="classic-btn option-btn keybind-btn" id="opt-bind-drop" aria-label="Largar item"><span class="option-text"><span class="option-name">Largar item</span>: <span class="option-value" id="opt-bind-drop-value">Q</span></span></button>
+            <button type="button" class="classic-btn option-btn keybind-btn" id="opt-bind-chat" aria-label="Chat"><span class="option-text"><span class="option-name">Chat</span>: <span class="option-value" id="opt-bind-chat-value">T</span></span></button>
+            <button type="button" class="classic-btn option-btn keybind-btn" id="opt-bind-command" aria-label="Comando"><span class="option-text"><span class="option-name">Comando</span>: <span class="option-value" id="opt-bind-command-value">/</span></span></button>
+            <button type="button" class="classic-btn option-btn keybind-btn" id="opt-bind-toggleThirdPerson" aria-label="Terceira pessoa"><span class="option-text"><span class="option-name">Terceira pessoa</span>: <span class="option-value" id="opt-bind-toggleThirdPerson-value">V</span></span></button>
+            <button type="button" class="classic-btn option-btn" id="opt-bind-reset" aria-label="Restaurar padrões"><span class="option-text"><span class="option-name">Restaurar padrões</span></span></button>
+        </div>
+
+        <details class="options-controls">
+            <summary>Controles</summary>
+            <p><kbd>W A S D</kbd> mover · <kbd>Espaço</kbd> pular/nadar · <kbd>Shift</kbd> correr · <kbd>C</kbd> agachar/mergulhar · <kbd>E</kbd> inventário</p>
+            <p><kbd>F3</kbd> depuração · <kbd>F4</kbd> alterna a qualidade gráfica durante o jogo</p>
+            <p>Mouse: olhar ao redor · botão esquerdo: minerar · botão direito: usar ou colocar blocos.</p>
+        </details>
+
+        <p id="options-status" class="options-status" role="status" aria-live="polite"></p>
+
+        <div class="options-confirm" id="options-confirm" role="group" aria-labelledby="options-confirm-text" hidden>
+            <p class="options-confirm-text">
+                <span id="options-confirm-text" role="status">Manter a resolução?</span>
+                <span class="options-confirm-count" id="options-confirm-count" aria-hidden="true">10</span>
+            </p>
+            <div class="options-confirm-actions">
+                <button class="classic-btn" type="button" id="btn-resolution-keep">Manter</button>
+                <button class="classic-btn" type="button" id="btn-resolution-revert">Reverter</button>
+            </div>
+        </div>
+
+        <div class="world-dialog-actions">
+            <button class="classic-btn" type="button" id="btn-options-reset">Restaurar padrões</button>
+            <button class="classic-btn" type="button" id="btn-options-back" hidden>Voltar</button>
+            <button class="classic-btn" type="submit" value="close">Concluído</button>
+        </div>
+    </form>
+</dialog>
+<dialog id="world-dialog" class="world-dialog">
+    <form id="world-form">
+        <h2 id="world-dialog-title">Criar mundo</h2>
+        <label class="world-field">Nome do mundo
+            <input id="world-name" name="name" maxlength="32" required autocomplete="off">
+        </label>
+        <label class="world-field">Seed (opcional; deixe em branco para gerar uma)
+            <input id="world-seed" name="seed" type="number" step="1" placeholder="Aleatória">
+        </label>
+        <label class="world-field" id="world-mode-field">Modo de jogo
+            <select id="world-mode" name="gameMode"><option value="survival">Sobrevivência</option><option value="creative">Criativo</option></select>
+        </label>
+        <div class="world-dialog-actions">
+            <button class="world-action" type="button" id="btn-world-cancel">Cancelar</button>
+            <button class="btn" type="submit" id="btn-world-confirm">Criar mundo</button>
+        </div>
+    </form>
+</dialog>
+<dialog id="world-options-dialog" class="world-dialog world-options-dialog" aria-labelledby="world-options-title">
+    <div class="world-options-content">
+        <header class="world-options-header">
+            <div>
+                <p class="world-menu-eyebrow">CONFIGURAÇÕES DO SAVE</p>
+                <h2 id="world-options-title">Opções do mundo</h2>
+                <p id="world-options-summary" class="world-options-summary"></p>
+            </div>
+            <button class="world-options-close" id="btn-world-options-close" type="button" aria-label="Fechar opções do mundo">×</button>
+        </header>
+        <p id="world-options-feedback" class="world-options-feedback" role="status" hidden></p>
+        <div id="world-save-actions" class="world-save-actions"></div>
+        <div class="world-dialog-actions">
+            <button class="world-action" type="button" id="btn-world-options-done">Concluído</button>
+        </div>
+    </div>
+</dialog>
+<div id="suffocation-overlay" aria-hidden="true" hidden></div>
+<div id="crosshair"></div>
+<div id="debug"></div>
+<div id="save-indicator" data-state="idle" role="status" aria-live="polite" hidden title="">
+    <svg class="save-indicator-mark" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges">
+        <path d="M2 0h10l4 4v11l-1 1H1l-1-1V2l2-2z" fill="#172027"/>
+        <path d="M2 1h9v4H2z" fill="#347b9b"/>
+        <path d="M3 1h6v1H3zM3 3h4v1H3z" fill="#8ed9e7"/>
+        <path d="M11 1h1v4h-1z" fill="#253640"/>
+        <path d="M2 6h12v9H2z" fill="#9ba7a7"/>
+        <path d="M3 7h10v2H3z" fill="#e1e2d6"/>
+        <path d="M4 10h8v4H4z" fill="#202a2c"/>
+        <path d="M5 11h6v2H5z" fill="#78b78b"/>
+        <path d="M6 11h4v1H6z" fill="#c2e7bd"/>
+    </svg>
+    <span id="save-indicator-text" class="visually-hidden"></span>
+</div>
+<div id="chat">
+    <ul id="chat-log" role="log" aria-label="Mensagens do chat" aria-live="polite"></ul>
+    <ul id="chat-suggest" aria-label="Sugestões do Tab" hidden></ul>
+    <form id="chat-form" hidden autocomplete="off">
+        <label class="visually-hidden" for="chat-input">Mensagem ou comando</label>
+        <input id="chat-input" type="text" maxlength="200" autocomplete="off" autocapitalize="off"
+               autocorrect="off" spellcheck="false" enterkeyhint="send"
+               placeholder="Mensagem ou /comando">
+        <button id="chat-close" class="classic-btn overlay-close" type="button" aria-label="Fechar chat" title="Fechar chat">×</button>
+    </form>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="hurt"></div>
+<!-- Dormir na cama: a tela fecha no preto, a noite passa e o jogador
+     acorda em pé em cima do colchão. O z z z só aparece com a tela já escura. -->
+<div id="sleep" aria-hidden="true"><span class="sleep-zzz">Zzz…</span></div>
+<div id="death" role="alertdialog" aria-labelledby="death-cause" aria-describedby="death-info" tabindex="-1">
+    <h1 id="death-cause">Você morreu</h1>
+    <p id="death-info"></p>
+    <button class="btn" id="btn-respawn">Renascer</button>
+</div>
+<div id="inventory" role="dialog" aria-labelledby="inv-title">
+    <div id="inv-panel">
+        <div class="inv-titlebar">
+            <div class="inv-title" id="inv-title">Inventário</div>
+            <button id="recipe-book-toggle" class="recipe-book-toggle" type="button" aria-expanded="false" aria-controls="recipe-book">
+                <span class="recipe-book-icon" aria-hidden="true"></span> Receitas
+            </button>
+            <button id="inv-close" class="classic-btn overlay-close" type="button" aria-label="Fechar inventário ou estação" title="Fechar">×</button>
+        </div>
+        <div id="inv-touch-held" role="status" aria-live="polite" hidden></div>
+        <section id="recipe-book" class="recipe-book" aria-label="Livro de receitas" hidden>
+            <div class="recipe-book-head">
+                <div><small>GUIA DE SOBREVIVÊNCIA</small><h2>Livro de receitas</h2></div>
+                <button id="recipe-book-close" class="recipe-book-close" type="button" aria-label="Fechar livro de receitas">×</button>
+            </div>
+            <input id="recipe-search" class="recipe-search" type="search" placeholder="Buscar receita ou item" aria-label="Buscar receita ou item" aria-controls="inv-recipes" autocomplete="off">
+            <div id="inv-recipes" class="recipe-book-list"></div>
+            <p id="recipe-empty" class="recipe-empty" role="status" hidden>Nenhuma receita encontrada.</p>
+        </section>
+        <div class="craft-row" id="craft-row">
+            <div id="inv-armor" aria-label="Espaços de armadura" role="grid" data-columns="1" hidden>
+                <div class="armor-slot islot" role="gridcell" tabindex="-1" data-inv="armor" data-index="0" aria-label="Capacete: vazio" title="Capacete">
+                    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 25v-8C5 8 9 4 16 4s11 4 11 13v8h-6v-7H11v7z"/></svg>
+                </div>
+                <div class="armor-slot islot" role="gridcell" tabindex="-1" data-inv="armor" data-index="1" aria-label="Peitoral: vazio" title="Peitoral">
+                    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 5l5-2 3 4 3-4 5 2 5 8-4 3-2-3v15H9V13l-2 3-4-3z"/></svg>
+                </div>
+                <div class="armor-slot islot" role="gridcell" tabindex="-1" data-inv="armor" data-index="2" aria-label="Calças: vazio" title="Calças">
+                    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 4h16l2 24h-7l-3-14-3 14H6z"/></svg>
+                </div>
+                <div class="armor-slot islot" role="gridcell" tabindex="-1" data-inv="armor" data-index="3" aria-label="Botas: vazio" title="Botas">
+                    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 5h7v14h-2l-2 5H2v-5l4-3zM19 5h7v11l4 3v5h-7l-2-5h-2z"/></svg>
+                </div>
+            </div>
+            <canvas id="inv-player" role="img" tabindex="0" aria-label="Personagem aventureiro: arraste ou use as setas esquerda e direita para girar" hidden></canvas>
+            <div id="inv-craft" class="inv-grid craft-grid"></div>
+            <div class="craft-arrow">➜</div>
+            <div id="inv-out"></div>
+        </div>
+        <div class="craft-row" id="furnace-row" style="display:none">
+            <div class="fur-col">
+                <div id="fur-in"></div>
+                <div class="flame"><div id="fur-flame"></div></div>
+                <div id="fur-fuel"></div>
+            </div>
+            <div class="prog"><div id="fur-prog"></div></div>
+            <div id="fur-out"></div>
+        </div>
+        <div id="chest-row" style="display:none; margin-bottom:12px"><div id="inv-chest" class="inv-grid"></div></div>
+        <section id="creative-catalog" hidden aria-label="Inventário criativo">
+            <input id="creative-search" type="search" autocomplete="off" placeholder="Buscar item" aria-label="Buscar item no criativo">
+            <div id="creative-items" role="grid" data-columns="9" aria-label="Itens do criativo"></div>
+        </section>
+        <div id="inv-main" class="inv-grid"></div>
+        <div class="inv-sep"></div>
+        <div id="inv-hotbar" class="inv-grid"></div>
+    </div>
+    <div id="inv-cursor"></div>
+    <div id="inv-tooltip"></div>
+</div>
+<div id="world-loading" role="status" aria-live="polite" hidden>
+    <div class="world-loading-card">
+        <p id="world-loading-title">Preparando o mundo...</p>
+        <div class="world-loading-track"><div id="world-loading-fill"></div></div>
+        <p id="world-loading-detail">Carregando terreno e construindo as áreas próximas.</p>
+        <button class="btn" id="btn-load-error-back" hidden>Voltar à lista de mundos</button>
+    </div>
+</div>
+<div id="menu">
+    <div class="pause-card">
+        <h1>Jogo pausado</h1>
+        <div class="pause-actions">
+            <button class="classic-btn classic-btn-wide" id="btn-play" disabled>Voltar ao jogo</button>
+            <button class="classic-btn classic-btn-wide" id="btn-menu-options">Opções…</button>
+            <button class="classic-btn classic-btn-wide" id="btn-worlds">Salvar e sair para os mundos</button>
+        </div>
+        <details class="pause-controls">
+            <summary>Controles</summary>
+            <p><kbd>W A S D</kbd> mover · <kbd>Espaço</kbd> pular/nadar · <kbd>Shift</kbd> correr · <kbd>C</kbd> agachar/mergulhar · <kbd>E</kbd> inventário</p>
+            <p><kbd>F3</kbd> depuração · <kbd>F4</kbd> qualidade · botão esquerdo minera, botão direito usa ou coloca</p>
+            <p>Na água, segure <kbd>C</kbd> para mergulhar e <kbd>Espaço</kbd> para subir; solte e pressione <kbd>Espaço</kbd> de novo para outro impulso na superfície.</p>
+        </details>
+        <p id="menu-touch-hint" style="display: none;">No toque: joystick à esquerda, arraste na tela para olhar. Toque para golpear, segure para cavar pela mira central e use o botão da mão para usar ou colocar; os botões à direita são Pular, Cavar, Usar, Agachar, Mochila e Pausar.</p>
+    </div>
+</div>
+
+<div id="hud-bottom">
+<div id="survival-hud">
+    <div id="left-stats">
+        <div class="stat-bar" id="breath-bar" role="img" aria-label="Fôlego: 20 de 20"></div>
+        <div class="stat-bar" id="armor-bar" role="img" aria-label="Armadura: 0 de 20" hidden></div>
+        <div class="stat-bar" id="health-bar" role="img" aria-label="Vida: 20 de 20"></div>
+    </div>
+    <div class="stat-bar" id="hunger-bar" role="img" aria-label="Fome: 20 de 20"></div>
+</div>
+<div id="hotbar">
+    <div class="slot active" id="slot-0"></div>
+    <div class="slot" id="slot-1"></div>
+    <div class="slot" id="slot-2"></div>
+    <div class="slot" id="slot-3"></div>
+    <div class="slot" id="slot-4"></div>
+    <div class="slot" id="slot-5"></div>
+    <div class="slot" id="slot-6"></div>
+    <div class="slot" id="slot-7"></div>
+    <div class="slot" id="slot-8"></div>
+</div>
+</div>
+
+
+<div id="touch-ui" hidden>
+    <div id="touch-safe-zone" aria-hidden="true"></div>
+    <div id="touch-stick" aria-label="Joystick de movimento">
+        <div id="touch-stick-knob"></div>
+    </div>
+    <div id="touch-actions">
+        <button class="classic-btn touch-btn" type="button" data-touch="crouch" aria-label="Agachar" title="Agachar (alterna)"><svg class="touch-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 20.5 4.5 12.5h4.6V3.5h5.8v9h4.6z"/></svg></button>
+        <button class="classic-btn touch-btn" type="button" data-touch="use" aria-label="Usar" title="Usar o item na mão"><svg class="touch-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M13.2 11.6V5a1.5 1.5 0 0 1 3 0v6.4h.6V6.6a1.5 1.5 0 0 1 3 0v5h.6V8a1.5 1.5 0 0 1 3 0v8c0 3.6-2.4 6.6-6 6.6h-1.2c-1.7 0-2.9-.7-3.8-1.9l-4.2-5.4a1.7 1.7 0 0 1 2.5-2.3l2 1.8z"/></svg></button>
+        <button class="classic-btn touch-btn" type="button" data-touch="break" aria-label="Cavar" title="Cavar (segure)"><svg class="touch-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M3.4 9.8C8.4 4.9 15.9 4.4 20.8 7.3l-1.7 3.3c-4.1-1.9-9.4-1.4-13 1.6z"/><path d="M12.9 8.9 15.4 10 9.4 20.5 6.4 19.6z"/></svg></button>
+        <button class="classic-btn touch-btn" type="button" data-touch="jump" aria-label="Pular" title="Pular (segure para subir)"><svg class="touch-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 3.5 19.5 11.5h-4.6V20.5H9.1V11.5H4.5z"/></svg></button>
+    </div>
+    <div id="touch-top">
+        <button class="classic-btn touch-btn" type="button" data-touch="inventory" aria-label="Mochila" title="Mochila"><svg class="touch-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M6.6 9.6h10.8A2.6 2.6 0 0 1 20 12.2v7.4a2.4 2.4 0 0 1-2.4 2.4H6.4A2.4 2.4 0 0 1 4 19.6v-7.4a2.6 2.6 0 0 1 2.6-2.6zM4 14.6h16v1.8H4zM10.2 16.8h3.6v2.6h-3.6z"/><path d="M9.2 9.6V7.4h5.6v2.2z"/></svg></button>
+        <button class="classic-btn touch-btn" type="button" data-touch="chat" aria-label="Chat" title="Chat"><svg class="touch-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M4 4.6h16a2 2 0 0 1 2 2v9.2a2 2 0 0 1-2 2h-7.1L7 21.6v-3.8H4a2 2 0 0 1-2-2V6.6a2 2 0 0 1 2-2zm2.6 4.2h10.8v1.8H6.6zm0 3.6h7.2v1.8H6.6z"/></svg></button>
+        <button class="classic-btn touch-btn" type="button" data-touch="camera" aria-label="Câmera" title="Alternar câmera"><svg class="touch-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8 4h8l1.5 2.5H21a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2h3.5zm4 4a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6z"/></svg></button>
+        <button class="classic-btn touch-btn" type="button" data-touch="pause" aria-label="Pausar" title="Pausar"><svg class="touch-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><rect x="6.5" y="5" width="4" height="14"/><rect x="13.5" y="5" width="4" height="14"/></svg></button>
+    </div>
+    <p id="touch-hint">Arraste para olhar · toque para golpear · segure para cavar pela mira · mão para usar</p>
+    <div id="touch-edit-notice" role="status" aria-live="polite" hidden></div>
+    <div id="touch-edit-bar" hidden>
+        <button class="classic-btn touch-edit-btn" type="button" id="btn-touch-positions-reset">Restaurar</button>
+        <button class="classic-btn touch-edit-btn" type="button" id="btn-touch-positions-done">Pronto</button>
+    </div>
+</div>
+<script type="module" src="world-menu.js?v=7854564fc8"></script>
+</body>
+</html>

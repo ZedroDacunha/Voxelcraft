@@ -1,0 +1,1405 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voxelcraft — Primeiros 4 Exemplos de Texturas das Árvores</title>
+<style>
+  :root {
+    --bg: #171f18;
+    --card: #243025;
+    --card2: #1d271e;
+    --border: #556b56;
+    --text: #eef4ec;
+    --muted: #bfd0be;
+    --accent: #9fe092;
+    --accentBg: #345234;
+    --amber: #f2be6b;
+    --amberBg: #4c3718;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 20px 24px 34px;
+    font: 15px/1.48 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: radial-gradient(circle at 50% 0%, #243224 0%, var(--bg) 70%);
+    color: var(--text);
+  }
+  header, .toolbar, .ref-banner, .grid, footer {
+    max-width: 1220px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  header { margin-bottom: 14px; }
+  .kicker {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: rgba(159, 224, 146, 0.14);
+    color: var(--accent);
+    border: 1px solid rgba(159, 224, 146, 0.42);
+    margin-bottom: 6px;
+  }
+  h1 { margin: 0 0 5px; font-size: 25px; }
+  .lead { margin: 0; color: var(--muted); max-width: 1020px; font-size: 14.5px; }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    background: var(--card2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 14px;
+  }
+  .toolbar .group-label {
+    font-size: 12.5px;
+    color: var(--muted);
+    margin-right: 2px;
+    font-weight: 600;
+  }
+  button {
+    background: #2e3d2f;
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 7px 11px;
+    border-radius: 8px;
+    cursor: pointer;
+    font: 600 12.5px/1.2 inherit;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  button:hover { background: #3b4e3c; }
+  button.active {
+    background: var(--accentBg);
+    border-color: var(--accent);
+    color: #fff;
+    box-shadow: 0 0 0 1px rgba(159, 224, 146, 0.28);
+  }
+  button.compare-btn.active {
+    background: var(--amberBg);
+    border-color: var(--amber);
+    color: #fff8eb;
+    box-shadow: 0 0 0 1px rgba(242, 190, 107, 0.34);
+  }
+  .sep {
+    width: 1px;
+    height: 22px;
+    background: rgba(124, 148, 124, 0.38);
+    margin: 0 3px;
+  }
+
+  .ref-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: rgba(29, 39, 30, 0.86);
+    border: 1px dashed rgba(145, 172, 144, 0.45);
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin-bottom: 16px;
+  }
+  .ref-banner .ref-copy {
+    font-size: 13px;
+    color: var(--muted);
+    max-width: 720px;
+  }
+  .ref-banner .ref-copy strong { color: var(--text); }
+  .ref-tiles {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .ref-tile-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .ref-tile-item canvas {
+    width: 44px;
+    height: 44px;
+    image-rendering: pixelated;
+    border-radius: 6px;
+    border: 1px solid #596f59;
+    background: #141b15;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  @media (max-width: 860px) {
+    .grid { grid-template-columns: 1fr; }
+  }
+  .bark-preview .swatches { grid-template-columns: 1fr; }
+  .bark-preview .swatch:not(:first-child) { display: none; }
+  .bark-preview .swatch:first-child canvas { width: 128px; height: 128px; }
+  .bark-end-preview .swatch:first-child { display: none; }
+  .bark-end-preview .swatch:nth-child(2) { display: flex; }
+  .bark-end-preview .swatch:nth-child(2) canvas { width: 128px; height: 128px; }
+  .bark-review-preview .swatches { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bark-review-preview .swatch:first-child { display: flex; }
+  .bark-review-preview .swatch:first-child canvas,
+  .bark-review-preview .swatch:nth-child(2) canvas { width: 80px; height: 80px; }
+  @media (max-width: 450px) { .bark-review-preview .swatches { grid-template-columns: 1fr; } }
+  article {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  article.recommended {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px rgba(159, 224, 146, 0.28);
+  }
+  .viewer {
+    width: 100%;
+    aspect-ratio: 16 / 11;
+    position: relative;
+    cursor: grab;
+    touch-action: none;
+    background: #6fb4e8;
+  }
+  .viewer:active { cursor: grabbing; }
+  .viewer canvas {
+    display: block;
+    width: 100% !important;
+    height: 100% !important;
+  }
+  .badge-float {
+    position: absolute;
+    left: 10px;
+    top: 10px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #eef7ed;
+    background: rgba(20, 28, 21, 0.84);
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(159, 224, 146, 0.48);
+    pointer-events: none;
+  }
+  .compare-pill {
+    position: absolute;
+    right: 10px;
+    top: 10px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #fff6e4;
+    background: rgba(76, 55, 24, 0.92);
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--amber);
+    pointer-events: none;
+    display: none;
+  }
+  body.comparing .compare-pill { display: inline-block; }
+  .hint {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    font-size: 11px;
+    color: #e4efe3;
+    background: rgba(18, 25, 19, 0.72);
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(132, 158, 132, 0.42);
+    pointer-events: none;
+  }
+
+  .swatches {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    padding: 10px 14px;
+    background: rgba(22, 30, 23, 0.65);
+    border-top: 1px solid rgba(112, 138, 112, 0.32);
+    border-bottom: 1px solid rgba(112, 138, 112, 0.28);
+  }
+  .swatch {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .swatch canvas {
+    width: 56px;
+    height: 56px;
+    flex-shrink: 0;
+    image-rendering: pixelated;
+    border-radius: 6px;
+    border: 1px solid #5a705a;
+    background: #1a231b;
+  }
+  .swatch-meta {
+    font-size: 11.5px;
+    line-height: 1.3;
+    color: var(--muted);
+  }
+  .swatch-meta strong {
+    display: block;
+    color: var(--text);
+    font-size: 12px;
+  }
+
+  .info { padding: 12px 15px 15px; }
+  .info .tag {
+    display: inline-block;
+    font-size: 11px;
+    color: #deecdd;
+    background: #334534;
+    border: 1px solid #5c765d;
+    padding: 2px 8px;
+    border-radius: 999px;
+    margin-bottom: 6px;
+  }
+  .info h2 { margin: 0 0 4px; font-size: 17.5px; }
+  .info p { margin: 0; color: var(--muted); font-size: 13.5px; }
+
+  footer {
+    margin-top: 16px;
+    color: #a8baa7;
+    font-size: 13px;
+  }
+  code {
+    background: #233024;
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <span class="kicker">Arte do Mundo · Árvores 32×32 (Casca, Topo com Anéis &amp; Folhagem Cutout)</span>
+  <h1>Primeiros 4 Exemplos de Texturas das Árvores</h1>
+  <p class="lead">
+    Cada proposta redesenha os 3 blocos visuais da árvore em <strong>32×32 contínuo sem costura</strong>: <strong>casca lateral</strong> em placas verticais orgânicas, <strong>topo cortado</strong> com colar de casca + anéis arredondados de alburno/cerne, e <strong>folhas recortadas (<code>cutout</code> + variante <code>alt</code>)</strong> em tufos sombreados alinhados à nova grama de <code>world-ground-textures.js</code>.
+  </p>
+</header>
+
+<div class="toolbar">
+  <span class="group-label">Cena:</span>
+  <button id="scene-tree" class="active" type="button">🌳 Árvore no Gramado</button>
+  <button id="scene-blocks" type="button">🪵 Close-up nos Blocos</button>
+  <button id="scene-under" type="button">🌤️ Vista de Baixo da Copa</button>
+  <div class="sep"></div>
+  <span class="group-label">Luz:</span>
+  <button id="light-day" class="active" type="button">☀️ Meio-Dia</button>
+  <button id="light-sunset" type="button">🌅 Fim de Tarde</button>
+  <div class="sep"></div>
+  <button id="btn-tile2x2" type="button">Amostras 2D: 1×1 (32px)</button>
+  <button id="btn-spin" class="active" type="button">Giro: ON</button>
+  <button id="btn-compare" class="compare-btn" type="button">👁️ Alternar p/ Atual do Jogo: OFF</button>
+</div>
+
+<section class="ref-banner" aria-label="Referência da textura atual no jogo">
+  <div class="ref-copy">
+    <strong>Referência atual em <code>world-textures.js</code>:</strong> tronco equilibrado e folhagem oval, verde natural e arejada. Arraste qualquer cartão 3D abaixo para girar as 4 árvores sincronizadas (ou use a roda do mouse para aproximar).
+  </div>
+  <div class="ref-tiles">
+    <div class="ref-tile-item">
+      <canvas id="ref-wood" width="64" height="64"></canvas>
+      <span>Casca<br>atual</span>
+    </div>
+    <div class="ref-tile-item">
+      <canvas id="ref-end" width="64" height="64"></canvas>
+      <span>Topo<br>atual</span>
+    </div>
+    <div class="ref-tile-item">
+      <canvas id="ref-leaves" width="64" height="64"></canvas>
+      <span>Folhas<br>atuais</span>
+    </div>
+  </div>
+</section>
+
+<div class="grid" id="grid"></div>
+
+<footer>
+  Preview independente em <code>tools/arvore-texturas-exemplos.html</code> (<code>tools/proposta-texturas-arvore.js</code>) — o tronco equilibrado está implementado; as folhas foram refinadas posteriormente. As propostas originais permanecem disponíveis para comparação.
+</footer>
+
+<script>
+window.addEventListener('error', e => {
+  const p = document.createElement('pre');
+  p.style.cssText = 'color:#ff9b9b;position:fixed;bottom:0;left:0;right:0;background:#2a0808;padding:10px;z-index:99;margin:0;font-size:12px;white-space:pre-wrap';
+  p.textContent = e.message + '\n' + (e.filename || '') + ':' + (e.lineno || '');
+  document.body.appendChild(p);
+});
+</script>
+
+<script type="module">
+import * as THREE from '../vendor/three/three.module.js';
+import { soilPixel, grassTopPixel, grassSidePixel } from '../world-ground-textures.js';
+import { hash2 } from '../world-math.js';
+import { BALANCED_TREE_TEXTURES } from '../world-tree-textures.js';
+import { TREE_TEXTURE_EXAMPLES, createCurrentTreeTextures } from '../tools/proposta-texturas-arvore.js';
+
+const query = new URLSearchParams(location.search);
+const leafStage = query.get('folhas');
+const barkStage = query.get('tronco');
+const barkColorMode = barkStage === '2';
+const barkReviewMode = barkStage === '4';
+const barkEndMode = ['3', '4'].includes(barkStage);
+const barkDetailMode = ['1', '2', '3', '4'].includes(barkStage);
+const barkDetailModule = barkDetailMode ? await import('../tools/proposta-detalhes-tronco.js') : null;
+const barkColorModule = barkColorMode || barkEndMode ? await import('../tools/proposta-cores-tronco.js') : null;
+const barkEndModule = barkEndMode ? await import('../tools/proposta-topo-tronco.js') : null;
+const barkReviewModule = barkReviewMode ? await import('../tools/proposta-revisao-tronco.js') : null;
+const fallingLeafStage = query.get('folhas-caindo');
+const fallingLeafMode = ['1', '2', '3', '4', '5', '6', '7', '8'].includes(fallingLeafStage);
+const naturalRefinementMode = fallingLeafStage === '4';
+const fallingWindMode = fallingLeafStage === '6';
+const fallingSmoothLandingMode = fallingLeafStage === '8';
+const fallingLandingMode = ['7', '8'].includes(fallingLeafStage);
+const fallingEmissionMode = ['5', '6', '7', '8'].includes(fallingLeafStage);
+const fallingTextureMode = ['3', '4'].includes(fallingLeafStage);
+const fallingMotionMode = ['2', '3', '4', '5', '6', '7', '8'].includes(fallingLeafStage);
+const fallingLeafModule = fallingLeafMode ? await import('../tools/proposta-folhas-caindo.js') : null;
+const fallingMotionModule = fallingMotionMode ? await import('../tools/proposta-movimento-folhas.js') : null;
+const fallingTextureModule = fallingTextureMode ? await import('../tools/proposta-textura-folha-caindo.js') : null;
+const naturalRefinementModule = naturalRefinementMode || fallingEmissionMode ? await import('../tools/proposta-folha-natural.js') : null;
+const fallingEmissionModule = fallingEmissionMode ? await import('../tools/proposta-emissao-folhas.js') : null;
+const fallingWindModule = fallingWindMode ? await import('../tools/proposta-emissao-vento.js') : null;
+const fallingLandingModule = fallingLandingMode ? await import('../tools/proposta-pouso-folhas.js') : null;
+const fallingSmoothLandingModule = fallingSmoothLandingMode ? await import('../tools/proposta-pouso-suave.js') : null;
+const leafShapeMode = ['1', '2', '3', '4'].includes(leafStage);
+const leafColorMode = leafStage === '2';
+const leafOpeningMode = leafStage === '3';
+const leafReviewMode = leafStage === '4';
+const shapeExamples = leafShapeMode
+  ? (await import('../tools/proposta-formatos-folhas.js')).LEAF_SHAPE_EXAMPLES
+  : null;
+const colorExamples = leafColorMode || leafOpeningMode
+  ? (await import('../tools/proposta-cores-folhas.js')).LEAF_COLOR_EXAMPLES
+  : null;
+const openingExamples = leafOpeningMode || leafReviewMode
+  ? (await import('../tools/proposta-aberturas-folhas.js')).LEAF_OPENING_EXAMPLES
+  : null;
+// As prévias de formato e revisão conservam a folhagem anterior para comparação.
+const previousReference = leafStage === '1' || leafReviewMode;
+const currentTextures = barkReviewMode || barkStage === '1' ? barkDetailModule.createPreviousTrunkTextures()
+  : barkEndMode ? barkColorModule.BARK_COLOR_EXAMPLES[0]
+  : barkColorMode ? barkDetailModule.BARK_DETAIL_EXAMPLES[0]
+  : leafOpeningMode ? colorExamples[0] : leafColorMode ? shapeExamples[0]
+  : previousReference ? BALANCED_TREE_TEXTURES : createCurrentTreeTextures();
+const examples = barkReviewMode ? barkReviewModule.TREE_TRUNK_REVIEW
+  : barkEndMode ? barkEndModule.TRUNK_TOP_EXAMPLES
+  : barkColorMode ? barkColorModule.BARK_COLOR_EXAMPLES
+  : barkDetailMode ? barkDetailModule.BARK_DETAIL_EXAMPLES
+  : fallingEmissionMode
+  ? (fallingSmoothLandingMode ? [fallingSmoothLandingModule.LONG_LANDING] : fallingLandingMode ? fallingLandingModule.LANDING_STYLES : fallingWindMode ? fallingWindModule.WIND_LEAF_SCENARIOS : fallingEmissionModule.FALLING_LEAF_EMISSION_STYLES).map(style => ({ ...currentTextures, ...fallingMotionModule.FALLING_LEAF_MOTIONS[3], ...naturalRefinementModule.NATURAL_LEAF_REFINEMENTS[1], ...style, recommended: !!style.recommended }))
+  : naturalRefinementMode
+  ? naturalRefinementModule.NATURAL_LEAF_REFINEMENTS.map(texture => ({ ...currentTextures, ...fallingMotionModule.FALLING_LEAF_MOTIONS[3], ...texture, recommended: !!texture.recommended }))
+  : fallingTextureMode
+  ? fallingTextureModule.FALLING_LEAF_TEXTURE_EXAMPLES.map(texture => ({ ...currentTextures, ...fallingMotionModule.FALLING_LEAF_MOTIONS[3], ...texture, recommended: !!texture.recommended }))
+  : fallingMotionMode
+  ? fallingMotionModule.FALLING_LEAF_MOTIONS.map(motion => ({ ...currentTextures, ...fallingLeafModule.FALLING_LEAF_EXAMPLES[0], ...motion, recommended: !!motion.recommended }))
+  : fallingLeafMode ? fallingLeafModule.FALLING_LEAF_EXAMPLES.map(ex => ({ ...currentTextures, ...ex }))
+  : leafReviewMode
+  ? [
+      { ...openingExamples[2], badge: 'Implementada · Arejada', tag: 'Oval + verde natural + arejada', title: 'Folhas escolhidas', description: 'As escolhas das três etapas, agora aplicadas ao jogo.', recommended: true },
+      { ...currentTextures, badge: 'Referência · Anterior', tag: 'Antes da alteração', title: 'Folhas anteriores', description: 'A folhagem anterior, na mesma árvore e iluminação para comparação.' },
+    ]
+  : leafOpeningMode ? openingExamples : leafColorMode ? colorExamples : leafShapeMode ? shapeExamples : TREE_TEXTURE_EXAMPLES;
+
+if (barkDetailMode) {
+  document.body.classList.add('bark-preview');
+  document.title = 'Voxelcraft — Detalhes do tronco';
+  document.querySelector('.kicker').textContent = 'Árvores · Tronco · Parte 1 · Detalhes da casca';
+  document.querySelector('h1').textContent = 'Detalhes para a casca do tronco';
+  document.querySelector('.lead').innerHTML = 'Compare quatro maneiras de enriquecer a <strong>casca lateral atual</strong>, mantendo as cores gerais, o topo e a folhagem. Primeiro escolhemos os detalhes; cor e intensidade podem ser refinadas depois.';
+  document.querySelector('.ref-copy').innerHTML = '<strong>Referência: tronco anterior.</strong> Aproxime ou arraste as cenas para comparar. O botão de comparação alterna todas as propostas com a casca anterior no mesmo ângulo; a malha 2×2 mostra a repetição da textura.';
+  document.querySelector('footer').textContent = 'Estudos de casca em 32×32. A opção fibras delicadas foi aplicada ao jogo junto com o topo escolhido.';
+  document.querySelector('#ref-wood + span').innerHTML = 'Casca<br>anterior';
+  document.querySelector('#ref-end + span').innerHTML = 'Topo<br>anterior';
+  document.querySelector('#btn-compare').textContent = '👁️ Casca anterior: OFF';
+  document.querySelector('#btn-spin').classList.remove('active');
+  document.querySelector('#btn-spin').textContent = 'Giro: OFF';
+  const close = document.createElement('button');
+  close.id = 'scene-bark'; close.type = 'button'; close.textContent = '🔎 Tronco de perto';
+  close.classList.add('active');
+  document.querySelector('#scene-tree').classList.remove('active');
+  document.querySelector('#scene-under').after(close);
+  if (barkColorMode) {
+    document.title = 'Voxelcraft — Cores do tronco';
+    document.querySelector('.kicker').textContent = 'Árvores · Tronco · Parte 2 · Cor e contraste';
+    document.querySelector('h1').textContent = 'Cores para as fibras delicadas';
+    document.querySelector('.lead').innerHTML = 'As quatro opções mantêm a <strong>mesma casca com fibras delicadas escolhida</strong>. Compare apenas o tom e o contraste; o topo e as folhas permanecem iguais aos do jogo.';
+    document.querySelector('.ref-copy').innerHTML = '<strong>Referência: fibras delicadas com o castanho original.</strong> Compare as árvores no mesmo ângulo ou use a malha 2×2 para observar a repetição da textura.';
+    document.querySelector('#ref-wood + span').innerHTML = 'Fibras<br>originais';
+    document.querySelector('#btn-compare').textContent = '👁️ Fibras originais: OFF';
+    document.querySelector('footer').textContent = 'Estudo visual em 32×32; o castanho natural foi escolhido e aplicado ao jogo.';
+  }
+  if (barkEndMode) {
+    document.body.classList.add('bark-end-preview');
+    document.title = 'Voxelcraft — Topo do tronco';
+    document.querySelector('.kicker').textContent = 'Árvores · Tronco · Parte 3 · Topo e anéis';
+    document.querySelector('h1').textContent = 'Detalhes para o topo cortado';
+    document.querySelector('.lead').innerHTML = 'A casca mantém as <strong>fibras delicadas e o castanho natural</strong> escolhidos. Compare o topo anterior com três opções para os anéis e veios; as folhas permanecem iguais.';
+    document.querySelector('.ref-copy').innerHTML = '<strong>Referência: topo anterior e casca escolhida.</strong> O bloco cortado mostra os anéis de perto; alterne para a árvore inteira ou use o botão para comparar com o topo anterior.';
+    document.querySelector('#ref-wood + span').innerHTML = 'Casca<br>escolhida';
+    document.querySelector('#btn-compare').textContent = '👁️ Topo anterior: OFF';
+    document.querySelector('footer').textContent = 'Estudo visual em 32×32; a opção veios discretos foi aplicada ao jogo.';
+    close.textContent = '🔎 Corte de perto';
+  }
+  if (barkReviewMode) {
+    document.body.classList.add('bark-review-preview');
+    document.title = 'Voxelcraft — Revisão do tronco';
+    document.querySelector('.kicker').textContent = 'Árvores · Tronco · Revisão das escolhas';
+    document.querySelector('h1').textContent = 'O tronco implementado na árvore';
+    document.querySelector('.lead').innerHTML = 'Compare <strong>fibras delicadas, castanho natural e veios discretos</strong> implementados com o tronco anterior. A folhagem é a mesma nas duas cenas.';
+    document.querySelector('.ref-copy').innerHTML = '<strong>Referência: casca e topo anteriores.</strong> Use a árvore inteira para observar o conjunto ou o corte de perto para ver os veios. As cenas giram juntas; o botão alterna para o tronco anterior no mesmo ângulo.';
+    document.querySelector('#ref-wood + span').innerHTML = 'Casca<br>anterior';
+    document.querySelector('#btn-compare').textContent = '👁️ Tronco anterior: OFF';
+    document.querySelector('footer').textContent = 'As escolhas foram aplicadas ao jogo; esta prévia conserva a comparação com o tronco anterior.';
+    close.classList.remove('active');
+    document.querySelector('#scene-tree').classList.add('active');
+  }
+}
+
+if (fallingLeafMode) {
+  document.title = 'Voxelcraft — Folhas caindo: parte 1';
+  document.querySelector('.kicker').textContent = 'Folhas caindo · Parte 1 de 5 · Aparência';
+  document.querySelector('h1').textContent = 'Escolha o formato das folhas';
+  document.querySelector('.lead').innerHTML = 'Compare quatro folhinhas em pixel art com as cores da árvore. As folhas estão <strong>paradas apenas para mostrar a aparência e a escala</strong>: movimento, quantidade, vento e contato com o chão serão trabalhados depois.';
+  document.querySelector('.ref-copy').innerHTML = '<strong>Árvore atual do jogo.</strong> Arraste para girar todas juntas e use a roda para aproximar. As folhas em posições fixas ilustram a escala; não representam a frequência definitiva do efeito.';
+  document.querySelector('footer').textContent = 'Estudo visual isolado: estas folhinhas ainda não foram adicionadas ao jogo.';
+  for (const id of ['scene-blocks', 'btn-tile2x2', 'btn-compare']) document.getElementById(id).hidden = true;
+  const close = document.createElement('button');
+  close.id = 'scene-close'; close.type = 'button'; close.textContent = '🔎 Copa de perto';
+  document.querySelector('#scene-under').after(close);
+  const size = document.createElement('button');
+  size.id = 'leaf-size'; size.type = 'button'; size.textContent = fallingMotionMode ? 'Tamanho: 0,25 bloco' : 'Tamanho: 0,38 bloco';
+  document.querySelector('#btn-spin').before(size);
+  document.querySelector('#btn-spin').classList.remove('active');
+  document.querySelector('#btn-spin').textContent = 'Giro: OFF';
+  if (fallingMotionMode) {
+    document.title = 'Voxelcraft — Folhas caindo: parte 2';
+    document.querySelector('.kicker').textContent = 'Folhas caindo · Parte 2 de 5 · Movimento';
+    document.querySelector('h1').textContent = 'Escolha o movimento das folhas';
+    document.querySelector('.lead').innerHTML = 'Compare quatro movimentos para a <strong>folha oval menor</strong>. As folhas seguem trajetórias de demonstração em ciclo; a quantidade, a emissão, o vento do jogo e a reação ao chão serão definidos depois.';
+    document.querySelector('.ref-copy').innerHTML = '<strong>Prévia ilustrativa:</strong> as quatro cenas usam as mesmas folhas e uma distribuição semelhante para facilitar a comparação. Arraste para girar, use a roda para aproximar e pause quando quiser observar um detalhe.';
+    document.querySelector('footer').textContent = 'Estudo isolado de movimento; não há colisão nem folhas caindo no jogo ainda.';
+    close.textContent = '🔎 Queda de perto';
+    close.classList.add('active');
+    document.querySelector('#scene-tree').classList.remove('active');
+    const pause = document.createElement('button');
+    pause.id = 'leaf-pause'; pause.type = 'button'; pause.textContent = '⏸️ Pausar folhas';
+    document.querySelector('#leaf-size').before(pause);
+    if (fallingEmissionMode) {
+      document.title = 'Voxelcraft — Emissão de folhinhas';
+      document.querySelector('.kicker').textContent = 'Folhas caindo · Parte 3 de 5 · Emissão';
+      document.querySelector('h1').textContent = 'Onde e com que frequência as folhas aparecem';
+      document.querySelector('.lead').innerHTML = 'As quatro cenas usam a <strong>folha oval pequena com nervura suave</strong> e o movimento de giro escolhido. Compare a frequência e a distribuição sob a copa; o pouso e o vento do jogo serão estudados depois.';
+      document.querySelector('.ref-copy').innerHTML = '<strong>Prévia de uma árvore:</strong> as folhas nascem em pontos variados abaixo dos blocos da copa e desaparecem antes do chão. Frequências são médias ilustrativas por árvore, não a quantidade definitiva para uma floresta.';
+      document.querySelector('footer').textContent = 'Estudo isolado de emissão: não há partículas novas no jogo nem simulação de pouso ainda.';
+      if (fallingLandingMode) {
+        document.title = 'Voxelcraft — Pouso das folhinhas';
+        document.querySelector('.kicker').textContent = 'Folhas caindo · Parte 4 de 5 · Pouso e desaparecimento';
+        document.querySelector('h1').textContent = 'Como as folhas pousam e desaparecem';
+        document.querySelector('.lead').innerHTML = 'A mesma <strong>folha oval com nervura suave e giro e planeio</strong> em três opções de pouso. Compare quanto tempo ela permanece sobre a grama antes de desaparecer.';
+        document.querySelector('.ref-copy').innerHTML = '<strong>Prévia em uma ilha plana:</strong> as três cenas usam a mesma sequência e simulam vento leve (em média, uma folha a cada 1,6 segundo). Nesta demonstração as folhas pousam sobre a grama; a colisão com terrenos variados será implementada depois.';
+        document.querySelector('footer').textContent = 'Estudo isolado: o pouso em outros blocos e o efeito no jogo ainda não foram implementados.';
+        close.textContent = '🔎 Queda e pouso';
+        if (fallingSmoothLandingMode) {
+          document.title = 'Voxelcraft — Pouso demorado refinado';
+          document.querySelector('.kicker').textContent = 'Folhas caindo · Parte 4 de 5 · Refinamento do pouso';
+          document.querySelector('h1').textContent = 'Um pouso mais natural';
+          document.querySelector('.lead').innerHTML = 'Mantivemos o <strong>pouso demorado</strong> que você escolheu. Agora a mesma folha se inclina gradualmente até se deitar sobre a grama, sem trocar de desenho no contato.';
+          document.querySelector('.ref-copy').innerHTML = '<strong>Prévia em uma ilha plana:</strong> vento leve simulado, uma folha a cada 1,6 segundo em média. A folha permanece 3 segundos no chão e depois desaparece. Pause ou aproxime para observar a transição.';
+          document.querySelector('footer').textContent = 'Estudo isolado: a colisão em terrenos variados e a integração ao jogo ainda serão trabalhadas.';
+        }
+      }
+      if (fallingWindMode) {
+        document.body.classList.add('wind-preview');
+        document.title = 'Voxelcraft — Folhas e vento';
+        document.querySelector('.kicker').textContent = 'Folhas caindo · Parte 3 de 5 · Vento e emissão';
+        document.querySelector('h1').textContent = 'Folhas em diferentes condições de vento';
+        document.querySelector('.lead').innerHTML = 'Em <strong>calmaria</strong>, a queda é discreta. Com vento, a frequência cresce suavemente da equilibrada até a frequente; as três cenas mostram intensidades fixas para comparação.';
+        document.querySelector('.ref-copy').innerHTML = '<strong>Prévia de uma árvore:</strong> as folhas nascem sob a copa e desaparecem antes do chão. Os intervalos são médias ilustrativas; o vento é simulado somente para comparar a frequência. Integração com o vento real e pouso virão depois.';
+        document.querySelector('footer').textContent = 'Prévia isolada: a intensidade não muda sozinha e as folhas ainda não pousam nem fazem parte do jogo.';
+      }
+    }
+    if (fallingTextureMode) {
+      document.title = 'Voxelcraft — Textura das folhinhas';
+      document.querySelector('.kicker').textContent = 'Folhas caindo · Refinamento da textura';
+      document.querySelector('h1').textContent = 'Detalhes para a folha oval';
+      document.querySelector('.lead').innerHTML = 'A mesma <strong>folha oval menor</strong> e o movimento <strong>giro e planeio</strong> em todas as opções. Compare cores e detalhes no interior da folha; o contorno e o tamanho permanecem iguais.';
+      document.querySelector('.ref-copy').innerHTML = '<strong>Prévia ilustrativa:</strong> amplie a folha no cartão e observe-a em movimento. Pause para comparar os detalhes ou alterne para a textura oval anterior. A frequência e o contato com o chão ficam para depois.';
+      document.querySelector('footer').textContent = 'Estudo visual isolado: estas texturas ainda não foram adicionadas ao jogo.';
+      const compare = document.querySelector('#btn-compare');
+      compare.hidden = false;
+      compare.textContent = '👁️ Textura anterior: OFF';
+      if (naturalRefinementMode) {
+        document.title = 'Voxelcraft — Refinamentos da folha natural';
+        document.querySelector('.kicker').textContent = 'Folhas caindo · Ajustes da textura natural';
+        document.querySelector('h1').textContent = 'Refinamentos da folha natural';
+        document.querySelector('.lead').innerHTML = 'Quatro ajustes sutis da <strong>natural delicada</strong> escolhida, com o mesmo contorno oval, tamanho menor e movimento de giro e planeio. Compare nervura, luz e sombra.';
+        document.querySelector('.ref-copy').innerHTML = '<strong>Comparação com a natural anterior:</strong> pause para ver a folha ampliada ou observe o efeito em movimento. O botão mostra a textura natural que você escolheu, no mesmo lugar e ângulo.';
+        compare.textContent = '👁️ Natural anterior: OFF';
+      }
+    }
+  }
+}
+
+if (leafShapeMode) {
+  document.querySelector('.ref-copy').innerHTML = '<strong>Referência: folhagem anterior à mudança.</strong> Arraste uma árvore para girar todas juntas; use a roda do mouse para aproximar. O botão de comparação mostra a referência no mesmo ângulo.';
+  if (previousReference) {
+    document.querySelector('#ref-leaves + span').innerHTML = 'Folhas<br>anteriores';
+    document.querySelector('#btn-compare').textContent = '👁️ Comparar com folhas anteriores: OFF';
+  }
+  if (leafReviewMode) {
+    document.title = 'Voxelcraft — Parte 4: revisão das folhas';
+    document.querySelector('.kicker').textContent = 'Árvores · Parte 4 de 5 · Revisão na árvore';
+    document.querySelector('h1').textContent = 'Revisão das folhas escolhidas';
+    document.querySelector('.lead').innerHTML = 'Compare as folhas implementadas <strong>oval + verde natural + arejada</strong> com as anteriores. As árvores giram juntas: veja de perto, de longe e por baixo. Esta é uma prévia ilustrativa, não uma captura do jogo; a iluminação pode variar no mundo.';
+    document.querySelector('.ref-copy').innerHTML = '<strong>Referência: folhas anteriores.</strong> Arraste para girar as duas árvores e use a roda para aproximar. O botão de comparação mostra a textura anterior também na versão implementada, no mesmo ângulo.';
+    document.querySelector('footer').textContent = 'O conjunto escolhido foi implementado no jogo; esta página conserva a comparação com a versão anterior.';
+    const close = document.createElement('button');
+    close.id = 'scene-close'; close.type = 'button'; close.textContent = '🔎 Copa de perto';
+    const far = document.createElement('button');
+    far.id = 'scene-far'; far.type = 'button'; far.textContent = '🏞️ À distância';
+    document.querySelector('#scene-under').after(close, far);
+    document.querySelector('#btn-spin').classList.remove('active');
+    document.querySelector('#btn-spin').textContent = 'Giro: OFF';
+  } else if (leafOpeningMode) {
+    document.title = 'Voxelcraft — Parte 3: aberturas das folhas';
+    document.querySelector('.kicker').textContent = 'Árvores · Parte 3 de 5 · Aberturas na folhagem';
+    document.querySelector('h1').textContent = 'Aberturas para as folhas escolhidas';
+    document.querySelector('.lead').innerHTML = 'O <strong>formato oval e o verde natural escolhidos</strong> permanecem iguais. Compare apenas os recortes transparentes: a sobreposição de blocos afeta quanto do céu e do tronco aparece na copa.';
+    document.querySelector('.ref-copy').innerHTML = '<strong>Referência: folhas ovais com o verde natural escolhido.</strong> Arraste uma árvore para girar todas juntas; use a roda para aproximar. O botão de comparação mostra os recortes da parte 2 no mesmo ângulo.';
+    document.querySelector('#ref-leaves + span').innerHTML = 'Folhas<br>escolhidas';
+    document.querySelector('#btn-compare').textContent = '👁️ Comparar com parte 2: OFF';
+    document.querySelector('footer').textContent = 'Estudos de recorte em 32×32; a opção arejada escolhida foi aplicada ao jogo.';
+  } else if (leafColorMode) {
+    document.title = 'Voxelcraft — Parte 2: cores das folhas';
+    document.querySelector('.kicker').textContent = 'Árvores · Parte 2 de 5 · Cor e profundidade';
+    document.querySelector('h1').textContent = 'Cores para as folhas ovais escolhidas';
+    document.querySelector('.lead').innerHTML = 'As quatro propostas mantêm o <strong>formato 1 escolhido</strong>, a distribuição e os mesmos recortes. Compare apenas as cores e o contraste entre sombras e luzes; as aberturas serão estudadas na parte 3. O tronco permanece igual.';
+    document.querySelector('.ref-copy').innerHTML = '<strong>Referência: formato 1 escolhido, com as cores da parte 1.</strong> Arraste uma árvore para girar todas juntas; use a roda para aproximar. O botão de comparação mostra essa referência no mesmo ângulo.';
+    document.querySelector('#ref-leaves + span').innerHTML = 'Folhas<br>escolhidas';
+    document.querySelector('#btn-compare').textContent = '👁️ Comparar com formato 1: OFF';
+    document.querySelector('footer').textContent = 'Estudos de cor em 32×32; o verde natural escolhido foi aplicado ao jogo junto com o formato oval e os recortes arejados.';
+  } else {
+    document.title = 'Voxelcraft — Parte 1: formatos das folhas';
+    document.querySelector('.kicker').textContent = 'Árvores · Parte 1 de 5 · Formato dos tufos';
+    document.querySelector('h1').textContent = 'Quatro formatos para as folhas';
+    document.querySelector('.lead').innerHTML = 'Compare apenas o <strong>formato dos tufos</strong>. As quatro propostas usam a mesma paleta, a mesma distribuição e os recortes da folhagem anterior. O tronco aprovado permanece igual.';
+    document.querySelector('footer').textContent = 'Estudos de formato em 32×32; a opção oval escolhida foi aplicada ao jogo com o verde natural e recortes arejados.';
+  }
+}
+
+// Desenha um tile 32×32 (ou malha 2×2 = 64×64) em um canvas 2D
+function paintSwatchCanvas(canvas, sampleFn, { tiled = false, skyBg = null } = {}) {
+  const size = tiled ? 64 : 32;
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const alt = ((x >> 5) + (y >> 5)) & 1;
+      const c = sampleFn(x % 32, y % 32, alt);
+      const a = c.length >= 4 ? c[3] : 255;
+      const i = (y * size + x) * 4;
+      if (a === 0 && skyBg) {
+        img.data[i] = skyBg[0];
+        img.data[i + 1] = skyBg[1];
+        img.data[i + 2] = skyBg[2];
+        img.data[i + 3] = 255;
+      } else {
+        img.data[i] = c[0];
+        img.data[i + 1] = c[1];
+        img.data[i + 2] = c[2];
+        img.data[i + 3] = a;
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+paintSwatchCanvas(document.getElementById('ref-wood'), (x, y) => currentTextures.wood(x, y), { tiled: false });
+paintSwatchCanvas(document.getElementById('ref-end'), (x, y) => currentTextures.woodEnd(x, y), { tiled: false });
+paintSwatchCanvas(document.getElementById('ref-leaves'), (x, y, alt) => currentTextures.leaves(x, y, alt), {
+  tiled: false,
+  skyBg: [118, 178, 234],
+});
+
+// Mini-atlas por variante (10 slots com borda extrudada de 2 px para zero sangramento UV)
+const SLOT = {
+  GRASS_TOP: 0,
+  GRASS_TOP_ALT: 1,
+  GRASS_SIDE: 2,
+  GRASS_SIDE_ALT: 3,
+  DIRT: 4,
+  DIRT_ALT: 5,
+  WOOD: 6,
+  WOOD_END: 7,
+  LEAVES: 8,
+  LEAVES_ALT: 9,
+};
+const CELL_STRIDE = 40; // 32px + 4px gutter em cada eixo
+const ATLAS_COLS = 4;
+const ATLAS_ROWS = 3;
+const ATLAS_W = ATLAS_COLS * CELL_STRIDE;
+const ATLAS_H = ATLAS_ROWS * CELL_STRIDE;
+const PAD = 4;
+
+function slotUV(slot) {
+  const col = slot % ATLAS_COLS;
+  const row = Math.floor(slot / ATLAS_COLS);
+  const x0 = col * CELL_STRIDE + PAD;
+  const y0 = row * CELL_STRIDE + PAD;
+  return {
+    u0: x0 / ATLAS_W,
+    u1: (x0 + 32) / ATLAS_W,
+    v0: 1 - (y0 + 32) / ATLAS_H,
+    v1: 1 - y0 / ATLAS_H,
+  };
+}
+
+function buildMiniAtlas(variant) {
+  const canvas = document.createElement('canvas');
+  canvas.width = ATLAS_W;
+  canvas.height = ATLAS_H;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(ATLAS_W, ATLAS_H);
+
+  const slotSampler = (slot, x, y) => {
+    switch (slot) {
+      case SLOT.GRASS_TOP: return grassTopPixel(x, y, 0);
+      case SLOT.GRASS_TOP_ALT: return grassTopPixel(x, y, 1);
+      case SLOT.GRASS_SIDE: return grassSidePixel(x, y, 0);
+      case SLOT.GRASS_SIDE_ALT: return grassSidePixel(x, y, 1);
+      case SLOT.DIRT: return soilPixel(x, y, 0);
+      case SLOT.DIRT_ALT: return soilPixel(x, y, 1);
+      case SLOT.WOOD: return variant.wood(x, y);
+      case SLOT.WOOD_END: return variant.woodEnd(x, y);
+      case SLOT.LEAVES: return variant.leaves(x, y, 0);
+      case SLOT.LEAVES_ALT: return variant.leaves(x, y, 1);
+      default: return [255, 0, 255, 255];
+    }
+  };
+
+  for (let slot = 0; slot <= SLOT.LEAVES_ALT; slot++) {
+    const col = slot % ATLAS_COLS;
+    const row = Math.floor(slot / ATLAS_COLS);
+    const ox = col * CELL_STRIDE + PAD;
+    const oy = row * CELL_STRIDE + PAD;
+    for (let dy = -PAD; dy < 32 + PAD; dy++) {
+      const sy = Math.max(0, Math.min(31, dy));
+      for (let dx = -PAD; dx < 32 + PAD; dx++) {
+        const sx = Math.max(0, Math.min(31, dx));
+        const c = slotSampler(slot, sx, sy);
+        const idx = ((oy + dy) * ATLAS_W + (ox + dx)) * 4;
+        img.data[idx] = c[0];
+        img.data[idx + 1] = c[1];
+        img.data[idx + 2] = c[2];
+        img.data[idx + 3] = c.length >= 4 ? c[3] : 255;
+      }
+    }
+  }
+
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+// Mesma tabela de faces e oclusão de ambiente do Voxelcraft (`game.js` / `menu-panorama.js`)
+const FACES = [
+  {
+    dir: [0, 1, 0], kind: 'top', shade: 1.00,
+    corners: [
+      { pos: [0, 1, 1], uv: [0, 0] },
+      { pos: [1, 1, 1], uv: [1, 0] },
+      { pos: [0, 1, 0], uv: [0, 1] },
+      { pos: [1, 1, 0], uv: [1, 1] },
+    ],
+  },
+  {
+    dir: [0, -1, 0], kind: 'bottom', shade: 0.56,
+    corners: [
+      { pos: [0, 0, 0], uv: [0, 0] },
+      { pos: [1, 0, 0], uv: [1, 0] },
+      { pos: [0, 0, 1], uv: [0, 1] },
+      { pos: [1, 0, 1], uv: [1, 1] },
+    ],
+  },
+  {
+    dir: [0, 0, 1], kind: 'sideZ', shade: 0.88,
+    corners: [
+      { pos: [0, 0, 1], uv: [0, 0] },
+      { pos: [1, 0, 1], uv: [1, 0] },
+      { pos: [0, 1, 1], uv: [0, 1] },
+      { pos: [1, 1, 1], uv: [1, 1] },
+    ],
+  },
+  {
+    dir: [0, 0, -1], kind: 'sideZ', shade: 0.80,
+    corners: [
+      { pos: [1, 0, 0], uv: [0, 0] },
+      { pos: [0, 0, 0], uv: [1, 0] },
+      { pos: [1, 1, 0], uv: [0, 1] },
+      { pos: [0, 1, 0], uv: [1, 1] },
+    ],
+  },
+  {
+    dir: [1, 0, 0], kind: 'sideX', shade: 0.92,
+    corners: [
+      { pos: [1, 0, 1], uv: [0, 0] },
+      { pos: [1, 0, 0], uv: [1, 0] },
+      { pos: [1, 1, 1], uv: [0, 1] },
+      { pos: [1, 1, 0], uv: [1, 1] },
+    ],
+  },
+  {
+    dir: [-1, 0, 0], kind: 'sideX', shade: 0.76,
+    corners: [
+      { pos: [0, 0, 0], uv: [0, 0] },
+      { pos: [0, 0, 1], uv: [1, 0] },
+      { pos: [0, 1, 0], uv: [0, 1] },
+      { pos: [0, 1, 1], uv: [1, 1] },
+    ],
+  },
+];
+
+function buildVoxelDataset(mode) {
+  const map = new Map();
+  const put = (x, y, z, kind) => map.set(`${x},${y},${z}`, kind);
+
+  if (mode === 'blocks') {
+    // Pedestal compacto 4×4 de grama + terra
+    for (let x = -2; x <= 1; x++) {
+      for (let z = -2; z <= 1; z++) {
+        put(x, 0, z, 'grass');
+      }
+    }
+    // Tronco empilhado (2 blocos de altura -> prova zero costura vertical!)
+    put(-1, 1, -1, 'log');
+    put(-1, 2, -1, 'log');
+    // Tora deitada com o corte (WOOD_END) virado para frente (+Z/-Z)
+    put(-1, 1, 1, 'logZ');
+    // Aglomerado de folhas (LEAVES + LEAVES_ALT)
+    put(1, 1, -1, 'leaves');
+    put(1, 2, -1, 'leaves');
+    put(0, 1, -1, 'leaves');
+    put(1, 1, 0, 'leaves');
+    return map;
+  }
+
+  if (mode === 'end') {
+    for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) {
+      put(x, -1, z, 'dirt'); put(x, 0, z, 'grass');
+    }
+    put(0, 1, 0, 'log');
+    return map;
+  }
+
+  // Ilha 5×5 com grama e terra aprovadas (`world-ground-textures.js`)
+  for (let x = -2; x <= 2; x++) {
+    for (let z = -2; z <= 2; z++) {
+      if (Math.abs(x) === 2 && Math.abs(z) === 2 && mode === 'under' && !fallingLandingMode) continue;
+      put(x, -1, z, 'dirt');
+      put(x, 0, z, 'grass');
+    }
+  }
+  // Árvore idêntica ao gerador real (`world-terrain.js`, altura = 5)
+  const treeHeight = 5;
+  for (let k = 1; k <= treeHeight; k++) put(0, k, 0, 'log');
+  for (let dy = treeHeight - 2; dy <= treeHeight + 1; dy++) {
+    const radius = dy >= treeHeight ? 1 : 2;
+    for (let dx = -radius; dx <= radius; dx++) {
+      for (let dz = -radius; dz <= radius; dz++) {
+        if (Math.abs(dx) === 2 && Math.abs(dz) === 2) continue;
+        if (dy === treeHeight + 1 && Math.abs(dx) + Math.abs(dz) > 1) continue;
+        if (dx === 0 && dz === 0 && dy <= treeHeight) continue;
+        put(dx, dy, dz, 'leaves');
+      }
+    }
+  }
+  // Toco recém-cortado no canto frontal da ilha para exibir `WOOD_END` junto à árvore!
+  if (mode === 'tree' && !fallingLandingMode && (!barkDetailMode || barkEndMode)) {
+    put(2, 1, 2, 'log');
+  }
+  return map;
+}
+
+function buildVoxelMeshes(voxels, opaqueMat, cutoutMat) {
+  const at = (x, y, z) => voxels.get(`${x},${y},${z}`) ?? null;
+  const isCutout = k => k === 'leaves';
+  const aoWeight = k => (!k ? 0 : isCutout(k) ? 0.35 : 1.0);
+
+  const cornerAO = (x, y, z, face, corner) => {
+    let axisA, axisB;
+    if (face.dir[0] !== 0) { axisA = 1; axisB = 2; }
+    else if (face.dir[1] !== 0) { axisA = 0; axisB = 2; }
+    else { axisA = 0; axisB = 1; }
+    const signA = corner.pos[axisA] === 0 ? -1 : 1;
+    const signB = corner.pos[axisB] === 0 ? -1 : 1;
+    const base = [x + face.dir[0], y + face.dir[1], z + face.dir[2]];
+    const side1 = [...base]; side1[axisA] += signA;
+    const side2 = [...base]; side2[axisB] += signB;
+    const diag = [...base]; diag[axisA] += signA; diag[axisB] += signB;
+    const s1 = aoWeight(at(...side1));
+    const s2 = aoWeight(at(...side2));
+    const dg = aoWeight(at(...diag));
+    const occ = (s1 >= 1 && s2 >= 1) ? 3 : Math.min(3, s1 + s2 + dg);
+    return 1 - occ * 0.13;
+  };
+
+  const pickSlot = (kind, faceKind, alt) => {
+    if (kind === 'grass') {
+      if (faceKind === 'top') return alt ? SLOT.GRASS_TOP_ALT : SLOT.GRASS_TOP;
+      if (faceKind === 'bottom') return alt ? SLOT.DIRT_ALT : SLOT.DIRT;
+      return alt ? SLOT.GRASS_SIDE_ALT : SLOT.GRASS_SIDE;
+    }
+    if (kind === 'dirt') return alt ? SLOT.DIRT_ALT : SLOT.DIRT;
+    if (kind === 'log') {
+      return (faceKind === 'top' || faceKind === 'bottom') ? SLOT.WOOD_END : SLOT.WOOD;
+    }
+    if (kind === 'logZ') {
+      return faceKind === 'sideZ' ? SLOT.WOOD_END : SLOT.WOOD;
+    }
+    return alt ? SLOT.LEAVES_ALT : SLOT.LEAVES;
+  };
+
+  const makeBuf = () => ({ pos: [], norm: [], uv: [], col: [], idx: [] });
+  const opaque = makeBuf();
+  const cutout = makeBuf();
+
+  for (const [key, kind] of voxels) {
+    const [x, y, z] = key.split(',').map(Number);
+    // Na revisão, usa a mesma regra de variantes do mesher, em coordenadas
+    // exemplares de mundo. As demais prévias conservam a malha alternada.
+    const worldY = y + 64;
+    const alt = leafReviewMode || fallingLeafMode
+      ? Number(hash2(x + 32 + worldY * 13, z + 32 - worldY * 7, 404) <= 0.16)
+      : (x + y + z) & 1;
+    const curCut = isCutout(kind);
+    const dst = curCut ? cutout : opaque;
+
+    for (const f of FACES) {
+      const nx = x + f.dir[0], ny = y + f.dir[1], nz = z + f.dir[2];
+      const nKind = at(nx, ny, nz);
+      if (nKind) {
+        const nCut = isCutout(nKind);
+        if (!nCut) continue; // vizinho opaco esconde a face
+        // Regra exata do Voxelcraft (`game.js:992`): tronco continua visível sob folhas,
+        // e pares de folhas mantêm uma face interna (`dir > 0`) para dar profundidade à copa!
+        if (curCut && !(f.dir[0] > 0 || f.dir[1] > 0 || f.dir[2] > 0)) continue;
+      }
+
+      const slot = pickSlot(kind, f.kind, alt);
+      const { u0, u1, v0, v1 } = slotUV(slot);
+      const baseV = dst.pos.length / 3;
+
+      for (const c of f.corners) {
+        dst.pos.push(x + c.pos[0] - 0.5, y + c.pos[1], z + c.pos[2] - 0.5);
+        dst.norm.push(...f.dir);
+        // Rotaciona UV da tora deitada nas faces superiores/laterais para as fibras acompanharem o eixo Z
+        if (kind === 'logZ' && f.kind === 'top') {
+          dst.uv.push(c.uv[1] ? u1 : u0, c.uv[0] ? v1 : v0);
+        } else {
+          dst.uv.push(c.uv[0] ? u1 : u0, c.uv[1] ? v1 : v0);
+        }
+        const light = f.shade * cornerAO(x, y, z, f, c);
+        dst.col.push(light, light, light);
+      }
+      dst.idx.push(baseV, baseV + 1, baseV + 2, baseV + 2, baseV + 1, baseV + 3);
+    }
+  }
+
+  const toMesh = (buf, mat) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(buf.norm, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(buf.uv, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.col, 3));
+    geo.setIndex(buf.idx);
+    return new THREE.Mesh(geo, mat);
+  };
+
+  const group = new THREE.Group();
+  group.add(toMesh(opaque, opaqueMat));
+  group.add(toMesh(cutout, cutoutMat));
+  return group;
+}
+
+const SCENE_PRESETS = {
+  tree:   { target: [0, 2.75, 0], yaw: 0.68, pitch: 0.22, dist: 12.4 },
+  review: { target: [0, 2.75, 0], yaw: 0.68, pitch: 0.22, dist: 14.0 },
+  motion: { target: [0, 2.25, 0.5], yaw: 0.68, pitch: 0.10, dist: 7.8 },
+  bark:   { target: [0, 2.1, 0], yaw: 0.68, pitch: 0.08, dist: 5.9 },
+  end:    { target: [0, 1.6, 0], yaw: 0.68, pitch: 0.72, dist: 4.1 },
+  landing: { target: [0, 1.75, 0], yaw: 0.68, pitch: 0.38, dist: 8.4 },
+  blocks: { target: [-0.15, 1.25, -0.15], yaw: 0.66, pitch: 0.34, dist: 5.6 },
+  under:  { target: [0, 3.45, 0], yaw: 0.55, pitch: -0.50, dist: 4.3 },
+  close:  { target: [0, 4.05, 0], yaw: 0.68, pitch: 0.12, dist: 7.0 },
+  far:    { target: [0, 2.75, 0], yaw: 0.68, pitch: 0.22, dist: 18.0 },
+};
+
+const LIGHT_PRESETS = {
+  day: {
+    sky: 0x7ec0ee,
+    hemiSky: 0xdff2ff,
+    hemiGround: 0x5c7244,
+    hemiInt: 0.92,
+    sunColor: 0xfff7e2,
+    sunInt: 1.05,
+    sunPos: [8, 14, 9],
+    swatchSky: [118, 178, 234],
+  },
+  sunset: {
+    sky: 0xd98a5c,
+    hemiSky: 0xffcda2,
+    hemiGround: 0x4b4234,
+    hemiInt: 0.78,
+    sunColor: 0xffae62,
+    sunInt: 1.22,
+    sunPos: [12, 6, 7],
+    swatchSky: [217, 138, 92],
+  },
+};
+
+let currentSceneMode = barkEndMode && !barkReviewMode ? 'end' : 'tree';
+let currentLightMode = 'day';
+let autoSpin = !(leafReviewMode || fallingLeafMode || barkDetailMode);
+let compareCurrent = false;
+let tiledSwatches = false;
+let leafSize = fallingMotionMode ? 0.25 : 0.38;
+let leafMotionRunning = true;
+let leafMotionTime = fallingEmissionMode ? 12 : 0;
+
+const initialPreset = barkReviewMode ? SCENE_PRESETS.review : barkEndMode ? SCENE_PRESETS.end : barkDetailMode ? SCENE_PRESETS.bark : fallingLandingMode ? SCENE_PRESETS.landing : fallingMotionMode ? SCENE_PRESETS.motion : leafReviewMode || fallingLeafMode ? SCENE_PRESETS.review : SCENE_PRESETS.tree;
+const camState = { ...initialPreset, target: [...initialPreset.target] };
+const cards = [];
+const gridEl = document.getElementById('grid');
+
+function paintFallingLeaf(canvas, example) {
+  canvas.width = 12;
+  canvas.height = 12;
+  const ctx = canvas.getContext('2d');
+  const image = ctx.createImageData(12, 12);
+  for (let y = 0; y < 12; y++) for (let x = 0; x < 12; x++) {
+    image.data.set(fallingLeafModule.fallingLeafPixel(example, x, y), (y * 12 + x) * 4);
+  }
+  ctx.putImageData(image, 0, 0);
+}
+
+for (const ex of examples) {
+  const article = document.createElement('article');
+  if (ex.recommended) article.classList.add('recommended');
+  article.innerHTML = `
+    <div class="viewer">
+      <span class="badge-float">${ex.badge}</span>
+      <span class="compare-pill">Mostrando: Atual do Jogo</span>
+      <span class="hint">Arraste p/ girar · Scroll p/ zoom</span>
+    </div>
+    <div class="swatches">
+      <div class="swatch">
+        <canvas class="sw-wood" width="32" height="32"></canvas>
+        <div class="swatch-meta"><strong>Casca</strong><code>WOOD</code> 32×32</div>
+      </div>
+      <div class="swatch">
+        <canvas class="sw-end" width="32" height="32"></canvas>
+        <div class="swatch-meta"><strong>Topo / Anéis</strong><code>WOOD_END</code></div>
+      </div>
+      <div class="swatch">
+        <canvas class="sw-leaves" width="32" height="32"></canvas>
+        <div class="swatch-meta"><strong>Folhas</strong><code>LEAVES</code> cutout</div>
+      </div>
+    </div>
+    <div class="info">
+      <span class="tag">${ex.tag}</span>
+      <h2>${ex.title}</h2>
+      <p>${ex.description}</p>
+    </div>
+  `;
+  gridEl.appendChild(article);
+  if (fallingLeafMode) {
+    const swatches = article.querySelector('.swatches');
+    swatches.style.gridTemplateColumns = '1fr';
+    const swatchSize = fallingTextureMode ? 112 : 80;
+    swatches.innerHTML = `<div class="swatch"><canvas class="sw-drop" width="12" height="12" style="width:${swatchSize}px;height:${swatchSize}px;background:#708eaf"></canvas><div class="swatch-meta"><strong>Folha ampliada</strong>Pixel art 12×12<br>Fundo azul mostra a transparência</div></div>`;
+    paintFallingLeaf(article.querySelector('.sw-drop'), ex);
+  }
+  if (barkDetailMode) article.querySelector('.sw-wood + .swatch-meta').innerHTML = '<strong>Casca ampliada</strong>Pixel art 32×32<br>Laterais do tronco';
+  if (barkEndMode) article.querySelector('.sw-end + .swatch-meta').innerHTML = '<strong>Topo ampliado</strong>Pixel art 32×32<br>Anéis do corte';
+  if (barkColorMode) article.querySelector('.compare-pill').textContent = 'Mostrando: fibras originais';
+  if (barkEndMode) article.querySelector('.compare-pill').textContent = barkReviewMode ? 'Mostrando: tronco anterior' : 'Mostrando: topo anterior';
+  else if (barkDetailMode && !barkColorMode) article.querySelector('.compare-pill').textContent = 'Mostrando: casca anterior';
+  if (fallingTextureMode) article.querySelector('.compare-pill').textContent = naturalRefinementMode ? 'Mostrando: natural anterior' : 'Mostrando: textura anterior';
+  else if (leafOpeningMode) article.querySelector('.compare-pill').textContent = 'Mostrando: recortes da parte 2';
+  else if (leafColorMode) article.querySelector('.compare-pill').textContent = 'Mostrando: formato 1 original';
+  else if (previousReference) article.querySelector('.compare-pill').textContent = 'Mostrando: folhas anteriores';
+  if (leafShapeMode) {
+    article.querySelector('.sw-end + .swatch-meta').innerHTML = '<strong>Folhas ALT</strong><code>LEAVES_ALT</code> cutout';
+    article.querySelector('.sw-leaves + .swatch-meta').innerHTML = '<strong>Folhas</strong><code>LEAVES</code> cutout';
+  }
+
+  const viewer = article.querySelector('.viewer');
+  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  viewer.prepend(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(42, 16 / 11, 0.1, 80);
+
+  const hemi = new THREE.HemisphereLight(0xdff2ff, 0x5c7244, 0.92);
+  const sun = new THREE.DirectionalLight(0xfff7e2, 1.05);
+  sun.position.set(8, 14, 9);
+  scene.add(hemi, sun);
+
+  const atlasProposed = buildMiniAtlas(ex);
+  const atlasCurrent = buildMiniAtlas(currentTextures);
+  let fallingSpriteMaterial = null;
+  if (fallingLeafMode) {
+    const tex = new THREE.CanvasTexture(article.querySelector('.sw-drop'));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    fallingSpriteMaterial = new THREE.SpriteMaterial({ map: tex, transparent: true, alphaTest: fallingMotionMode ? 0.01 : 0.5, depthWrite: false, toneMapped: false });
+  }
+
+  const opaqueMat = new THREE.MeshLambertMaterial({ map: atlasProposed, vertexColors: true });
+  const cutoutMat = new THREE.MeshLambertMaterial({
+    map: atlasProposed,
+    alphaTest: 0.5,
+    transparent: false,
+    depthWrite: true,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+  });
+
+  const card = {
+    ex,
+    viewer,
+    renderer,
+    scene,
+    camera,
+    hemi,
+    sun,
+    atlasProposed,
+    atlasCurrent,
+    opaqueMat,
+    cutoutMat,
+    fallingSpriteMaterial,
+    fallingSprites: [],
+    landedLeaves: [],
+    rootGroup: null,
+    swDrop: article.querySelector('.sw-drop'),
+    swWood: article.querySelector('.sw-wood'),
+    swEnd: article.querySelector('.sw-end'),
+    swLeaves: article.querySelector('.sw-leaves'),
+  };
+  cards.push(card);
+
+  // Interação sincronizada de órbita + zoom
+  let dragging = false;
+  let lastX = 0;
+  let lastY = 0;
+  viewer.addEventListener('pointerdown', ev => {
+    dragging = true;
+    lastX = ev.clientX;
+    lastY = ev.clientY;
+    viewer.setPointerCapture(ev.pointerId);
+  });
+  viewer.addEventListener('pointermove', ev => {
+    if (!dragging) return;
+    const dx = ev.clientX - lastX;
+    const dy = ev.clientY - lastY;
+    lastX = ev.clientX;
+    lastY = ev.clientY;
+    camState.yaw -= dx * 0.0085;
+    camState.pitch = Math.max(-1.15, Math.min(1.15, camState.pitch + dy * 0.0075));
+  });
+  const endDrag = () => { dragging = false; };
+  viewer.addEventListener('pointerup', endDrag);
+  viewer.addEventListener('pointercancel', endDrag);
+  viewer.addEventListener('wheel', ev => {
+    ev.preventDefault();
+    camState.dist = Math.max(2.4, Math.min(18, camState.dist * (1 + Math.sign(ev.deltaY) * 0.09)));
+  }, { passive: false });
+}
+
+function refreshCardSwatches() {
+  const skyBg = LIGHT_PRESETS[currentLightMode].swatchSky;
+  for (const c of cards) {
+    if (fallingLeafMode) continue; // Os desenhos 12×12 já foram pintados.
+    const src = compareCurrent ? currentTextures : c.ex;
+    paintSwatchCanvas(c.swWood, (x, y) => src.wood(x, y), { tiled: tiledSwatches });
+    if (leafShapeMode) {
+      paintSwatchCanvas(c.swEnd, (x, y, alt) => src.leaves(x, y, 1 - alt), { tiled: tiledSwatches, skyBg });
+    } else {
+      paintSwatchCanvas(c.swEnd, (x, y) => src.woodEnd(x, y), { tiled: tiledSwatches });
+    }
+    paintSwatchCanvas(c.swLeaves, (x, y, alt) => src.leaves(x, y, alt), { tiled: tiledSwatches, skyBg });
+  }
+}
+
+function rebuildScenes() {
+  const voxels = buildVoxelDataset(currentSceneMode);
+  for (const c of cards) {
+    if (c.rootGroup) {
+      c.rootGroup.traverse(obj => { if (obj.isMesh && obj.geometry) obj.geometry.dispose(); });
+      if (fallingMotionMode) for (const sprite of c.fallingSprites) sprite.material.dispose();
+      for (const leaf of c.landedLeaves) leaf.material.dispose();
+      c.scene.remove(c.rootGroup);
+    }
+    c.rootGroup = buildVoxelMeshes(voxels, c.opaqueMat, c.cutoutMat);
+    c.fallingSprites = [];
+    c.landedLeaves = [];
+    if (fallingLeafMode) {
+      // Parte 1 usa posições fixas; parte 2 anima cópias independentes.
+      const positions = [[-1.2, 2.75, 1.0], [0.2, 2.85, 1.2], [1.35, 2.5, 0.8],
+                         [-0.85, 1.8, 1.15], [0.35, 1.55, 1.15], [1.3, 1.25, 0.9]];
+      const count = fallingEmissionMode ? 20 : positions.length;
+      for (let i = 0; i < count; i++) {
+        const sprite = new THREE.Sprite(fallingMotionMode ? c.fallingSpriteMaterial.clone() : c.fallingSpriteMaterial);
+        sprite.position.set(...positions[i % positions.length]);
+        sprite.scale.set(leafSize, leafSize, 1);
+        if (fallingEmissionMode) sprite.visible = false;
+        c.rootGroup.add(sprite);
+        c.fallingSprites.push(sprite);
+        if (fallingLandingMode) {
+          const material = new THREE.MeshBasicMaterial({ map: c.fallingSpriteMaterial.map, transparent: true, alphaTest: 0.01, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+          material.color.copy(c.fallingSpriteMaterial.color);
+          const leaf = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+          leaf.rotation.x = -Math.PI / 2;
+          leaf.visible = false;
+          c.rootGroup.add(leaf);
+          c.landedLeaves.push(leaf);
+        }
+      }
+    }
+    c.scene.add(c.rootGroup);
+  }
+}
+
+function applyLightPreset() {
+  const lp = LIGHT_PRESETS[currentLightMode];
+  for (const c of cards) {
+    c.scene.background = new THREE.Color(lp.sky);
+    c.hemi.color.setHex(lp.hemiSky);
+    c.hemi.groundColor.setHex(lp.hemiGround);
+    c.hemi.intensity = lp.hemiInt;
+    c.sun.color.setHex(lp.sunColor);
+    c.sun.intensity = lp.sunInt;
+    c.sun.position.set(...lp.sunPos);
+    // Aproximação visual: o sprite não recebe luz Lambert como os blocos.
+    if (fallingLeafMode) {
+      const tint = currentLightMode === 'day' ? 0xffffff : 0xffd5aa;
+      c.fallingSpriteMaterial.color.setHex(tint);
+      if (fallingMotionMode) for (const sprite of c.fallingSprites) sprite.material.color.setHex(tint);
+      for (const leaf of c.landedLeaves) leaf.material.color.setHex(tint);
+    }
+  }
+  refreshCardSwatches();
+}
+
+function applyCompareState() {
+  document.body.classList.toggle('comparing', compareCurrent);
+  for (const c of cards) {
+    const tex = compareCurrent ? c.atlasCurrent : c.atlasProposed;
+    c.opaqueMat.map = tex;
+    c.cutoutMat.map = tex;
+    c.opaqueMat.needsUpdate = true;
+    c.cutoutMat.needsUpdate = true;
+  }
+  refreshCardSwatches();
+}
+
+function resizeAll() {
+  for (const c of cards) {
+    const w = Math.max(1, c.viewer.clientWidth);
+    const h = Math.max(1, c.viewer.clientHeight);
+    c.renderer.setSize(w, h, false);
+    c.camera.aspect = w / h;
+    c.camera.updateProjectionMatrix();
+  }
+}
+window.addEventListener('resize', resizeAll);
+
+// Controles da barra superior
+function bindSceneBtn(id, mode, presetName = mode) {
+  document.getElementById(id).addEventListener('click', () => {
+    currentSceneMode = mode;
+    for (const bid of ['scene-tree', 'scene-blocks', 'scene-under', 'scene-close', 'scene-far', 'scene-bark']) {
+      document.getElementById(bid)?.classList.toggle('active', bid === id);
+    }
+    const preset = SCENE_PRESETS[presetName];
+    camState.target = [...preset.target];
+    camState.yaw = preset.yaw;
+    camState.pitch = preset.pitch;
+    camState.dist = preset.dist;
+    rebuildScenes();
+  });
+}
+bindSceneBtn('scene-tree', 'tree', leafReviewMode || fallingLeafMode ? 'review' : 'tree');
+bindSceneBtn('scene-blocks', 'blocks');
+bindSceneBtn('scene-under', 'under');
+if (barkDetailMode) bindSceneBtn('scene-bark', barkEndMode ? 'end' : 'tree', barkEndMode ? 'end' : 'bark');
+if (leafReviewMode || fallingLeafMode) bindSceneBtn('scene-close', 'tree', fallingLandingMode ? 'landing' : fallingMotionMode ? 'motion' : 'close');
+if (leafReviewMode) bindSceneBtn('scene-far', 'tree', 'far');
+if (fallingLeafMode) {
+  const sizes = fallingMotionMode ? [0.25, 0.18, 0.38] : [0.38, 0.25, 0.5];
+  document.getElementById('leaf-size').addEventListener('click', event => {
+    leafSize = sizes[(sizes.indexOf(leafSize) + 1) % sizes.length];
+    event.currentTarget.textContent = `Tamanho: ${leafSize.toFixed(2).replace('.', ',')} bloco`;
+    for (const c of cards) for (const sprite of c.fallingSprites) sprite.scale.set(leafSize, leafSize, 1);
+  });
+}
+if (fallingMotionMode) {
+  document.getElementById('leaf-pause').addEventListener('click', event => {
+    leafMotionRunning = !leafMotionRunning;
+    event.currentTarget.textContent = leafMotionRunning ? '⏸️ Pausar folhas' : '▶️ Retomar folhas';
+    event.currentTarget.classList.toggle('active', !leafMotionRunning);
+  });
+}
+
+document.getElementById('light-day').addEventListener('click', () => {
+  currentLightMode = 'day';
+  document.getElementById('light-day').classList.add('active');
+  document.getElementById('light-sunset').classList.remove('active');
+  applyLightPreset();
+});
+document.getElementById('light-sunset').addEventListener('click', () => {
+  currentLightMode = 'sunset';
+  document.getElementById('light-sunset').classList.add('active');
+  document.getElementById('light-day').classList.remove('active');
+  applyLightPreset();
+});
+
+const btnTile = document.getElementById('btn-tile2x2');
+btnTile.addEventListener('click', () => {
+  tiledSwatches = !tiledSwatches;
+  btnTile.classList.toggle('active', tiledSwatches);
+  btnTile.textContent = tiledSwatches ? 'Amostras 2D: Malha 2×2' : 'Amostras 2D: 1×1 (32px)';
+  refreshCardSwatches();
+});
+
+const btnSpin = document.getElementById('btn-spin');
+btnSpin.addEventListener('click', () => {
+  autoSpin = !autoSpin;
+  btnSpin.classList.toggle('active', autoSpin);
+  btnSpin.textContent = autoSpin ? 'Giro: ON' : 'Giro: OFF';
+});
+
+const btnCompare = document.getElementById('btn-compare');
+btnCompare.addEventListener('click', () => {
+  compareCurrent = !compareCurrent;
+  btnCompare.classList.toggle('active', compareCurrent);
+  if (fallingTextureMode) {
+    document.body.classList.toggle('comparing', compareCurrent);
+    btnCompare.textContent = `👁️ ${naturalRefinementMode ? 'Natural anterior' : 'Textura anterior'}: ${compareCurrent ? 'ON' : 'OFF'}`;
+    const baseline = naturalRefinementMode ? fallingTextureModule.FALLING_LEAF_TEXTURE_EXAMPLES[0] : fallingLeafModule.FALLING_LEAF_EXAMPLES[0];
+    for (const c of cards) {
+      paintFallingLeaf(c.swDrop, compareCurrent ? baseline : c.ex);
+      c.fallingSpriteMaterial.map.needsUpdate = true;
+    }
+    return;
+  }
+  btnCompare.textContent = barkDetailMode
+    ? `👁️ ${barkReviewMode ? 'Tronco anterior' : barkEndMode ? 'Topo anterior' : barkColorMode ? 'Fibras originais' : 'Casca anterior'}: ${compareCurrent ? 'ON' : 'OFF'}`
+    : leafOpeningMode ? `👁️ Comparar com parte 2: ${compareCurrent ? 'ON' : 'OFF'}`
+    : leafColorMode ? `👁️ Comparar com formato 1: ${compareCurrent ? 'ON' : 'OFF'}`
+      : previousReference ? `👁️ Comparar com folhas anteriores: ${compareCurrent ? 'ON' : 'OFF'}`
+        : `👁️ Alternar p/ Atual do Jogo: ${compareCurrent ? 'ON' : 'OFF'}`;
+  applyCompareState();
+});
+
+rebuildScenes();
+applyLightPreset();
+resizeAll();
+
+const landingFace = new THREE.Quaternion();
+const landingFlat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+const landingSpin = new THREE.Quaternion();
+const landingTarget = new THREE.Quaternion();
+const landingZ = new THREE.Vector3(0, 0, 1);
+const landingAxisX = new THREE.Vector3();
+const landingAxisY = new THREE.Vector3();
+let prevTime = performance.now();
+function tick(now) {
+  const dt = Math.min(0.05, (now - prevTime) / 1000);
+  prevTime = now;
+  if (autoSpin) camState.yaw += dt * 0.32;
+  const cosP = Math.cos(camState.pitch);
+  const cx = camState.target[0] + Math.sin(camState.yaw) * cosP * camState.dist;
+  const cy = camState.target[1] + Math.sin(camState.pitch) * camState.dist;
+  const cz = camState.target[2] + Math.cos(camState.yaw) * cosP * camState.dist;
+  for (const c of cards) {
+    c.camera.position.set(cx, cy, cz);
+    c.camera.lookAt(camState.target[0], camState.target[1], camState.target[2]);
+  }
+  if (fallingMotionMode) {
+    if (leafMotionRunning) leafMotionTime += dt;
+    for (const c of cards) {
+      const emissions = fallingSmoothLandingMode ? fallingSmoothLandingModule.sampleSmoothLanding(leafMotionTime) : fallingLandingMode ? fallingLandingModule.sampleLanding(c.ex, leafMotionTime) : fallingEmissionMode ? fallingEmissionModule.sampleLeafEmission(c.ex, leafMotionTime) : null;
+      for (let i = 0; i < c.fallingSprites.length; i++) {
+        const sprite = c.fallingSprites[i];
+        const sample = fallingEmissionMode ? emissions[i] : fallingMotionModule.sampleFallingLeafMotion(c.ex, leafMotionTime, i);
+        sprite.visible = !fallingSmoothLandingMode && !!sample && (!fallingLandingMode || sample.flyingOpacity > 0);
+        if (fallingSmoothLandingMode) {
+          const leaf = c.landedLeaves[i];
+          leaf.visible = !!sample && sample.opacity > 0;
+          if (sample) {
+            landingSpin.setFromAxisAngle(landingZ, sample.rotation);
+            landingFace.copy(c.camera.quaternion).multiply(landingSpin);
+            landingTarget.copy(landingFlat).multiply(landingSpin);
+            leaf.quaternion.copy(landingFace).slerp(landingTarget, sample.tilt);
+            landingAxisX.set(1, 0, 0).applyQuaternion(leaf.quaternion);
+            landingAxisY.set(0, 1, 0).applyQuaternion(leaf.quaternion);
+            const y = fallingSmoothLandingModule.landingCenterY(sample.desiredY, leafSize, sample.width, landingAxisX.y, landingAxisY.y);
+            leaf.position.set(sample.x, y, sample.z);
+            leaf.scale.set(leafSize * sample.width, leafSize, 1);
+            leaf.material.opacity = sample.opacity;
+          }
+          continue;
+        }
+        if (fallingLandingMode) {
+          const leaf = c.landedLeaves[i];
+          leaf.visible = !!sample && sample.groundOpacity > 0;
+          if (sample) {
+            leaf.position.set(sample.x, sample.groundY, sample.z);
+            leaf.rotation.z = sample.rotation;
+            leaf.scale.set(leafSize, leafSize, 1);
+            leaf.material.opacity = sample.groundOpacity;
+          }
+        }
+        if (!sample) continue;
+        sprite.position.set(sample.x, sample.y, sample.z);
+        sprite.scale.set(leafSize * sample.width, leafSize, 1);
+        sprite.material.rotation = sample.rotation;
+        sprite.material.opacity = fallingLandingMode ? sample.flyingOpacity : sample.opacity;
+      }
+    }
+  }
+
+  for (const c of cards) c.renderer.render(c.scene, c.camera);
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
