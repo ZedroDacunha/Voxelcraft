@@ -365,9 +365,18 @@ test('o mesher emite `lightHue` (3 floats por vértice) sem estourar os atributo
     // O orçamento de atributos do programa do terreno: o WebGL1 garante só 8.
     // position, normal, uv, color (do three) + torchInfluence (vec2, fundiu o
     // fogo da fornalha), sandConnection, lightHue = 7.
+    // A geometria compartilhada do chunk também carrega os pesos exclusivos de
+    // outros materiais: `aWindWeight` (cutout: 7 + 1 = 8) e `aWaterTop` (água:
+    // sem sandConnection/lightHue, bem abaixo de 8).
     const attributes = source.match(/const GEOMETRY_ATTRIBUTES\s*=\s*Object\.freeze\(\[([\s\S]*?)\]\);/)[1];
-    assert.equal((attributes.match(/\[/g) || []).length, 7, 'GEOMETRY_ATTRIBUTES passou de 7 atributos');
+    const names = [...attributes.matchAll(/\[\s*['"]([^'"]+)['"]/g)].map(match => match[1]);
+    const terrainAttributes = names.filter(name => name !== 'aWindWeight' && name !== 'aWaterTop');
+    assert.equal(terrainAttributes.length, 7, 'programa do terreno passou de 7 atributos');
+    assert.deepEqual(names.filter(name => !terrainAttributes.includes(name)), ['aWindWeight', 'aWaterTop']);
     assert.ok(!/furnaceFlame/.test(attributes), 'o fogo da fornalha virou o y do torchInfluence');
+    const lightingShader = readFileSync(new URL('../world-lighting-effects.js', import.meta.url), 'utf8');
+    assert.ok(!/\baWindWeight\b|\baWaterTop\b/.test(lightingShader),
+        'shader do terreno não pode declarar atributos exclusivos de recorte/água');
 });
 
 test('o shader do terreno lê `lightHue` e mistura no emissivo quente', () => {

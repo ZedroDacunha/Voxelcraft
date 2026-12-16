@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voxelcraft · Preview de estalactites e estalagmites</title>
+<style>
+:root{color-scheme:dark;font:14px/1.45 system-ui,sans-serif;background:#101418;color:#e5e9ed}
+body{max-width:1120px;margin:24px auto;padding:0 16px}
+h1{font-size:1.45rem;margin:0 0 6px}
+p{color:#aab5bf;margin:0 0 14px}
+.controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px 14px;background:#192028;border:1px solid #32404d;border-radius:10px;margin-bottom:14px}
+.presets{display:flex;flex-wrap:wrap;gap:8px}
+button{font:inherit;font-weight:600;padding:7px 12px;border-radius:7px;border:1px solid #445361;background:#222c36;color:#e5e9ed;cursor:pointer}
+button.active{background:#d28b41;border-color:#d28b41;color:#14171a}
+label{display:flex;align-items:center;gap:8px;color:#c3cdd6}
+input[type="range"]{width:210px}
+canvas{display:block;width:100%;height:auto;border-radius:10px;border:1px solid #384654;background:#05070a}
+.readout{display:flex;flex-wrap:wrap;gap:12px 22px;margin:12px 0;padding:10px 14px;background:#151c22;border:1px solid #2b3844;border-radius:8px;color:#ccd5dd;font-variant-numeric:tabular-nums}
+.verdict{font-weight:700}
+table{width:100%;border-collapse:collapse;background:#151c22;border:1px solid #2b3844;border-radius:8px;overflow:hidden;margin-top:12px}
+th,td{padding:8px 10px;border-bottom:1px solid #24303b;text-align:left;font-size:.9rem}
+th{color:#9eb0c0;background:#1a232b}
+</style>
+</head>
+<body>
+<h1>Preview de estalactites e estalagmites</h1>
+<p>Os seis portes reais (<code>estalactite-broto</code>, <code>estalactite-media</code>, <code>estalactite-alongada</code>, <code>estalagmite-broto</code>, <code>estalagmite-media</code> e <code>estalagmite-alongada</code>) encaixados em blocos de pedra com o shader do terreno. Arraste a cena para orbitar e compare a junção entre a raiz, o corpo e a STONE adjacente.</p>
+<div class="controls">
+  <div class="presets">
+    <button type="button" data-cenario="breu">Escuridão / breu</button>
+    <button type="button" data-cenario="cogumelo">Cogumelo</button>
+    <button type="button" data-cenario="tocha">Tocha</button>
+    <button type="button" data-cenario="dia" class="active">Dia</button>
+  </div>
+  <label>Luz <input id="luz-slider" type="range" min="0" max="100" value="0"> <span id="luz-valor">0</span></label>
+  <label>Brilho <input id="brilho-slider" type="range" min="50" max="200" value="100"> <span id="brilho-valor">100%</span></label>
+</div>
+<canvas id="scene" width="960" height="520"></canvas>
+<div class="readout" id="readout">
+  <span>blockLight: <strong id="m-block">0</strong></span>
+  <span>skyLight: <strong id="m-sky">15</strong></span>
+  <span>instanceColor: <strong id="m-color">1, 0, 1</strong></span>
+  <span>draw calls: <strong id="m-calls">0</strong></span>
+  <span>STONE: <strong id="m-stone">—</strong></span>
+  <span>Corpo: <strong id="m-corpo">—</strong></span>
+  <span>Raiz: <strong id="m-raiz">—</strong></span>
+  <span class="verdict" id="m-veredito">medindo…</span>
+</div>
+<table>
+  <thead>
+    <tr><th>Template</th><th>Família</th><th>Porte</th><th>Altura (blocos)</th><th>Células</th><th>Anéis</th><th>Pé-direito mín.</th></tr>
+  </thead>
+  <tbody id="tabela-portes"></tbody>
+</table>
+<script type="module">
+import * as THREE from '../vendor/three/three.module.js';
+import { stonePixel } from '../world-textures.js';
+import { configureTorchFlicker, updateWorldLightingEffects } from '../world-lighting-effects.js';
+import { installBrightnessToneMapping, gammaForBrightness } from '../world-brightness.js';
+import {
+    SPELEOTHEM_TEMPLATES, SPELEOTHEM_ROLE, SPELEOTHEM_AO,
+    packInstanceLight, speleothemCellUV,
+} from '../src/world/world-cave-speleothems.js';
+import {
+    createSpeleothemAssets, attachSpeleothemDaylight, updateSpeleothemLighting,
+} from '../src/world/world-cave-speleothems-render.js';
+
+const PRESETS = { breu: { luz: 0, ceu: 0 }, cogumelo: { luz: 40, ceu: 0 }, tocha: { luz: 85, ceu: 0 }, dia: { luz: 0, ceu: 15 } };
+
+// Preenche a tabela dos seis portes reais.
+const tbody = document.getElementById('tabela-portes');
+for (const template of SPELEOTHEM_TEMPLATES) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${template.key}</td><td>${template.kind}</td><td>${template.porte}</td>`
+        + `<td>${template.height.toFixed(2)}</td><td>${template.cells}</td>`
+        + `<td>${template.boxes.length}</td><td>${template.minHeadroom ?? 2}</td>`;
+    tbody.appendChild(tr);
+}
+
+installBrightnessToneMapping(THREE.ShaderChunk);
+
+const canvas = document.getElementById('scene');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(960, 520, false);
+renderer.toneMapping = THREE.CustomToneMapping;
+renderer.toneMappingExposure = gammaForBrightness(1);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x06080c);
+const camera = new THREE.PerspectiveCamera(42, 960 / 520, 0.1, 100);
+
+const ambient = new THREE.AmbientLight(0xffffff, 0.9);
+scene.add(ambient);
+const sun = new THREE.DirectionalLight(0xffffff, 0.35);
+sun.position.set(4, 7, 5);
+scene.add(sun);
+const point = new THREE.PointLight(0xffb45b, 0, 12, 2);
+point.position.set(0, 1.5, 2.2);
+scene.add(point);
+
+const skyUniforms = {
+    daylight: { value: 1 },
+    lightDirection: { value: new THREE.Vector3(0.4, 0.8, 0.45).normalize() },
+};
+
+// Textura de STONE real via stonePixel.
+function makeStoneTexture() {
+    const size = 16;
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(size, size);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+        const [r, g, b] = stonePixel(x, y, 0);
+        const i = (y * size + x) * 4;
+        img.data[i] = r; img.data[i + 1] = g; img.data[i + 2] = b; img.data[i + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(c);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+}
+
+const stoneTexture = makeStoneTexture();
+const stoneMaterial = new THREE.MeshLambertMaterial({ map: stoneTexture, vertexColors: true, color: 0xffffff });
+configureTorchFlicker(stoneMaterial, skyUniforms);
+
+function applyStoneAttributes(geo, ceu, blockLight, ao = SPELEOTHEM_AO.LIVRE) {
+    const count = geo.getAttribute('position').count;
+    const sky = (0.18 + (ceu / 15) * 0.82) * ao;
+    const local = (blockLight / 15);
+    const colors = new Float32Array(count * 3);
+    const torch = new Float32Array(count * 2);
+    const hue = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+        colors[i * 3] = sky; colors[i * 3 + 1] = sky; colors[i * 3 + 2] = sky;
+        torch[i * 2] = local * ao; torch[i * 2 + 1] = 0;
+        hue[i * 3] = 1; hue[i * 3 + 1] = 1; hue[i * 3 + 2] = 1;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('torchInfluence', new THREE.BufferAttribute(torch, 2));
+    geo.setAttribute('lightHue', new THREE.BufferAttribute(hue, 3));
+}
+
+const speleoAssets = createSpeleothemAssets(THREE);
+attachSpeleothemDaylight(speleoAssets.material, skyUniforms);
+
+const stage = new THREE.Group();
+scene.add(stage);
+
+const stoneMeshes = [];
+const speleoMeshes = [];
+const spacing = 1.65;
+const startX = -((SPELEOTHEM_TEMPLATES.length - 1) * spacing) / 2;
+
+SPELEOTHEM_TEMPLATES.forEach((template, idx) => {
+    const x = startX + idx * spacing;
+    const isStalactite = template.kind === 'stalactite';
+    const rockGeo = new THREE.BoxGeometry(1, 1, 1);
+    applyStoneAttributes(rockGeo, 15, 0);
+    const rock = new THREE.Mesh(rockGeo, stoneMaterial);
+    rock.position.set(x, isStalactite ? 2.5 : -0.5, 0);
+    stage.add(rock);
+    stoneMeshes.push(rock);
+
+    const mesh = new THREE.InstancedMesh(speleoAssets.geometries.get(template.key), speleoAssets.material, 1);
+    const m = new THREE.Matrix4().makeTranslation(x, isStalactite ? 1.0 : 0.0, 0);
+    mesh.setMatrixAt(0, m);
+    mesh.setColorAt(0, new THREE.Color(1, 0, 1));
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor.needsUpdate = true;
+    stage.add(mesh);
+    speleoMeshes.push(mesh);
+});
+
+// Faixa de amostras medidas via readPixels no rodapé do framebuffer.
+function makeSpeleoSwatchGeo(role, ao) {
+    const geo = new THREE.BoxGeometry(1, 1, 0.2);
+    const count = geo.getAttribute('position').count;
+    const colors = new Float32Array(count * 3).fill(ao);
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const uvRect = speleothemCellUV(role, 0.5);
+    const uv = geo.getAttribute('uv');
+    for (let i = 0; i < uv.count; i++) {
+        uv.setXY(i, uvRect.u0 + uv.getX(i) * (uvRect.u1 - uvRect.u0), uvRect.v0 + uv.getY(i) * (uvRect.v1 - uvRect.v0));
+    }
+    uv.needsUpdate = true;
+    return geo;
+}
+
+const sampleGroup = new THREE.Group();
+const swatchStoneGeo = new THREE.BoxGeometry(1, 1, 0.2);
+applyStoneAttributes(swatchStoneGeo, 15, 0, SPELEOTHEM_AO.LIVRE);
+const swatchStone = new THREE.Mesh(swatchStoneGeo, stoneMaterial);
+const sampleRefs = [
+    { role: SPELEOTHEM_ROLE.CORPO, ao: SPELEOTHEM_AO.LIVRE },
+    { role: SPELEOTHEM_ROLE.RAIZ_TETO, ao: SPELEOTHEM_AO.RECESSO },
+];
+const swatchCorpo = new THREE.InstancedMesh(makeSpeleoSwatchGeo(sampleRefs[0].role, sampleRefs[0].ao), speleoAssets.material, 1);
+const swatchRaiz = new THREE.InstancedMesh(makeSpeleoSwatchGeo(sampleRefs[1].role, sampleRefs[1].ao), speleoAssets.material, 1);
+swatchStone.position.set(-1.3, -1.65, 1.5);
+swatchCorpo.setMatrixAt(0, new THREE.Matrix4().makeTranslation(0, -1.65, 1.5));
+swatchRaiz.setMatrixAt(0, new THREE.Matrix4().makeTranslation(1.3, -1.65, 1.5));
+swatchCorpo.setColorAt(0, new THREE.Color(1, 0, 1));
+swatchRaiz.setColorAt(0, new THREE.Color(1, 0, 1));
+sampleGroup.add(swatchStone, swatchCorpo, swatchRaiz);
+scene.add(sampleGroup);
+
+let yaw = 0.28, pitch = 0.14, dist = 9.5, dragging = false, lastX = 0, lastY = 0;
+canvas.addEventListener('pointerdown', e => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+window.addEventListener('pointerup', () => { dragging = false; });
+window.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    yaw -= (e.clientX - lastX) * 0.008;
+    pitch = Math.max(-0.5, Math.min(0.9, pitch + (e.clientY - lastY) * 0.008));
+    lastX = e.clientX; lastY = e.clientY;
+});
+
+function levelsFromSlider(val, ceuOverride = null) {
+    if (ceuOverride !== null) return { block: Math.round((val / 100) * 15), sky: ceuOverride };
+    if (val <= 14) return { block: 0, sky: 0 };
+    if (val <= 54) return { block: Math.round(((val - 15) / 39) * 10) + 1, sky: 0 };
+    return { block: Math.min(15, Math.round(((val - 55) / 45) * 7) + 8), sky: 0 };
+}
+
+let currentCeu = 15, currentVal = 0;
+function applyScenario(val, ceuOverride = null) {
+    currentVal = val;
+    const { block, sky } = levelsFromSlider(val, ceuOverride);
+    currentCeu = sky;
+    const isMushroom = val >= 15 && val <= 54 && sky === 0;
+    const isTorch = val >= 55 && sky === 0;
+    skyUniforms.daylight.value = sky / 15;
+    point.color.setHex(isMushroom ? 0x67b8ff : 0xffb45b);
+    point.intensity = isTorch ? 2.2 : isMushroom ? 1.1 : 0;
+    ambient.intensity = sky > 0 ? 0.9 : 0.25;
+    const packed = packInstanceLight(sky, block);
+    for (const mesh of stoneMeshes) applyStoneAttributes(mesh.geometry, sky, block);
+    applyStoneAttributes(swatchStone.geometry, sky, block, sampleRefs[0].ao);
+    for (const mesh of speleoMeshes) {
+        mesh.setColorAt(0, new THREE.Color(packed[0], packed[1], packed[2]));
+        mesh.instanceColor.needsUpdate = true;
+    }
+    const corpoColor = packInstanceLight(sky, block);
+    const raizColor = packInstanceLight(sky, block);
+    swatchCorpo.setColorAt(0, new THREE.Color(corpoColor[0], corpoColor[1], corpoColor[2]));
+    swatchRaiz.setColorAt(0, new THREE.Color(raizColor[0], raizColor[1], raizColor[2]));
+    swatchCorpo.instanceColor.needsUpdate = true;
+    swatchRaiz.instanceColor.needsUpdate = true;
+    document.getElementById('m-block').textContent = String(block);
+    document.getElementById('m-sky').textContent = String(sky);
+    document.getElementById('m-color').textContent = packed.map(n => n.toFixed(2)).join(', ');
+    document.getElementById('luz-valor').textContent = String(val);
+    document.getElementById('luz-slider').value = String(val);
+}
+
+for (const btn of document.querySelectorAll('[data-cenario]')) {
+    btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-cenario]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const p = PRESETS[btn.dataset.cenario];
+        applyScenario(p.luz, p.ceu);
+    });
+}
+document.getElementById('luz-slider').addEventListener('input', e => applyScenario(Number(e.target.value), null));
+document.getElementById('brilho-slider').addEventListener('input', e => {
+    const pct = Number(e.target.value);
+    document.getElementById('brilho-valor').textContent = `${pct}%`;
+    renderer.toneMappingExposure = gammaForBrightness(pct / 100);
+});
+
+const gl = renderer.getContext();
+const px = new Uint8Array(4 * 16 * 16);
+function sampleLuma(ndcX, ndcY) {
+    const cx = Math.max(8, Math.min(canvas.width - 9, Math.round((ndcX * 0.5 + 0.5) * canvas.width)));
+    const cy = Math.max(8, Math.min(canvas.height - 9, Math.round((ndcY * 0.5 + 0.5) * canvas.height)));
+    gl.readPixels(cx - 8, cy - 8, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    let sum = 0;
+    for (let i = 0; i < px.length; i += 4) sum += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+    return sum / (16 * 16);
+}
+
+applyScenario(PRESETS.dia.luz, PRESETS.dia.ceu);
+
+const projected = new THREE.Vector3();
+function frame(ms) {
+    const t = ms * 0.001;
+    camera.position.set(Math.sin(yaw) * Math.cos(pitch) * dist, 0.9 + Math.sin(pitch) * dist, Math.cos(yaw) * Math.cos(pitch) * dist);
+    camera.lookAt(0, 0.5, 0);
+    updateWorldLightingEffects(null, [stoneMaterial], t);
+    updateSpeleothemLighting(speleoAssets.material, t);
+    renderer.render(scene, camera);
+
+    const luma = [swatchStone, swatchCorpo, swatchRaiz].map((m, i) => {
+        projected.set(i === 0 ? -1.3 : i === 1 ? 0 : 1.3, -1.65, 1.6).project(camera);
+        return sampleLuma(projected.x, projected.y);
+    });
+    const diff = Math.abs(luma[0] - luma[1]) / Math.max(1, luma[0]);
+    document.getElementById('m-calls').textContent = String(renderer.info.render.calls);
+    document.getElementById('m-stone').textContent = luma[0].toFixed(1);
+    document.getElementById('m-corpo').textContent = luma[1].toFixed(1);
+    document.getElementById('m-raiz').textContent = luma[2].toFixed(1);
+    document.getElementById('m-veredito').textContent = diff <= 0.05 ? 'junção sem degrau' : 'junção com degrau';
+    requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
