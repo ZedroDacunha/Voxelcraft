@@ -44,10 +44,10 @@ const ARM_UNIFIED_LIGHT_KEY = 'crafting-table-arm-unified-light-v1';
  * (`block`, `tool`, `plant`, `flat`). Nunca altera a escala do braço.
  */
 const ARM_PREVIEW_TRANSFORMS = Object.freeze({
-    block: Object.freeze({ position: Object.freeze([0, -0.03, 0.085]), rotation: Object.freeze([0.18, 0.32, 0]) }),
-    tool: Object.freeze({ position: Object.freeze([0.02, -0.01, 0.09]), rotation: Object.freeze([-0.95, 0.25, -0.65]) }),
-    plant: Object.freeze({ position: Object.freeze([0, 0.02, 0.06]), rotation: Object.freeze([0.15, 0.20, 0]) }),
-    flat: Object.freeze({ position: Object.freeze([0, 0.01, 0.075]), rotation: Object.freeze([-0.55, 0.22, 0.08]) }),
+    block: Object.freeze({ position: Object.freeze([0, -0.055, 0.055]), rotation: Object.freeze([Math.PI * 0.5, 0.28, 0]) }),
+    tool: Object.freeze({ position: Object.freeze([0, -0.028, 0.128]), rotation: Object.freeze([Math.PI * 0.58, 0.35, Math.PI * 0.25]) }),
+    plant: Object.freeze({ position: Object.freeze([0, -0.025, 0.112]), rotation: Object.freeze([Math.PI * 0.5, 0.35, 0]) }),
+    flat: Object.freeze({ position: Object.freeze([0, -0.025, 0.128]), rotation: Object.freeze([Math.PI * 0.52, 0.42, 0]) }),
 });
 
 export function computeArmPreviewTransform(category = 'flat') {
@@ -600,8 +600,8 @@ export function createCraftingTableArm({
     const _touchLocal = { x: 0, y: 0, z: 0 };
     const _hoverLocal = { x: 0, y: 0, z: 0 };
     const _targetLocal = { x: 0, y: 0, z: 0 };
-    const _poleLocal = { x: 0.78, y: -0.58, z: -0.25 };
-    const _poleDynamic = { x: 0.78, y: -0.58, z: -0.25 };
+    const _poleLocal = { x: 0.62, y: -0.92, z: -0.10 };
+    const _poleDynamic = { x: 0.62, y: -0.92, z: -0.10 };
     const _tableTopWorld = new THREE.Vector3();
     const _ik = { elbow: { x: 0, y: 0, z: 0 }, hand: { x: 0, y: 0, z: 0 } };
 

@@ -580,6 +580,36 @@ test('offsets/rotações válidas por categoria e som procedural com cooldown se
     assert.equal(seen.size, categories.length, 'cada categoria tem encaixe próprio');
     assert.equal(computeArmPreviewTransform('desconhecido').category, 'flat');
 
+    // Garante em espaço de mundo que nenhuma categoria fica de cabeça para baixo
+    // nem recuada para dentro do punho durante o transporte sobre a bancada.
+    const orientFixture = createFixture(0.75);
+    orientFixture.model.root.position.set(0, 0, 0);
+    orientFixture.model.root.rotation.set(0, Math.PI, 0, 'YXZ');
+    orientFixture.setSlotOffset({ x: 0, y: 1.0, z: -0.9 });
+    orientFixture.arm.enqueueChange({ action: 'fill', toSlot: 4, itemId: ID.TORCH, count: 1 });
+    for (let i = 0; i < 6; i++) {
+        orientFixture.arm.update(0.025, { thirdViewActive: false, showFirstPersonBody: false });
+    }
+    const probe = new THREE.Object3D();
+    const qWorld = new THREE.Quaternion();
+    for (const cat of categories) {
+        const t = computeArmPreviewTransform(cat);
+        assert.ok(t.position[1] < 0, `${cat}: deslocado para a ponta dos dedos (-Y)`);
+        probe.position.set(...t.position);
+        probe.rotation.set(...t.rotation);
+        orientFixture.arm.handTipAnchor.add(probe);
+        orientFixture.arm.handTipAnchor.updateMatrixWorld(true);
+        probe.getWorldQuaternion(qWorld);
+        const upAxis = cat === 'tool'
+            ? new THREE.Vector3(Math.SQRT1_2, Math.SQRT1_2, 0).applyQuaternion(qWorld)
+            : new THREE.Vector3(0, 1, 0).applyQuaternion(qWorld);
+        assert.ok(upAxis.y > 0.7, `${cat}: eixo superior deve apontar para cima no mundo (y=${upAxis.y.toFixed(3)})`);
+        orientFixture.arm.handTipAnchor.remove(probe);
+    }
+    orientFixture.arm.dispose();
+    orientFixture.armor.dispose();
+    orientFixture.model.dispose();
+
     assert.ok(SOUND_RECIPES['craft-place']);
     assert.ok(SOUND_RECIPES['craft-pickup']);
     assert.ok(SOUND_RECIPES['craft-done']);
