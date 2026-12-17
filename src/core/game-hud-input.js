@@ -190,6 +190,7 @@ function craftingGridSlotsCopy(snapshot) {
 
 let lastCraftGridSnapshot = null;
 let pendingCraftGridAction = null;
+let pendingCraftResult = null;
 
 function craftingTableStationFrom(stationData) {
     // Aceita as coords da estação aberta, do bloco na mira ou do estado ativo;
@@ -241,6 +242,8 @@ function closeCraftingTablePanel() {
     craftingTableOpen = false;
     craftingTableStation = null;
     lastCraftGridSnapshot = null;
+    pendingCraftGridAction = null;
+    pendingCraftResult = null;
     document.body.classList.remove('crafting-table-open');
     document.body.classList.remove('crafting-table-compact-mode');
     // Só quem fechou uma bancada devolve o olhar de origem (abrir um baú ou o
@@ -270,23 +273,30 @@ function handleOutputClick(e) {
     if (!r) return;
     const c = cursorHeld.stack;
     if (e.shiftKey && !c) {
+        let crafted = false;
         for (let guard = 0; guard < 64; guard++) {
             const rr = matchRecipe(craftInv, craftN);
             if (!rr || inventory.spaceFor(rr.id) < rr.count) break;
             craftConsume(craftInv, craftN);
             inventory.add(rr.id, rr.count);
+            crafted = true;
         }
-        pendingCraftGridAction = 'craft';
+        if (crafted) {
+            pendingCraftGridAction = 'craft';
+            pendingCraftResult = { id: r.id, count: r.count, damage: r.damage || 0 };
+        }
         return;
     }
     if (!c) {
         craftConsume(craftInv, craftN);
         cursorHeld.stack = { id: r.id, count: r.count };
         pendingCraftGridAction = 'craft';
+        pendingCraftResult = { id: r.id, count: r.count, damage: r.damage || 0 };
     } else if (c.id === r.id && stackable(c.id) && c.count + r.count <= ITEMS[c.id].maxStack) {
         craftConsume(craftInv, craftN);
         c.count += r.count;
         pendingCraftGridAction = 'craft';
+        pendingCraftResult = { id: r.id, count: r.count, damage: r.damage || 0 };
     }
 }
 
@@ -960,11 +970,14 @@ function renderInventory() {
         refreshSlot(outSlotEl, craftResult);
         const snap = snapshotCraftingGrid(craftInv.slots, craftN);
         if (craftingTableOpen && craftingTableStation && craftingGridChanged(lastCraftGridSnapshot, snap)) {
-            const change = buildCraftingGridChange(lastCraftGridSnapshot, snap, { craftResult });
+            const change = buildCraftingGridChange(lastCraftGridSnapshot, snap, {
+                craftResult: pendingCraftResult ?? craftResult,
+            });
             if (pendingCraftGridAction) {
                 change.action = pendingCraftGridAction;
                 pendingCraftGridAction = null;
             }
+            pendingCraftResult = null;
             lastCraftGridSnapshot = snap;
             // Cada alteração da grade (clique, arraste com botão direito,
             // shift-clique, livro de receitas, consumo do craft) sai com a
@@ -977,10 +990,12 @@ function renderInventory() {
                 changes: [change],
             });
         } else if (craftingTableOpen && craftingTableStation) {
-            if (pendingCraftGridAction) pendingCraftGridAction = null;
+            pendingCraftGridAction = null;
+            pendingCraftResult = null;
             lastCraftGridSnapshot = snap;
         } else {
             pendingCraftGridAction = null;
+            pendingCraftResult = null;
         }
     }
     updateInventoryFloaters();
@@ -1134,6 +1149,7 @@ function openInventory(st = null, { focusFirst = false } = {}) {
         if (!openCraftingTablePanel(st)) closeCraftingTablePanel();
     } else {
         pendingCraftGridAction = null;
+        pendingCraftResult = null;
         closeCraftingTablePanel();
     }
     applyInventoryLayout();

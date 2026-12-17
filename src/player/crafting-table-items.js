@@ -282,7 +282,8 @@ export function createCraftingTableItemDisplay({
                 : buildCubeGeo(block.tiles, CUBE_EDGE);
         } else if (item?.sprite && typeof spritePixels === 'function' && typeof buildSpriteGeo === 'function') {
             const pixels = spritePixels(item.sprite.kind, item.sprite.mat);
-            geometry = pixels ? buildSpriteGeo(pixels, SPRITE_PIXEL, SPRITE_PIXEL) : null;
+            const px = pixels && pixels.length > 16 ? SPRITE_PIXEL * (16 / pixels.length) : SPRITE_PIXEL;
+            geometry = pixels ? buildSpriteGeo(pixels, px, px) : null;
         }
         if (geometry) geometryCache.set(key, geometry);
         return geometry;
@@ -329,6 +330,22 @@ export function createCraftingTableItemDisplay({
         stack.scale.setScalar(1);
     }
 
+    function findLiveLitMaterial(key, baseClone) {
+        if (root.parent !== scene) return null;
+        for (let s = 0; s < SLOT_COUNT; s++) {
+            const meshes = slotState[s].meshes;
+            for (let m = 0; m < meshes.length; m++) {
+                const candidate = meshes[m];
+                if (candidate.userData?.craftingTableMaterialKey === key
+                    && candidate.material
+                    && candidate.material !== baseClone) {
+                    return candidate.material;
+                }
+            }
+        }
+        return null;
+    }
+
     function rebuildSlot(i, slot, signature, animate = true) {
         const state = slotState[i];
         const stack = slotStacks[i];
@@ -346,20 +363,27 @@ export function createCraftingTableItemDisplay({
         if (!item || !geometry) {
             state.signature = signature;
             stack.visible = false;
-            return;
+            return false;
         }
 
-        const material = cloneMaterial(materialKeyForItem(block, isBlock));
+        const matKey = materialKeyForItem(block, isBlock);
+        const baseClone = cloneMaterial(matKey);
+        const liveLit = findLiveLitMaterial(matKey, baseClone);
+        const material = liveLit ?? baseClone;
+        const needsRefresh = !liveLit;
         const layers = stackLayers(slot.count);
         for (let layer = 0; layer < layers; layer++) {
             const mesh = new THREE.Mesh(geometry, material);
+            mesh.userData.craftingTableMaterialKey = matKey;
             // O mini-item vive dentro do tampo (grupo pequeno, filho de um
             // bloco): o culling por esfera do frustum só serve para esconder
             // o item em ângulos rasantes em que ele ainda aparece na tela.
             mesh.frustumCulled = false;
             if (isBlock) {
-                // Bloco apoiado no tampo: centro da camada base em 0.0825+0.002.
+                // Camadas alinhadas no centro do quadrante; camadas acima
+                // recebem leve giro Y determinístico para quebrar rigidez.
                 mesh.position.set(0, CUBE_HALF_EDGE + BASE_LIFT + layer * CUBE_LAYER_STEP, 0);
+                if (layer > 0) mesh.rotation.y = QUADRANT_TILT[i] * 0.35 * (layer % 2 === 0 ? -1 : 1);
             } else {
                 // Sprite deitado (arte no plano XZ) com diagonal própria do
                 // quadrante; camadas extras empilham de leve.
@@ -375,6 +399,7 @@ export function createCraftingTableItemDisplay({
         state.signature = signature;
         state.pop = animate ? 0 : 1;
         state.animating = animate;
+        return needsRefresh;
     }
 
     function applyLight() {
@@ -424,17 +449,17 @@ export function createCraftingTableItemDisplay({
     function syncSlots(slots, { animate = true } = {}) {
         if (disposed || !station) return api;
         const source = Array.isArray(slots) ? slots : [];
-        let contentChanged = false;
+        let needsLightingRefresh = false;
         for (let i = 0; i < SLOT_COUNT; i++) {
             const slot = source[i] ?? null;
             const signature = slotSignature(slot);
             const state = slotState[i];
             if (state.signature === signature) continue;
-            const hadContent = state.meshes.length > 0;
-            rebuildSlot(i, slot, signature, animate !== false);
-            if (hadContent || state.meshes.length > 0) contentChanged = true;
+            if (rebuildSlot(i, slot, signature, animate !== false)) {
+                needsLightingRefresh = true;
+            }
         }
-        if (contentChanged) refreshLightingRegistration();
+        if (needsLightingRefresh) refreshLightingRegistration();
         applyLight();
         return api;
     }

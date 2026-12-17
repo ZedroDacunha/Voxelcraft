@@ -732,3 +732,47 @@ test('sampleCraftingTableSurfaceLight lê 100% do ar acima da mesa, sem dupla il
     assert.ok(out.hueStrength > 0 && out.hueStrength < 0.8, `saturação do cogumelo deve cair ao somar tocha (${out.hueStrength})`);
     display.dispose();
 });
+
+test('reuso de cópia iluminada viva evita removeFromParent/dispose em cada clique e sprites 32x32 cabem no slot', () => {
+    const scene = new THREE.Scene();
+    const table = { x: 2, y: 4, z: 3 };
+    let removals = 0;
+    let builtPx = null;
+    const { display } = makeDisplay({
+        scene,
+        spritePixels: () => Array.from({ length: 32 }, () => Array(32).fill('#ffffff')),
+        buildSpriteGeo: (pixels, px, depth) => {
+            builtPx = px;
+            return new THREE.BoxGeometry(px * pixels.length, depth, px * pixels.length);
+        },
+    });
+    const origRemove = display.root.removeFromParent.bind(display.root);
+    display.root.removeFromParent = () => { removals++; return origRemove(); };
+
+    display.setStation(table, { playerX: table.x + 0.5, playerZ: table.z + 3.5 });
+    const slots = Array(9).fill(null);
+    slots[0] = { id: ID.PLANKS, count: 1 };
+    display.syncSlots(slots, { animate: false });
+    const removalsAfterFirst = removals;
+    // Simula a substituição de material feita por updateCreatureVoxelLighting.
+    const solidLit = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    slotStack(display.root, 0).children[0].material = solidLit;
+
+    // Segundo bloco da mesma família reutiliza `solidLit` sem re-registrar a raiz.
+    slots[1] = { id: ID.PLANKS, count: 2 };
+    display.syncSlots(slots, { animate: false });
+    assert.equal(removals, removalsAfterFirst, 'não re-registra a raiz quando já há cópia iluminada viva da família');
+    assert.equal(slotStack(display.root, 1).children[0].material, solidLit);
+    // Camada superior de bloco recebe giro Y determinístico mantendo X/Z centrados.
+    assert.notEqual(slotStack(display.root, 1).children[1].rotation.y, 0, 'camada extra ganha leve giro Y');
+    approx(slotStack(display.root, 1).children[1].position.x, 0, 1e-12);
+    approx(slotStack(display.root, 1).children[1].position.z, 0, 1e-12);
+
+    // Sprite 32x32 é reescalado pela metade para caber no mesmo espaço de um 16x16.
+    slots[4] = { id: ID.STICK, count: 1 };
+    display.syncSlots(slots, { animate: false });
+    approx(builtPx, 0.015 * 0.5, 1e-9, 'pixel de sprite 32x32 escalado para caber no quadrante: ');
+
+    solidLit.dispose();
+    display.dispose();
+});

@@ -407,3 +407,49 @@ test('iluminação unificada do braço evita laranja rasante do sol, dupla ilumi
     origHeldMat.dispose();
     testMat.dispose();
 });
+
+test('gestos encadeados, toque no tampo, suavização do tronco e reset de inclinação da miniatura', () => {
+    // Distância maior (2.6 m) força inclinação do tronco: deve suavizar progressivamente.
+    const f = createFixture(2.6);
+    f.arm.enqueueChange({ action: 'fill', toSlot: 0, itemId: ID.PLANKS, count: 1 });
+    f.arm.enqueueChange({ action: 'empty', fromSlot: 0, itemId: ID.PLANKS, count: 1 });
+    f.arm.enqueueChange({ action: 'craft', fromSlot: 0, toSlot: 4, itemId: ID.PLANKS, result: { id: ID.STICK, count: 4 } });
+
+    // Primeiro passo curto: o tronco não salta instantaneamente até o alvo máximo.
+    f.arm.update(0.016, { thirdViewActive: false, showFirstPersonBody: false });
+    const leanStep1 = f.model.torso.rotation.x;
+    for (let i = 0; i < 6; i++) f.arm.update(0.016, { thirdViewActive: false, showFirstPersonBody: false });
+    const leanMid = f.model.torso.rotation.x;
+    assert.ok(leanMid >= leanStep1, `inclinação do tronco evolui suavemente (${leanStep1} -> ${leanMid})`);
+    assert.ok(leanMid <= 0.35 + 1e-6, 'tronco respeita limite rígido');
+
+    // Acompanha transição do 1º gesto para o 2º e 3º: verifica inclinação de transporte
+    // da miniatura e continuidade sem saltos bruscos.
+    let handMaxDistJump = 0;
+    const prevHand = new THREE.Vector3();
+    const curHand = new THREE.Vector3();
+    f.arm.handTipAnchor.getWorldPosition(prevHand);
+    let sawHoverTilt = false;
+    for (let i = 0; i < 90; i++) {
+        f.arm.update(0.016, { thirdViewActive: false, showFirstPersonBody: false });
+        f.arm.handTipAnchor.getWorldPosition(curHand);
+        const jump = curHand.distanceTo(prevHand);
+        if (jump > handMaxDistJump) handMaxDistJump = jump;
+        prevHand.copy(curHand);
+        if (Math.abs(f.arm.handTipAnchor.rotation.x) > 0.01 || Math.abs(f.arm.handTipAnchor.rotation.z) > 0.01) {
+            sawHoverTilt = true;
+        }
+        assertRigidArm(f.arm, f.model, f.locomotionRig.elbows[1], `chain-${i}`);
+        if (!f.arm.isActive()) break;
+    }
+    assert.equal(f.arm.isActive(), false, 'fila encadeada termina e desativa o override');
+    assert.ok(sawHoverTilt, 'miniatura recebe leve inclinação de transporte durante o arco');
+    assert.ok(handMaxDistJump < 0.32, `sem salto brusco entre gestos encadeados (maxJump=${handMaxDistJump})`);
+    assert.equal(f.arm.handTipAnchor.rotation.x, 0, 'rotação da miniatura zera ao encerrar');
+    assert.equal(f.arm.handTipAnchor.rotation.z, 0, 'roll da miniatura zera ao encerrar');
+    assert.equal(f.model.torso.rotation.x, 0, 'tronco volta ao repouso ao encerrar');
+
+    f.arm.dispose();
+    f.armor.dispose();
+    f.model.dispose();
+});

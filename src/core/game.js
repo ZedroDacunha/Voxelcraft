@@ -318,7 +318,8 @@ function createArmItemPreview(item) {
     } else if (def.sprite) {
         const pixels = textureTools.spritePixels(def.sprite.kind, def.sprite.mat);
         if (!pixels) return null;
-        geometry = buildSpriteGeo(pixels, 0.012, 0.012);
+        const px = pixels.length > 16 ? 0.012 * (16 / pixels.length) : 0.012;
+        geometry = buildSpriteGeo(pixels, px, px);
         sourceMat = spriteMaterial;
         usesVertexColors = true;
     }

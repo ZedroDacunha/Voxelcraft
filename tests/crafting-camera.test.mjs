@@ -586,3 +586,17 @@ console.log(JSON.stringify({ planksId: ID.PLANKS, baseline, plainOpen, plainClos
         rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('consumir o último craft na bancada preserva o item fabricado no payload e ignora shift-click sem espaço', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { fileURLToPath } = await import('node:url');
+    const path = await import('node:path');
+    const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const hudSrc = readFileSync(path.join(ROOT, 'src/core/game-hud-input.js'), 'utf8');
+    assert.match(hudSrc, /let pendingCraftResult = null;/);
+    assert.match(hudSrc, /pendingCraftResult = \{ id: r\.id, count: r\.count, damage: r\.damage \|\| 0 \};/);
+    assert.match(hudSrc, /craftResult: pendingCraftResult \?\? craftResult/);
+    assert.match(hudSrc, /let crafted = false;[\s\S]{0,280}crafted = true;[\s\S]{0,120}if \(crafted\) \{/);
+    const camSrc = readFileSync(path.join(ROOT, 'src/player/crafting-camera.js'), 'utf8');
+    assert.doesNotMatch(camSrc, /A câmera da bancada não se move:/, 'comentário desatualizado removido');
+});
