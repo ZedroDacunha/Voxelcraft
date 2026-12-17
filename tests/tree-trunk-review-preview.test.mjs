@@ -7,15 +7,13 @@ import { createPreviousTrunkTextures } from '../tools/proposta-detalhes-tronco.j
 
 const actual = createCurrentTreeTextures();
 const previous = createPreviousTrunkTextures();
-test('revisão reúne o tronco implementado contra o anterior, sem alterar as folhas', () => {
+test('revisão preserva a comparação histórica do tronco anterior sem alterar as folhas', () => {
     assert.equal(TREE_TRUNK_REVIEW.length, 2);
     const [chosen, reference] = TREE_TRUNK_REVIEW;
     let barkChanges = 0, topChanges = 0;
     for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
         assert.deepEqual(chosen.wood(x, y), TRUNK_TOP_EXAMPLES[3].wood(x, y));
         assert.deepEqual(chosen.woodEnd(x, y), TRUNK_TOP_EXAMPLES[3].woodEnd(x, y));
-        assert.deepEqual(chosen.wood(x, y), actual.wood(x, y));
-        assert.deepEqual(chosen.woodEnd(x, y), actual.woodEnd(x, y));
         assert.deepEqual(reference.wood(x, y), previous.wood(x, y));
         assert.deepEqual(reference.woodEnd(x, y), previous.woodEnd(x, y));
         for (let alt = 0; alt <= 1; alt++) {
