@@ -24,18 +24,40 @@ const DEFAULT_UPPER_LEN = 5 * UNIT;
 const DEFAULT_LOWER_LEN = 7 * UNIT;
 const MAX_REACH_FACTOR = 0.985;
 const MAX_TORSO_LEAN = 0.35;
-const MAX_QUEUE = 5;
+const MAX_QUEUE = 3;
 const NORMAL_DURATION = 0.28;
-const CRAFT_DURATION = 0.34;
+const CRAFT_DURATION = 0.22;
 const FAST_DURATION = 0.18;
+const BURST_DURATION = 0.13;
 const HAND_LIFT_Y = 0.08;
 const HAND_APPROACH_LIFT_Y = 0.045;
-const HAND_PRESS_OFFSET_Y = -0.022;
+const HAND_PRESS_OFFSET_Y = -0.015;
+const HAND_MIN_CLEARANCE_Y = 0.055;
 const HAND_HOVER_LIFT_Y = 0.14;
 const DEFAULT_ARC_HEIGHT = 0.14;
 const LEAN_SMOOTH_RATE = 18;
 const SUN_CHROMA_MIX = 0.40;
 const ARM_UNIFIED_LIGHT_KEY = 'crafting-table-arm-unified-light-v1';
+
+/**
+ * Offsets e rotações anatômicos da miniatura na ponta da mão por categoria
+ * (`block`, `tool`, `plant`, `flat`). Nunca altera a escala do braço.
+ */
+const ARM_PREVIEW_TRANSFORMS = Object.freeze({
+    block: Object.freeze({ position: Object.freeze([0, -0.03, 0.085]), rotation: Object.freeze([0.18, 0.32, 0]) }),
+    tool: Object.freeze({ position: Object.freeze([0.02, -0.01, 0.09]), rotation: Object.freeze([-0.95, 0.25, -0.65]) }),
+    plant: Object.freeze({ position: Object.freeze([0, 0.02, 0.06]), rotation: Object.freeze([0.15, 0.20, 0]) }),
+    flat: Object.freeze({ position: Object.freeze([0, 0.01, 0.075]), rotation: Object.freeze([-0.55, 0.22, 0.08]) }),
+});
+
+export function computeArmPreviewTransform(category = 'flat') {
+    const preset = ARM_PREVIEW_TRANSFORMS[category] ?? ARM_PREVIEW_TRANSFORMS.flat;
+    return {
+        category: ARM_PREVIEW_TRANSFORMS[category] ? category : 'flat',
+        position: [...preset.position],
+        rotation: [...preset.rotation],
+    };
+}
 
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 
@@ -339,36 +361,50 @@ function buildGesture(change) {
     if (action === 'fill') {
         const targetSlot = toSlot ?? fromSlot;
         if (targetSlot == null) return null;
-        return { action: 'fill', fromSlot: null, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot), result: null, duration: NORMAL_DURATION, elapsed: 0 };
+        return { action: 'fill', fromSlot: null, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot), result: null, duration: NORMAL_DURATION, elapsed: 0, contactFired: false, pickupFired: false };
     }
     if (action === 'empty') {
         const sourceSlot = fromSlot ?? toSlot;
         if (sourceSlot == null) return null;
-        return { action: 'empty', fromSlot: sourceSlot, toSlot: null, item: payloadItem ?? slotItem(sourceSlot), result: null, duration: NORMAL_DURATION, elapsed: 0 };
+        return { action: 'empty', fromSlot: sourceSlot, toSlot: null, item: payloadItem ?? slotItem(sourceSlot), result: null, duration: NORMAL_DURATION, elapsed: 0, contactFired: false, pickupFired: false };
     }
     if (action === 'move') {
         const sourceSlot = fromSlot ?? toSlot;
         const targetSlot = toSlot ?? fromSlot;
         if (sourceSlot == null || targetSlot == null) return null;
-        return { action: 'move', fromSlot: sourceSlot, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot) ?? slotItem(sourceSlot), result: null, duration: NORMAL_DURATION + 0.04, elapsed: 0 };
+        return { action: 'move', fromSlot: sourceSlot, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot) ?? slotItem(sourceSlot), result: null, duration: NORMAL_DURATION + 0.04, elapsed: 0, contactFired: false, pickupFired: false };
     }
     if (action === 'swap') {
         const targetSlot = toSlot ?? fromSlot ?? 4;
-        return { action: 'swap', fromSlot: fromSlot ?? targetSlot, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot), result: null, duration: 0.24, elapsed: 0 };
+        return { action: 'swap', fromSlot: fromSlot ?? targetSlot, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot), result: null, duration: 0.25, elapsed: 0, contactFired: false, pickupFired: false };
     }
     if (action === 'craft') {
-        return { action: 'craft', fromSlot: fromSlot ?? toSlot ?? 4, toSlot: 4, item: payloadItem, result: resultItem ?? payloadItem, duration: CRAFT_DURATION, elapsed: 0 };
+        return { action: 'craft', fromSlot: fromSlot ?? toSlot ?? 4, toSlot: 4, item: payloadItem, result: resultItem ?? payloadItem, duration: CRAFT_DURATION, elapsed: 0, contactFired: false, pickupFired: false };
     }
     if (action === 'update') {
         const targetSlot = toSlot ?? fromSlot;
         if (targetSlot == null) return null;
-        return { action: 'fill', fromSlot: null, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot), result: null, duration: 0.24, elapsed: 0 };
+        return { action: 'fill', fromSlot: null, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot), result: null, duration: 0.25, elapsed: 0, contactFired: false, pickupFired: false };
     }
     return null;
 }
 
 function sameGestureTarget(a, b) {
     return a && b && a.action === b.action && a.fromSlot === b.fromSlot && a.toSlot === b.toSlot;
+}
+
+function areCancellingGestures(a, b) {
+    if (!a || !b) return false;
+    // Colocar e retirar do mesmo slot enquanto ainda pendentes na fila se anula.
+    if (a.action === 'fill' && b.action === 'empty' && a.toSlot === b.fromSlot) return true;
+    if (a.action === 'move' && b.action === 'move' && a.fromSlot === b.toSlot && a.toSlot === b.fromSlot) return true;
+    return false;
+}
+
+function durationForQueueDepth(gesture, pendingCount) {
+    if (pendingCount >= 2) return BURST_DURATION;
+    if (pendingCount === 1) return Math.min(gesture.duration, gesture.action === 'craft' ? 0.17 : FAST_DURATION);
+    return gesture.duration;
 }
 
 /**
@@ -403,6 +439,7 @@ export function createCraftingTableArm({
     createItemPreview = null,
     playerArmor = null,
     heldItemAnchor = null,
+    onContact = null,
 } = {}) {
     if (!THREE || !playerModel?.root || !playerModel?.rightArm || !elbow || typeof getSlotWorldPosition !== 'function') {
         throw new Error('createCraftingTableArm precisa de THREE, playerModel, elbow e getSlotWorldPosition');
@@ -564,6 +601,8 @@ export function createCraftingTableArm({
     const _hoverLocal = { x: 0, y: 0, z: 0 };
     const _targetLocal = { x: 0, y: 0, z: 0 };
     const _poleLocal = { x: 0.78, y: -0.58, z: -0.25 };
+    const _poleDynamic = { x: 0.78, y: -0.58, z: -0.25 };
+    const _tableTopWorld = new THREE.Vector3();
     const _ik = { elbow: { x: 0, y: 0, z: 0 }, hand: { x: 0, y: 0, z: 0 } };
 
     function setHeldItem(item) {
@@ -673,11 +712,13 @@ export function createCraftingTableArm({
     }
 
     function computeRestLocal(out) {
+        // Repouso coerente com o canto inferior direito em 1ª pessoa (`handScene`),
+        // evitando que o braço "brote" do quadril no primeiro/último quadro.
         return writeVec(
             out,
-            restRightArmPos.x + 0.04,
-            restRightArmPos.y - (upperLen + lowerLen) * 0.80,
-            restRightArmPos.z + 0.16,
+            restRightArmPos.x + 0.05,
+            restRightArmPos.y - 0.52,
+            restRightArmPos.z + 0.26,
         );
     }
 
@@ -690,12 +731,16 @@ export function createCraftingTableArm({
             } else {
                 computeRestLocal(_handStartLocal);
             }
-            if (queue.length > 0) {
-                currentGesture.duration = Math.min(currentGesture.duration, FAST_DURATION);
-            }
+            const nextDuration = durationForQueueDepth(currentGesture, queue.length);
+            currentGesture.duration = Math.min(currentGesture.duration, nextDuration);
         } else {
             endOverride(overrideInThirdPerson);
         }
+    }
+
+    function emitContact(type, slot, item) {
+        if (typeof onContact !== 'function') return;
+        try { onContact({ type, slot, item }); } catch { /* feedback nunca derruba a animação */ }
     }
 
     function enqueueChange(change) {
@@ -713,23 +758,55 @@ export function createCraftingTableArm({
         const gesture = buildGesture(change);
         if (!gesture) return false;
 
-        const last = queue[queue.length - 1];
-        if (sameGestureTarget(last, gesture)) {
-            last.item = gesture.item ?? last.item;
-            last.result = gesture.result ?? last.result;
-            last.duration = FAST_DURATION;
-        } else {
-            if (queue.length >= MAX_QUEUE) queue.shift();
-            queue.push(gesture);
+        // 1) Compactação de pares opostos pendentes (ex.: fill + empty no mesmo slot).
+        let cancelled = false;
+        for (let i = queue.length - 1; i >= 0; i--) {
+            const pending = queue[i];
+            if (areCancellingGestures(pending, gesture)) {
+                queue.splice(i, 1);
+                cancelled = true;
+                break;
+            }
+        }
+        if (!cancelled) {
+            // 2) Substituição in-place de atualizações no mesmo alvo pendente.
+            let replaced = false;
+            for (let i = queue.length - 1; i >= 0; i--) {
+                const pending = queue[i];
+                if (sameGestureTarget(pending, gesture)) {
+                    pending.item = gesture.item ?? pending.item;
+                    pending.result = gesture.result ?? pending.result;
+                    pending.duration = Math.min(pending.duration, FAST_DURATION);
+                    replaced = true;
+                    break;
+                }
+                // Último `fill` no mesmo slot sempre prevalece quando já há fila.
+                if (gesture.action === 'fill' && pending.action === 'fill' && pending.toSlot === gesture.toSlot) {
+                    pending.item = gesture.item ?? pending.item;
+                    pending.duration = Math.min(pending.duration, FAST_DURATION);
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) {
+                // Em `craft`, limpa gestos pendentes redundantes de arranjo para responder já.
+                if (gesture.action === 'craft' && queue.length > 0) {
+                    queue.length = 0;
+                }
+                while (queue.length >= MAX_QUEUE) queue.shift();
+                queue.push(gesture);
+            }
         }
 
+        // 3) Aceleração progressiva do gesto ativo em rajadas.
         if (currentGesture) {
-            if (currentGesture.duration > FAST_DURATION) {
+            const targetDur = durationForQueueDepth(currentGesture, queue.length);
+            if (currentGesture.duration > targetDur) {
                 const progress = clamp(currentGesture.elapsed / Math.max(1e-4, currentGesture.duration), 0, 1);
-                currentGesture.duration = FAST_DURATION;
-                currentGesture.elapsed = progress * FAST_DURATION;
+                currentGesture.duration = targetDur;
+                currentGesture.elapsed = progress * targetDur;
             }
-        } else {
+        } else if (queue.length > 0) {
             startNextGesture();
         }
         return true;
@@ -780,6 +857,10 @@ export function createCraftingTableArm({
                 sampleArmArc(start, _touchLocal, u, DEFAULT_ARC_HEIGHT, _targetLocal);
             } else if (progress < 0.58) {
                 const u = (progress - 0.46) / 0.12;
+                if (u >= 0.55 && !gesture.contactFired) {
+                    gesture.contactFired = true;
+                    emitContact('place', gesture.toSlot, gesture.item);
+                }
                 setHeldItem(u < 0.55 ? gesture.item : null);
                 sampleTouchDescent(_toLocal, u, HAND_PRESS_OFFSET_Y, _targetLocal);
             } else {
@@ -798,6 +879,10 @@ export function createCraftingTableArm({
                 sampleArmArc(start, _touchLocal, progress / 0.42, DEFAULT_ARC_HEIGHT * 0.8, _targetLocal);
             } else if (progress < 0.54) {
                 const u = (progress - 0.42) / 0.12;
+                if (u >= 0.48 && !gesture.contactFired) {
+                    gesture.contactFired = true;
+                    emitContact('pickup', gesture.fromSlot, gesture.item);
+                }
                 setHeldItem(u >= 0.48 ? gesture.item : null);
                 sampleTouchDescent(_toLocal, u, HAND_PRESS_OFFSET_Y, _targetLocal);
             } else {
@@ -820,6 +905,10 @@ export function createCraftingTableArm({
                 sampleArmArc(start, _touchLocal, progress / 0.27, DEFAULT_ARC_HEIGHT * 0.7, _targetLocal);
             } else if (progress < 0.34) {
                 const u = (progress - 0.27) / 0.07;
+                if (u >= 0.45 && !gesture.pickupFired) {
+                    gesture.pickupFired = true;
+                    emitContact('pickup', gesture.fromSlot, gesture.item);
+                }
                 setHeldItem(u >= 0.45 ? gesture.item : null);
                 sampleTouchDescent(_fromLocal, u, HAND_PRESS_OFFSET_Y, _targetLocal);
             } else if (progress < 0.68) {
@@ -829,6 +918,10 @@ export function createCraftingTableArm({
                 sampleArmArc(_touchLocal, _midLocal, u, DEFAULT_ARC_HEIGHT, _targetLocal);
             } else if (progress < 0.76) {
                 const u = (progress - 0.68) / 0.08;
+                if (u >= 0.5 && !gesture.contactFired) {
+                    gesture.contactFired = true;
+                    emitContact('place', gesture.toSlot, gesture.item);
+                }
                 setHeldItem(u < 0.5 ? gesture.item : null);
                 sampleTouchDescent(_toLocal, u, HAND_PRESS_OFFSET_Y, _targetLocal);
             } else {
@@ -846,6 +939,10 @@ export function createCraftingTableArm({
                 sampleArmArc(start, _touchLocal, progress / 0.42, DEFAULT_ARC_HEIGHT * 0.65, _targetLocal);
             } else if (progress < 0.56) {
                 const u = (progress - 0.42) / 0.14;
+                if (u >= 0.5 && !gesture.contactFired) {
+                    gesture.contactFired = true;
+                    emitContact('place', gesture.toSlot, gesture.item);
+                }
                 setHeldItem(u >= 0.5 ? gesture.item : null);
                 sampleTouchDescent(_toLocal, u, HAND_PRESS_OFFSET_Y, _targetLocal);
             } else {
@@ -872,6 +969,10 @@ export function createCraftingTableArm({
                 sampleArmArc(_fromLocal, _touchLocal, (progress - 0.32) / 0.22, DEFAULT_ARC_HEIGHT * 0.32, _targetLocal);
             } else if (progress < 0.66) {
                 const u = (progress - 0.54) / 0.12;
+                if (u >= 0.4 && !gesture.contactFired) {
+                    gesture.contactFired = true;
+                    emitContact('craft', 4, gesture.result);
+                }
                 setHeldItem(u >= 0.4 ? gesture.result : null);
                 sampleTouchDescent(_midLocal, u, HAND_PRESS_OFFSET_Y * 1.15, _targetLocal);
             } else {
@@ -880,6 +981,22 @@ export function createCraftingTableArm({
                 carryTilt = Math.sin(smoothstep(u) * Math.PI) * 0.9;
                 sampleArmArc(_touchLocal, _hoverLocal, u, queue.length > 0 ? DEFAULT_ARC_HEIGHT * 0.4 : DEFAULT_ARC_HEIGHT * 0.65, _targetLocal);
             }
+        }
+
+        // Anti-clipping vertical: durante a aproximação, toque e transporte sobre
+        // o tampo impede atravessar `tableY + 1.0`. No recolhimento final até o
+        // repouso (sem fila pendente), libera a descida suave até `_restLocal`.
+        const inFinalReturn = queue.length === 0 && (
+            (gesture.action === 'fill' && progress >= 0.58)
+            || (gesture.action === 'empty' && progress >= 0.54)
+            || (gesture.action === 'move' && progress >= 0.76)
+            || (gesture.action === 'swap' && progress >= 0.56)
+            || (gesture.action === 'craft' && progress >= 0.66)
+        );
+        if (!inFinalReturn) {
+            _tableTopWorld.set(_slotScratch.x, _slotScratch.y + HAND_MIN_CLEARANCE_Y, _slotScratch.z);
+            _tableTopWorld.applyMatrix4(_invRoot);
+            if (_targetLocal.y < _tableTopWorld.y) _targetLocal.y = _tableTopWorld.y;
         }
 
         // Inclinação sutil de transporte na miniatura (zero escala dinâmica!).
@@ -938,13 +1055,18 @@ export function createCraftingTableArm({
         );
         writeVec(_shoulderLocal, rightArm.position.x, rightArm.position.y, rightArm.position.z);
 
+        // Cotovelo anatômico adaptativo: nos quadrantes da coluna esquerda puxa
+        // levemente para fora/baixo sem inversão brusca.
+        const reachSide = clamp((_targetLocal.x - restRightArmPos.x) * 0.6, -0.25, 0.25);
+        writeVec(_poleDynamic, _poleLocal.x + Math.max(0, -reachSide) * 0.5, _poleLocal.y - 0.04 * Math.abs(reachSide), _poleLocal.z);
+
         // Resolve IK estritamente rígido nos comprimentos reais medidos.
         solveTwoBoneArmIK({
             shoulder: _shoulderLocal,
             target: _targetLocal,
             upperLen,
             lowerLen,
-            poleHint: _poleLocal,
+            poleHint: _poleDynamic,
         }, _ik);
 
         _upperDir.set(_ik.elbow.x - _shoulderLocal.x, _ik.elbow.y - _shoulderLocal.y, _ik.elbow.z - _shoulderLocal.z);

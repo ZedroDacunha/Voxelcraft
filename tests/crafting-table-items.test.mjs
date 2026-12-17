@@ -773,6 +773,12 @@ test('reuso de cópia iluminada viva evita removeFromParent/dispose em cada cliq
     display.syncSlots(slots, { animate: false });
     approx(builtPx, 0.015 * 0.5, 1e-9, 'pixel de sprite 32x32 escalado para caber no quadrante: ');
 
+    // `pulseSlot` inicia leve bounce no item sem alterar luz nem dimensões base.
+    display.pulseSlot(4, 0.80);
+    approx(slotStack(display.root, 4).scale.x, 0.80, 1e-9);
+    display.update(0.2);
+    approx(slotStack(display.root, 4).scale.x, 1.0, 1e-9);
+
     solidLit.dispose();
     display.dispose();
 });

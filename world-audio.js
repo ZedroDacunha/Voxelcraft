@@ -117,6 +117,19 @@ export const SOUND_RECIPES = Object.freeze({
     'hit-gravel': Object.freeze({
         kind: 'noise', cut: 3100, cutTo: 1900, q: 0.8, attack: 0.001, duration: 0.05, gain: 0.075,
     }),
+    // Bancada de trabalho: toque suave amadeirado ao pousar item, clique leve
+    // ao recolher e batida dupla sutil ao concluir uma receita.
+    'craft-place': Object.freeze({
+        kind: 'noise', cut: 1350, cutTo: 620, q: 2.3, attack: 0.002, duration: 0.065, gain: 0.11,
+        thump: Object.freeze({ from: 260, to: 140, duration: 0.045, gain: 0.055 }),
+    }),
+    'craft-pickup': Object.freeze({
+        kind: 'noise', cut: 2300, cutTo: 1200, q: 1.8, attack: 0.001, duration: 0.045, gain: 0.08,
+        thump: Object.freeze({ from: 420, to: 290, duration: 0.03, gain: 0.03 }),
+    }),
+    'craft-done': Object.freeze({
+        wave: 'triangle', from: 392, to: 523, repeat: 2, gap: 0.045, attack: 0.003, duration: 0.085, gain: 0.11,
+    }),
     // Forno: acender (crepitar que abre), apagar (sopro de cinza) e o item que
     // ficou pronto (golpe curto, quase metálico). Sem laço enquanto queima.
     'hit-wool': Object.freeze({
