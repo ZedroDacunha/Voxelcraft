@@ -2,45 +2,31 @@
  * Braço direito articulado do personagem sobre a Mesa de Trabalho
  * (Parte 3 da bancada imersiva).
  *
- * Sem DOM nem imports de Three/estado do jogo: `THREE`, cena, alvo por
- * quadrante (`getSlotWorldPosition`), fábrica de miniatura (`createItemPreview`),
- * aparência (`getArmAppearance`) e iluminação voxel (`lightObject`) entram por
- * parâmetro — o mesmo padrão de `crafting-table-items.js`.
+ * Reutiliza diretamente a hierarquia real do jogador (`playerModel.rightArm` e
+ * `locomotionRig.elbows[1]`), preservando geometria, proporções, textura,
+ * roupa (`player-outfit.js`), armadura equipada (`playerArmor.sync()`) e
+ * iluminação voxel (`playerLighting`).
  *
- * Partes:
- *  - `solveTwoBoneArmIK`: solucionador puro de cinemática inversa de dois ossos
- *    (ombro → cotovelo → mão) com clamp suave de alcance e `poleHint`.
- *  - `sampleArmArc`: interpolação ease-in-out com arco parabólico positivo em Y
- *    para a mão nunca atravessar blocos ou itens apoiados no tampo.
- *  - `createCraftingTableArm`: hierarquia 3D em espaço de mundo, fila limitada
- *    e coalescida de gestos (`fill`, `empty`, `move`, `swap`, `craft`, `open`,
- *    `close`), iluminação voxel e ciclo de vida limpo (`clear` / `dispose`).
+ * Regras rígidas:
+ *  - ZERO `scale` dinâmico: todos os ossos do braço (`rightArm`, `elbow`,
+ *    `handTipAnchor`) permanecem com escala `(1, 1, 1)` em qualquer distância.
+ *  - `solveTwoBoneArmIK` limita o alcance em `[minReach, maxReach]` com
+ *    comprimentos medidos diretamente da geometria/pivôs reais.
+ *  - Quando o quadrante está além de `maxReach`, apenas o tronco inclina
+ *    suavemente à frente (até `MAX_TORSO_LEAN`), deslocando o pivô do ombro
+ *    de forma rígida em torno da cintura; o braço nunca estica nem descola.
  */
 
 const UNIT = 1.8 / 32;
-const DEFAULT_UPPER_LEN = 0.36;
-const DEFAULT_LOWER_LEN = 0.38;
+const DEFAULT_UPPER_LEN = 5 * UNIT;
+const DEFAULT_LOWER_LEN = 7 * UNIT;
 const MAX_REACH_FACTOR = 0.985;
-const MAX_STRETCH_FACTOR = 2.6;
+const MAX_TORSO_LEAN = 0.35;
 const MAX_QUEUE = 5;
 const NORMAL_DURATION = 0.28;
 const FAST_DURATION = 0.18;
-const HAND_LIFT_Y = 0.11;
-const DEFAULT_ARC_HEIGHT = 0.15;
-
-const DEFAULT_COLORS = Object.freeze({
-    sleeve: 0x536b47,
-    forearm: 0xc9b994,
-    cuff: 0xaa9c7d,
-    skin: 0xb77c5f,
-});
-
-const ARMOR_TIER_COLORS = Object.freeze({
-    copper: 0xb64f2a,
-    iron: 0x9ba8ad,
-    gold: 0xc0841b,
-    diamond: 0x3eaec5,
-});
+const HAND_LIFT_Y = 0.08;
+const DEFAULT_ARC_HEIGHT = 0.14;
 
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 const smoothstep = (t) => {
@@ -65,6 +51,33 @@ function writeVec(out, x, y, z) {
 }
 
 /**
+ * Mede os comprimentos rígidos reais do braço direito (`upperLen`: ombro→cotovelo
+ * e `lowerLen`: cotovelo→extremidade da mão) a partir da hierarquia do modelo.
+ */
+export function measureRightArmLengths(rightArm, elbow) {
+    const ex = safeNum(elbow?.position?.x, 0);
+    const ey = safeNum(elbow?.position?.y, -DEFAULT_UPPER_LEN);
+    const ez = safeNum(elbow?.position?.z, 0);
+    const rawUpper = Math.hypot(ex, ey, ez);
+    const upperLen = rawUpper > 1e-4 ? rawUpper : DEFAULT_UPPER_LEN;
+
+    let lowerLen = DEFAULT_LOWER_LEN;
+    const hand = elbow?.getObjectByName?.('hand');
+    if (hand?.geometry) {
+        if (!hand.geometry.boundingBox && typeof hand.geometry.computeBoundingBox === 'function') {
+            hand.geometry.computeBoundingBox();
+        }
+        const box = hand.geometry.boundingBox;
+        if (box) {
+            const hy = safeNum(hand.position?.y, 0);
+            const tip = Math.max(Math.abs(hy + safeNum(box.min?.y, 0)), Math.abs(hy + safeNum(box.max?.y, 0)));
+            if (tip > 1e-4) lowerLen = tip;
+        }
+    }
+    return { upperLen, lowerLen };
+}
+
+/**
  * Interpola de `from` até `to` com ease-in-out cúbico e arco parabólico
  * positivo em `Y` (pico exato em `t = 0.5`).
  */
@@ -82,28 +95,28 @@ export function sampleArmArc(from, to, t, arcHeight = DEFAULT_ARC_HEIGHT, out = 
 }
 
 /**
- * Cinemática inversa analítica para dois ossos (ombro → cotovelo → mão).
+ * Cinemática inversa analítica rígida para dois ossos (ombro → cotovelo → mão).
  *
- * A distância efetiva da mão é limitada em `[|upper - lower| + eps,
- * (upper + lower) * 0.985]` para nunca gerar `NaN` nem hiperextensão.
- * `poleHint` orienta o plano de dobra (preferencialmente para fora/baixo).
+ * A distância da mão é limitada em `[minReach, (upperLen + lowerLen) * 0.985]`
+ * garantindo `|elbow - shoulder| === upperLen` e `|hand - elbow| === lowerLen`
+ * sem `NaN` nem hiperextensão. `poleHint` orienta o cotovelo para fora/baixo.
  */
 export function solveTwoBoneArmIK({
     shoulder,
     target,
     upperLen = DEFAULT_UPPER_LEN,
     lowerLen = DEFAULT_LOWER_LEN,
-    poleHint = { x: 0.7, y: -0.7, z: 0 },
+    poleHint = { x: 0.75, y: -0.65, z: -0.2 },
 } = {}, out = {}) {
     const s = readVec(shoulder);
-    const tgt = readVec(target, s.x, s.y - DEFAULT_UPPER_LEN, s.z);
     const u = Math.max(1e-4, safeNum(upperLen, DEFAULT_UPPER_LEN));
     const l = Math.max(1e-4, safeNum(lowerLen, DEFAULT_LOWER_LEN));
-    const pole = readVec(poleHint, 0.7, -0.7, 0);
+    const tgt = readVec(target, s.x, s.y - u, s.z);
+    const pole = readVec(poleHint, 0.75, -0.65, -0.2);
 
-    let dx = tgt.x - s.x;
-    let dy = tgt.y - s.y;
-    let dz = tgt.z - s.z;
+    const dx = tgt.x - s.x;
+    const dy = tgt.y - s.y;
+    const dz = tgt.z - s.z;
     let rawDist = Math.hypot(dx, dy, dz);
 
     let dirX;
@@ -127,22 +140,21 @@ export function solveTwoBoneArmIK({
         dirZ = dz / rawDist;
     }
 
-    const minDist = Math.max(1e-4, Math.abs(u - l) + 1e-4);
-    const maxDist = Math.max(minDist, (u + l) * MAX_REACH_FACTOR);
-    const dist = clamp(rawDist, minDist, maxDist);
+    const maxReach = Math.max(1e-4, (u + l) * MAX_REACH_FACTOR);
+    const minReach = Math.min(maxReach, Math.max(0.08, Math.abs(u - l) + 0.04));
+    const dist = clamp(rawDist, minReach, maxReach);
 
     const handX = s.x + dirX * dist;
     const handY = s.y + dirY * dist;
     const handZ = s.z + dirZ * dist;
 
-    // Projeta `poleHint` no plano perpendicular ao vetor ombro→mão.
+    // Projeta `poleHint` perpendicular ao eixo ombro→mão.
     const dot = pole.x * dirX + pole.y * dirY + pole.z * dirZ;
     let bendX = pole.x - dirX * dot;
     let bendY = pole.y - dirY * dot;
     let bendZ = pole.z - dirZ * dot;
     let bendLen = Math.hypot(bendX, bendY, bendZ);
     if (bendLen < 1e-6) {
-        // Fallback perpendicular determinístico (preferindo eixo para baixo/fora).
         const fx = Math.abs(dirY) < 0.9 ? 0 : 1;
         const fy = Math.abs(dirY) < 0.9 ? -1 : 0;
         const fdot = fx * dirX + fy * dirY;
@@ -184,14 +196,6 @@ function itemKey(item) {
     return `${item.id}:${item.damage || 0}`;
 }
 
-function resolveColorHex(value, fallback) {
-    return Number.isFinite(value) ? value : fallback;
-}
-
-/**
- * Normaliza a descrição de um evento de grade num gesto de coreografia.
- * Devolve `null` quando o evento não produz alcance (ex.: `open` ou `close`).
- */
 function buildGesture(change) {
     if (!change || typeof change !== 'object') return null;
     const action = change.action;
@@ -208,78 +212,30 @@ function buildGesture(change) {
     if (action === 'fill') {
         const targetSlot = toSlot ?? fromSlot;
         if (targetSlot == null) return null;
-        return {
-            action: 'fill',
-            fromSlot: null,
-            toSlot: targetSlot,
-            item: payloadItem ?? slotItem(targetSlot),
-            result: null,
-            duration: NORMAL_DURATION,
-            elapsed: 0,
-        };
+        return { action: 'fill', fromSlot: null, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot), result: null, duration: NORMAL_DURATION, elapsed: 0 };
     }
     if (action === 'empty') {
         const sourceSlot = fromSlot ?? toSlot;
         if (sourceSlot == null) return null;
-        return {
-            action: 'empty',
-            fromSlot: sourceSlot,
-            toSlot: null,
-            item: payloadItem ?? slotItem(sourceSlot),
-            result: null,
-            duration: NORMAL_DURATION,
-            elapsed: 0,
-        };
+        return { action: 'empty', fromSlot: sourceSlot, toSlot: null, item: payloadItem ?? slotItem(sourceSlot), result: null, duration: NORMAL_DURATION, elapsed: 0 };
     }
     if (action === 'move') {
         const sourceSlot = fromSlot ?? toSlot;
         const targetSlot = toSlot ?? fromSlot;
         if (sourceSlot == null || targetSlot == null) return null;
-        return {
-            action: 'move',
-            fromSlot: sourceSlot,
-            toSlot: targetSlot,
-            item: payloadItem ?? slotItem(targetSlot) ?? slotItem(sourceSlot),
-            result: null,
-            duration: NORMAL_DURATION + 0.04,
-            elapsed: 0,
-        };
+        return { action: 'move', fromSlot: sourceSlot, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot) ?? slotItem(sourceSlot), result: null, duration: NORMAL_DURATION + 0.04, elapsed: 0 };
     }
     if (action === 'swap') {
         const targetSlot = toSlot ?? fromSlot ?? 4;
-        return {
-            action: 'swap',
-            fromSlot: fromSlot ?? targetSlot,
-            toSlot: targetSlot,
-            item: payloadItem ?? slotItem(targetSlot),
-            result: null,
-            duration: 0.24,
-            elapsed: 0,
-        };
+        return { action: 'swap', fromSlot: fromSlot ?? targetSlot, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot), result: null, duration: 0.24, elapsed: 0 };
     }
     if (action === 'craft') {
-        return {
-            action: 'craft',
-            fromSlot: fromSlot ?? toSlot ?? 4,
-            toSlot: 4,
-            item: payloadItem,
-            result: resultItem ?? payloadItem,
-            duration: 0.26,
-            elapsed: 0,
-        };
+        return { action: 'craft', fromSlot: fromSlot ?? toSlot ?? 4, toSlot: 4, item: payloadItem, result: resultItem ?? payloadItem, duration: 0.26, elapsed: 0 };
     }
     if (action === 'update') {
         const targetSlot = toSlot ?? fromSlot;
         if (targetSlot == null) return null;
-        return {
-            action: 'fill',
-            fromSlot: null,
-            toSlot: targetSlot,
-            item: payloadItem ?? slotItem(targetSlot),
-            result: null,
-            duration: 0.24,
-            elapsed: 0,
-        };
+        return { action: 'fill', fromSlot: null, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot), result: null, duration: 0.24, elapsed: 0 };
     }
     return null;
 }
@@ -289,114 +245,115 @@ function sameGestureTarget(a, b) {
 }
 
 /**
- * Fábrica do braço direito articulado sobre a bancada de trabalho.
+ * Monta uma rotação ortonormal sem torção nem escala: os ossos do personagem
+ * apontam ao longo de `-Y` local em repouso (`refRight = +X` preserva a face
+ * frontal `+Z` da manga e do punho).
+ */
+function setBoneDirection(targetQuat, dir, refRight, yAxis, xAxis, zAxis, basis) {
+    const len = Math.hypot(dir.x, dir.y, dir.z);
+    if (len < 1e-6) return;
+    yAxis.set(-dir.x / len, -dir.y / len, -dir.z / len);
+    xAxis.copy(refRight).addScaledVector(yAxis, -refRight.dot(yAxis));
+    if (xAxis.lengthSq() < 1e-6) {
+        xAxis.set(Math.abs(yAxis.x) < 0.9 ? 1 : 0, 0, Math.abs(yAxis.x) < 0.9 ? 0 : 1);
+        xAxis.addScaledVector(yAxis, -xAxis.dot(yAxis));
+    }
+    xAxis.normalize();
+    zAxis.crossVectors(xAxis, yAxis).normalize();
+    basis.makeBasis(xAxis, yAxis, zAxis);
+    targetQuat.setFromRotationMatrix(basis);
+}
+
+/**
+ * Fábrica do controlador de bancada usando o **braço direito real** do
+ * personagem (`playerModel.rightArm` + `locomotionRig.elbows[1]`).
  */
 export function createCraftingTableArm({
     THREE,
-    scene,
+    playerModel,
+    elbow,
     getSlotWorldPosition,
     createItemPreview = null,
-    getArmAppearance = null,
-    lightObject = null,
-    upperLen = DEFAULT_UPPER_LEN,
-    lowerLen = DEFAULT_LOWER_LEN,
+    playerArmor = null,
+    heldItemAnchor = null,
 } = {}) {
-    if (!THREE || !scene || typeof getSlotWorldPosition !== 'function') {
-        throw new Error('createCraftingTableArm precisa de THREE, scene e getSlotWorldPosition');
+    if (!THREE || !playerModel?.root || !playerModel?.rightArm || !elbow || typeof getSlotWorldPosition !== 'function') {
+        throw new Error('createCraftingTableArm precisa de THREE, playerModel, elbow e getSlotWorldPosition');
     }
 
-    const baseUpper = Math.max(0.1, safeNum(upperLen, DEFAULT_UPPER_LEN));
-    const baseLower = Math.max(0.1, safeNum(lowerLen, DEFAULT_LOWER_LEN));
-    const thickness = 3.85 * UNIT;
-    const armDepth = 4.0 * UNIT;
+    const { root, rightArm, torso } = playerModel;
+    const { upperLen, lowerLen } = measureRightArmLengths(rightArm, elbow);
+    const maxReach = (upperLen + lowerLen) * MAX_REACH_FACTOR;
 
-    const root = new THREE.Group();
-    root.name = 'crafting-table-arm';
-    root.visible = false;
-
-    const ownGeometries = [];
-    const ownMaterials = [];
-    const registerGeo = (geo) => { ownGeometries.push(geo); return geo; };
-    const registerMat = (mat) => { ownMaterials.push(mat); return mat; };
-
-    const sleeveMat = registerMat(new THREE.MeshLambertMaterial({ color: DEFAULT_COLORS.sleeve }));
-    const forearmMat = registerMat(new THREE.MeshLambertMaterial({ color: DEFAULT_COLORS.forearm }));
-    const cuffMat = registerMat(new THREE.MeshLambertMaterial({ color: DEFAULT_COLORS.cuff }));
-    const skinMat = registerMat(new THREE.MeshLambertMaterial({ color: DEFAULT_COLORS.skin }));
-    const armorMat = registerMat(new THREE.MeshLambertMaterial({ color: ARMOR_TIER_COLORS.iron }));
-
-    // Segmento superior (ombro → cotovelo) estendendo em -Y a partir da origem.
-    const upperArm = new THREE.Group();
-    upperArm.name = 'crafting-upper-arm';
-    const upperMeshGeo = registerGeo(new THREE.BoxGeometry(thickness, 1, armDepth));
-    upperMeshGeo.translate(0, -0.5, 0);
-    const upperMesh = new THREE.Mesh(upperMeshGeo, sleeveMat);
-    upperMesh.name = 'crafting-upper-sleeve';
-    upperMesh.frustumCulled = false;
-    upperArm.add(upperMesh);
-
-    const shoulderPadGeo = registerGeo(new THREE.BoxGeometry(thickness * 1.22, 0.34, armDepth * 1.22));
-    shoulderPadGeo.translate(0, -0.17, 0);
-    const shoulderPad = new THREE.Mesh(shoulderPadGeo, armorMat);
-    shoulderPad.name = 'crafting-shoulder-pad';
-    shoulderPad.visible = false;
-    shoulderPad.frustumCulled = false;
-    upperArm.add(shoulderPad);
-
-    // Segmento inferior (cotovelo → mão) com manga creme, punho e mão.
-    const forearm = new THREE.Group();
-    forearm.name = 'crafting-forearm';
-    const forearmSleeveGeo = registerGeo(new THREE.BoxGeometry(thickness * 1.04, 0.62, armDepth * 1.04));
-    forearmSleeveGeo.translate(0, -0.31, 0);
-    const forearmSleeve = new THREE.Mesh(forearmSleeveGeo, forearmMat);
-    forearmSleeve.name = 'crafting-forearm-sleeve';
-    forearmSleeve.frustumCulled = false;
-    forearm.add(forearmSleeve);
-
-    const cuffGeo = registerGeo(new THREE.BoxGeometry(thickness * 1.08, 0.08, armDepth * 1.08));
-    cuffGeo.translate(0, -0.66, 0);
-    const cuffMesh = new THREE.Mesh(cuffGeo, cuffMat);
-    cuffMesh.name = 'crafting-forearm-cuff';
-    cuffMesh.frustumCulled = false;
-    forearm.add(cuffMesh);
-
-    const handGeo = registerGeo(new THREE.BoxGeometry(thickness * 0.96, 0.3, armDepth * 0.96));
-    handGeo.translate(0, -0.85, 0);
-    const handMesh = new THREE.Mesh(handGeo, skinMat);
-    handMesh.name = 'crafting-hand';
-    handMesh.frustumCulled = false;
-    forearm.add(handMesh);
-
+    // Âncora leve para a miniatura do item da grade na ponta real da mão.
     const handTipAnchor = new THREE.Group();
     handTipAnchor.name = 'crafting-hand-tip';
-    handTipAnchor.position.set(0, -1, 0);
-    forearm.add(handTipAnchor);
+    handTipAnchor.position.set(0, -lowerLen, 0.04);
+    handTipAnchor.scale.set(1, 1, 1);
+    elbow.add(handTipAnchor);
 
-    root.add(upperArm, forearm);
+    // Captura da pose de repouso rígida do ombro direito (antes de qualquer inclinação).
+    const restRightArmPos = rightArm.position.clone();
+    const waistY = torso ? torso.position.y : 12 * UNIT;
+    const shoulderFromWaist = restRightArmPos.y - waistY;
+    const resolvedHeldAnchor = heldItemAnchor ?? elbow.getObjectByName?.('heldItem') ?? null;
 
-    // Cache de miniaturas acopladas à mão (evita recriar geometria a cada clique).
+    // Coleta as ombreiras/peitorais uma vez (zero `traverse` por quadro).
+    const chestRightPivots = [];
+    const chestLeftPivots = [];
+    const chestTorsoPivots = [];
+    function refreshArmorPivots() {
+        chestRightPivots.length = 0;
+        chestLeftPivots.length = 0;
+        chestTorsoPivots.length = 0;
+        root.traverse((part) => {
+            if (part.name === 'chest-right-pivot') chestRightPivots.push(part);
+            else if (part.name === 'chest-left-pivot') chestLeftPivots.push(part);
+            else if (part.name === 'chest-torso-pivot') chestTorsoPivots.push(part);
+        });
+    }
+    refreshArmorPivots();
+
+    // Cache de miniaturas acopladas à mão durante o transporte.
     const previewCache = new Map();
     let heldKey = '';
     let heldPreview = null;
 
-    // Estado de coreografia e ciclo de vida.
+    // Estado da fila e override temporário do modelo.
     const queue = [];
     let currentGesture = null;
-    let station = null;
     let disposed = false;
-    let appearanceSignature = '';
+    let overrideActive = false;
+    let startedInThirdPerson = false;
+    let overrideInThirdPerson = false;
+    const savedVisibility = new Map();
+    const savedRightArmQuat = new THREE.Quaternion();
+    const savedElbowQuat = new THREE.Quaternion();
+    let savedTorsoRotX = 0;
+    let savedHeldVisible = true;
+    const savedRootScale = new THREE.Vector3(1, 1, 1);
 
     // Scratches sem alocação por quadro.
-    const _down = new THREE.Vector3(0, -1, 0);
-    const _dir = new THREE.Vector3();
-    const _quat = new THREE.Quaternion();
-    const _shoulder = { x: 0, y: 0, z: 0 };
-    const _rest = { x: 0, y: 0, z: 0 };
-    const _pole = { x: 0, y: -1, z: 0 };
-    const _from = { x: 0, y: 0, z: 0 };
-    const _to = { x: 0, y: 0, z: 0 };
-    const _mid = { x: 0, y: 0, z: 0 };
-    const _target = { x: 0, y: 0, z: 0 };
+    const _invRoot = new THREE.Matrix4();
+    const _basis = new THREE.Matrix4();
+    const _refRight = new THREE.Vector3(1, 0, 0);
+    const _yAxis = new THREE.Vector3();
+    const _xAxis = new THREE.Vector3();
+    const _zAxis = new THREE.Vector3();
+    const _upperDir = new THREE.Vector3();
+    const _lowerDir = new THREE.Vector3();
+    const _upperQuat = new THREE.Quaternion();
+    const _upperQuatInv = new THREE.Quaternion();
+    const _elbowQuat = new THREE.Quaternion();
+    const _targetWorld = new THREE.Vector3();
+    const _slotScratch = { x: 0, y: 0, z: 0 };
+    const _shoulderLocal = { x: 0, y: 0, z: 0 };
+    const _restLocal = { x: 0, y: 0, z: 0 };
+    const _fromLocal = { x: 0, y: 0, z: 0 };
+    const _toLocal = { x: 0, y: 0, z: 0 };
+    const _midLocal = { x: 0, y: 0, z: 0 };
+    const _targetLocal = { x: 0, y: 0, z: 0 };
+    const _poleLocal = { x: 0.75, y: -0.65, z: -0.2 };
     const _ik = { elbow: { x: 0, y: 0, z: 0 }, hand: { x: 0, y: 0, z: 0 } };
 
     function setHeldItem(item) {
@@ -416,59 +373,74 @@ export function createCraftingTableArm({
         heldPreview = entry;
         heldKey = nextKey;
         handTipAnchor.add(heldPreview);
-        refreshLightingRegistration();
     }
 
-    function refreshLightingRegistration() {
-        if (!root.parent) return;
-        root.removeFromParent();
-        scene.add(root);
-    }
-
-    function applyAppearance() {
-        if (typeof getArmAppearance !== 'function') return;
-        const info = getArmAppearance() || {};
-        const armorTier = typeof info.armorTier === 'string' && Object.hasOwn(ARMOR_TIER_COLORS, info.armorTier)
-            ? info.armorTier : null;
-        const sleeveColor = resolveColorHex(info.sleeveColor, DEFAULT_COLORS.sleeve);
-        const forearmColor = resolveColorHex(info.forearmColor, DEFAULT_COLORS.forearm);
-        const cuffColor = resolveColorHex(info.cuffColor, DEFAULT_COLORS.cuff);
-        const skinColor = resolveColorHex(info.skinColor, DEFAULT_COLORS.skin);
-        const sig = `${sleeveColor}|${forearmColor}|${cuffColor}|${skinColor}|${armorTier ?? ''}`;
-        if (sig === appearanceSignature) return;
-        appearanceSignature = sig;
-        sleeveMat.color.setHex(sleeveColor);
-        forearmMat.color.setHex(forearmColor);
-        cuffMat.color.setHex(cuffColor);
-        skinMat.color.setHex(skinColor);
-        if (armorTier) {
-            armorMat.color.setHex(ARMOR_TIER_COLORS[armorTier]);
-            shoulderPad.visible = true;
-            upperMesh.visible = true;
-        } else {
-            shoulderPad.visible = false;
-            upperMesh.visible = true;
+    function snapshotVisibilityParts() {
+        savedVisibility.clear();
+        const parts = [root, playerModel.head, torso, playerModel.leftArm, rightArm,
+            playerModel.leftLeg, playerModel.rightLeg,
+            ...chestRightPivots, ...chestLeftPivots, ...chestTorsoPivots];
+        for (const part of parts) {
+            if (part) savedVisibility.set(part, part.visible);
         }
     }
 
-    function orientSegment(group, from, to, len) {
-        group.position.set(from.x, from.y, from.z);
-        const dx = to.x - from.x;
-        const dy = to.y - from.y;
-        const dz = to.z - from.z;
-        const dist = Math.hypot(dx, dy, dz);
-        if (dist > 1e-5) {
-            _dir.set(dx / dist, dy / dist, dz / dist);
-            _quat.setFromUnitVectors(_down, _dir);
-            group.quaternion.copy(_quat);
+    function beginOverride(thirdViewActive) {
+        if (overrideActive) return;
+        if (chestRightPivots.length === 0) refreshArmorPivots();
+        overrideActive = true;
+        startedInThirdPerson = Boolean(thirdViewActive);
+        overrideInThirdPerson = startedInThirdPerson;
+        snapshotVisibilityParts();
+        savedRightArmQuat.copy(rightArm.quaternion);
+        savedElbowQuat.copy(elbow.quaternion);
+        savedTorsoRotX = torso ? torso.rotation.x : 0;
+        savedRootScale.copy(root.scale);
+        if (resolvedHeldAnchor) {
+            savedHeldVisible = resolvedHeldAnchor.visible;
+            resolvedHeldAnchor.visible = false;
         }
-        group.scale.set(1, Math.max(1e-3, len), 1);
     }
 
-    function readSlotTarget(slotIndex, out) {
-        getSlotWorldPosition(slotIndex, out);
-        out.y += HAND_LIFT_Y;
-        return out;
+    function endOverride(currentThirdView = overrideInThirdPerson) {
+        if (!overrideActive) return;
+        const restoreVis = !startedInThirdPerson && !currentThirdView;
+        overrideActive = false;
+        setHeldItem(null);
+        rightArm.position.copy(restRightArmPos);
+        rightArm.quaternion.copy(savedRightArmQuat);
+        rightArm.scale.set(1, 1, 1);
+        elbow.quaternion.copy(savedElbowQuat);
+        elbow.scale.set(1, 1, 1);
+        handTipAnchor.scale.set(1, 1, 1);
+        if (torso) torso.rotation.x = savedTorsoRotX;
+        if (restoreVis) {
+            root.scale.copy(savedRootScale);
+            for (const [part, vis] of savedVisibility) part.visible = vis;
+        }
+        savedVisibility.clear();
+        if (resolvedHeldAnchor) resolvedHeldAnchor.visible = savedHeldVisible;
+        playerArmor?.sync?.();
+    }
+
+    function applyFirstPersonVisibility(showBody) {
+        root.visible = true;
+        rightArm.visible = true;
+        if (playerModel.head) playerModel.head.visible = false;
+        if (playerModel.leftArm) playerModel.leftArm.visible = false;
+        for (const pivot of chestLeftPivots) pivot.visible = false;
+        for (const pivot of chestTorsoPivots) pivot.visible = Boolean(showBody && pivot.parent?.visible);
+        for (const pivot of chestRightPivots) pivot.visible = Boolean(pivot.parent?.visible);
+        if (torso) torso.visible = Boolean(showBody);
+        if (playerModel.leftLeg) playerModel.leftLeg.visible = Boolean(showBody);
+        if (playerModel.rightLeg) playerModel.rightLeg.visible = Boolean(showBody);
+    }
+
+    function worldSlotToLocal(slotIndex, out) {
+        getSlotWorldPosition(slotIndex, _slotScratch);
+        _targetWorld.set(_slotScratch.x, _slotScratch.y + HAND_LIFT_Y, _slotScratch.z);
+        _targetWorld.applyMatrix4(_invRoot);
+        return writeVec(out, _targetWorld.x, _targetWorld.y, _targetWorld.z);
     }
 
     function startNextGesture() {
@@ -476,11 +448,7 @@ export function createCraftingTableArm({
         if (currentGesture && queue.length > 0) {
             currentGesture.duration = Math.min(currentGesture.duration, FAST_DURATION);
         }
-        if (!currentGesture) {
-            setHeldItem(null);
-            root.visible = false;
-            if (root.parent) root.removeFromParent();
-        }
+        if (!currentGesture) endOverride(overrideInThirdPerson);
     }
 
     function enqueueChange(change) {
@@ -489,21 +457,15 @@ export function createCraftingTableArm({
             clear();
             return false;
         }
-        if (change.station && [change.station.x, change.station.y, change.station.z].every(Number.isFinite)) {
-            station = { x: change.station.x, y: change.station.y, z: change.station.z };
-        }
         if (change.action === 'open') {
             queue.length = 0;
             currentGesture = null;
-            setHeldItem(null);
-            root.visible = false;
-            if (root.parent) root.removeFromParent();
+            endOverride(overrideInThirdPerson);
             return false;
         }
         const gesture = buildGesture(change);
         if (!gesture) return false;
 
-        // Compacta entradas idênticas seguidas (cliques rápidos no mesmo slot).
         const last = queue[queue.length - 1];
         if (sameGestureTarget(last, gesture)) {
             last.item = gesture.item ?? last.item;
@@ -514,13 +476,11 @@ export function createCraftingTableArm({
             queue.push(gesture);
         }
 
-        // Se já está animando quando chega novo gesto, acelera para manter sincronia.
         if (currentGesture) {
-            const targetDuration = FAST_DURATION;
-            if (currentGesture.duration > targetDuration) {
+            if (currentGesture.duration > FAST_DURATION) {
                 const progress = clamp(currentGesture.elapsed / Math.max(1e-4, currentGesture.duration), 0, 1);
-                currentGesture.duration = targetDuration;
-                currentGesture.elapsed = progress * targetDuration;
+                currentGesture.duration = FAST_DURATION;
+                currentGesture.elapsed = progress * FAST_DURATION;
             }
         } else {
             startNextGesture();
@@ -528,156 +488,149 @@ export function createCraftingTableArm({
         return true;
     }
 
-    function computeRigFrame(context) {
-        const yaw = safeNum(context?.yaw, 0);
-        const playerPos = context?.playerPos || { x: 0, y: 0, z: 0 };
-        const eyeY = safeNum(context?.eyeY, 1.62);
-        const thirdView = Boolean(context?.thirdViewActive);
-        const fwdX = -Math.sin(yaw);
-        const fwdZ = -Math.cos(yaw);
-        const rightX = Math.cos(yaw);
-        const rightZ = -Math.sin(yaw);
-
-        if (thirdView && context?.shoulderWorld && [context.shoulderWorld.x, context.shoulderWorld.y, context.shoulderWorld.z].every(Number.isFinite)) {
-            writeVec(_shoulder, context.shoulderWorld.x, context.shoulderWorld.y, context.shoulderWorld.z);
-        } else if (thirdView) {
-            writeVec(
-                _shoulder,
-                safeNum(playerPos.x) + rightX * (6.08 * UNIT),
-                safeNum(playerPos.y) + 24 * UNIT,
-                safeNum(playerPos.z) + rightZ * (6.08 * UNIT),
-            );
-        } else {
-            writeVec(
-                _shoulder,
-                safeNum(playerPos.x) + rightX * 0.34 + fwdX * 0.06,
-                safeNum(playerPos.y) + eyeY - 0.24,
-                safeNum(playerPos.z) + rightZ * 0.34 + fwdZ * 0.06,
-            );
-        }
-
+    function sampleGestureLocal(gesture, progress) {
         writeVec(
-            _rest,
-            _shoulder.x + fwdX * 0.24 + rightX * 0.14,
-            _shoulder.y - 0.34,
-            _shoulder.z + fwdZ * 0.24 + rightZ * 0.14,
+            _restLocal,
+            restRightArmPos.x + 0.04,
+            restRightArmPos.y - 0.50,
+            restRightArmPos.z + 0.24,
         );
-        writeVec(
-            _pole,
-            rightX * 0.85 - fwdX * 0.15,
-            -0.85,
-            rightZ * 0.85 - fwdZ * 0.15,
-        );
-    }
-
-    function sampleGesture(gesture, progress) {
         if (gesture.action === 'fill') {
-            readSlotTarget(gesture.toSlot, _to);
+            worldSlotToLocal(gesture.toSlot, _toLocal);
             if (progress < 0.55) {
                 setHeldItem(gesture.item);
-                sampleArmArc(_rest, _to, progress / 0.55, DEFAULT_ARC_HEIGHT, _target);
+                sampleArmArc(_restLocal, _toLocal, progress / 0.55, DEFAULT_ARC_HEIGHT, _targetLocal);
             } else {
                 setHeldItem(null);
-                sampleArmArc(_to, _rest, (progress - 0.55) / 0.45, DEFAULT_ARC_HEIGHT * 0.6, _target);
+                sampleArmArc(_toLocal, _restLocal, (progress - 0.55) / 0.45, DEFAULT_ARC_HEIGHT * 0.6, _targetLocal);
             }
             return;
         }
         if (gesture.action === 'empty') {
-            readSlotTarget(gesture.fromSlot, _to);
+            worldSlotToLocal(gesture.fromSlot, _toLocal);
             if (progress < 0.5) {
                 setHeldItem(null);
-                sampleArmArc(_rest, _to, progress / 0.5, DEFAULT_ARC_HEIGHT * 0.8, _target);
+                sampleArmArc(_restLocal, _toLocal, progress / 0.5, DEFAULT_ARC_HEIGHT * 0.8, _targetLocal);
             } else {
                 setHeldItem(gesture.item);
-                sampleArmArc(_to, _rest, (progress - 0.5) / 0.5, DEFAULT_ARC_HEIGHT * 0.6, _target);
+                sampleArmArc(_toLocal, _restLocal, (progress - 0.5) / 0.5, DEFAULT_ARC_HEIGHT * 0.6, _targetLocal);
             }
             return;
         }
         if (gesture.action === 'move') {
-            readSlotTarget(gesture.fromSlot, _from);
-            readSlotTarget(gesture.toSlot, _to);
+            worldSlotToLocal(gesture.fromSlot, _fromLocal);
+            worldSlotToLocal(gesture.toSlot, _toLocal);
             if (progress < 0.3) {
                 setHeldItem(null);
-                sampleArmArc(_rest, _from, progress / 0.3, DEFAULT_ARC_HEIGHT * 0.7, _target);
+                sampleArmArc(_restLocal, _fromLocal, progress / 0.3, DEFAULT_ARC_HEIGHT * 0.7, _targetLocal);
             } else if (progress < 0.72) {
                 setHeldItem(gesture.item);
-                sampleArmArc(_from, _to, (progress - 0.3) / 0.42, DEFAULT_ARC_HEIGHT, _target);
+                sampleArmArc(_fromLocal, _toLocal, (progress - 0.3) / 0.42, DEFAULT_ARC_HEIGHT, _targetLocal);
             } else {
                 setHeldItem(null);
-                sampleArmArc(_to, _rest, (progress - 0.72) / 0.28, DEFAULT_ARC_HEIGHT * 0.5, _target);
+                sampleArmArc(_toLocal, _restLocal, (progress - 0.72) / 0.28, DEFAULT_ARC_HEIGHT * 0.5, _targetLocal);
             }
             return;
         }
         if (gesture.action === 'swap') {
-            readSlotTarget(gesture.toSlot, _to);
+            worldSlotToLocal(gesture.toSlot, _toLocal);
             if (progress < 0.5) {
                 setHeldItem(null);
-                sampleArmArc(_rest, _to, progress / 0.5, DEFAULT_ARC_HEIGHT * 0.65, _target);
+                sampleArmArc(_restLocal, _toLocal, progress / 0.5, DEFAULT_ARC_HEIGHT * 0.65, _targetLocal);
             } else {
                 setHeldItem(gesture.item);
-                sampleArmArc(_to, _rest, (progress - 0.5) / 0.5, DEFAULT_ARC_HEIGHT * 0.55, _target);
+                sampleArmArc(_toLocal, _restLocal, (progress - 0.5) / 0.5, DEFAULT_ARC_HEIGHT * 0.55, _targetLocal);
             }
             return;
         }
         // craft: varredura rápida até o centro da mesa (slot 4) recolhendo o resultado.
-        readSlotTarget(gesture.fromSlot ?? 0, _from);
-        readSlotTarget(4, _mid);
+        worldSlotToLocal(gesture.fromSlot ?? 0, _fromLocal);
+        worldSlotToLocal(4, _midLocal);
         if (progress < 0.45) {
             setHeldItem(null);
-            sampleArmArc(_rest, _from, progress / 0.45, DEFAULT_ARC_HEIGHT * 0.5, _target);
+            sampleArmArc(_restLocal, _fromLocal, progress / 0.45, DEFAULT_ARC_HEIGHT * 0.5, _targetLocal);
         } else if (progress < 0.68) {
             setHeldItem(gesture.result);
-            sampleArmArc(_from, _mid, (progress - 0.45) / 0.23, DEFAULT_ARC_HEIGHT * 0.35, _target);
+            sampleArmArc(_fromLocal, _midLocal, (progress - 0.45) / 0.23, DEFAULT_ARC_HEIGHT * 0.35, _targetLocal);
         } else {
             setHeldItem(gesture.result);
-            sampleArmArc(_mid, _rest, (progress - 0.68) / 0.32, DEFAULT_ARC_HEIGHT * 0.6, _target);
+            sampleArmArc(_midLocal, _restLocal, (progress - 0.68) / 0.32, DEFAULT_ARC_HEIGHT * 0.6, _targetLocal);
         }
     }
 
     function update(dt, context = {}) {
         if (disposed) return api;
-        if (context?.station && [context.station.x, context.station.y, context.station.z].every(Number.isFinite)) {
-            station = { x: context.station.x, y: context.station.y, z: context.station.z };
-        }
+        const thirdViewActive = Boolean(context?.thirdViewActive);
         if (!currentGesture && queue.length > 0) startNextGesture();
         if (!currentGesture) {
-            if (root.visible) root.visible = false;
+            if (overrideActive) endOverride(thirdViewActive);
             return api;
         }
+
+        if (!overrideActive) beginOverride(thirdViewActive);
+        else overrideInThirdPerson = thirdViewActive;
+
+        if (!thirdViewActive) {
+            applyFirstPersonVisibility(context?.showFirstPersonBody);
+            // Evita escala vertical não-uniforme (agachamento) ao girar o braço real em 1ª pessoa.
+            root.scale.set(1, 1, 1);
+        } else if (resolvedHeldAnchor) {
+            resolvedHeldAnchor.visible = false;
+        }
+
+        // Atualiza a matriz inversa de `root` para converter alvos de mundo → espaço rígido local.
+        root.updateMatrixWorld(true);
+        _invRoot.copy(root.matrixWorld).invert();
 
         const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
         currentGesture.elapsed += step;
         const progress = clamp(currentGesture.elapsed / Math.max(1e-4, currentGesture.duration), 0, 1);
 
-        if (root.parent !== scene) scene.add(root);
-        root.visible = true;
-        applyAppearance();
-        computeRigFrame(context);
-        sampleGesture(currentGesture, progress);
+        sampleGestureLocal(currentGesture, progress);
 
-        // Permite alcance visual confortável até a bancada sem hiperextender o solver.
-        const distToTarget = Math.hypot(_target.x - _shoulder.x, _target.y - _shoulder.y, _target.z - _shoulder.z);
-        const baseReach = (baseUpper + baseLower) * 0.9;
-        const scale = distToTarget > baseReach
-            ? Math.min(MAX_STRETCH_FACTOR, distToTarget / baseReach)
-            : 1;
-        const curUpper = baseUpper * scale;
-        const curLower = baseLower * scale;
+        // Inclina o tronco suavemente para frente (até MAX_TORSO_LEAN) se o alvo
+        // estiver além de `maxReach`, deslocando o ombro de forma rígida sem esticar o braço.
+        const rawDist = Math.hypot(
+            _targetLocal.x - restRightArmPos.x,
+            _targetLocal.y - restRightArmPos.y,
+            _targetLocal.z - restRightArmPos.z,
+        );
+        const lean = rawDist > maxReach
+            ? clamp((rawDist - maxReach) / 0.85, 0, 1) * MAX_TORSO_LEAN
+            : 0;
+        if (torso) torso.rotation.x = lean;
+        rightArm.position.set(
+            restRightArmPos.x,
+            waistY + shoulderFromWaist * Math.cos(lean),
+            restRightArmPos.z + shoulderFromWaist * Math.sin(lean),
+        );
+        writeVec(_shoulderLocal, rightArm.position.x, rightArm.position.y, rightArm.position.z);
 
+        // Resolve IK estritamente rígido nos comprimentos reais medidos.
         solveTwoBoneArmIK({
-            shoulder: _shoulder,
-            target: _target,
-            upperLen: curUpper,
-            lowerLen: curLower,
-            poleHint: _pole,
+            shoulder: _shoulderLocal,
+            target: _targetLocal,
+            upperLen,
+            lowerLen,
+            poleHint: _poleLocal,
         }, _ik);
 
-        orientSegment(upperArm, _shoulder, _ik.elbow, curUpper);
-        orientSegment(forearm, _ik.elbow, _ik.hand, curLower);
+        _upperDir.set(_ik.elbow.x - _shoulderLocal.x, _ik.elbow.y - _shoulderLocal.y, _ik.elbow.z - _shoulderLocal.z);
+        _lowerDir.set(_ik.hand.x - _ik.elbow.x, _ik.hand.y - _ik.elbow.y, _ik.hand.z - _ik.elbow.z);
 
-        if (lightObject && station) {
-            lightObject(root, station.x + 0.5, station.y + 1.25, station.z + 0.5);
-        }
+        setBoneDirection(_upperQuat, _upperDir, _refRight, _yAxis, _xAxis, _zAxis, _basis);
+        rightArm.quaternion.copy(_upperQuat);
+        rightArm.scale.set(1, 1, 1);
+
+        _upperQuatInv.copy(_upperQuat).invert();
+        _lowerDir.applyQuaternion(_upperQuatInv);
+        setBoneDirection(_elbowQuat, _lowerDir, _refRight, _yAxis, _xAxis, _zAxis, _basis);
+        elbow.quaternion.copy(_elbowQuat);
+        elbow.scale.set(1, 1, 1);
+        handTipAnchor.scale.set(1, 1, 1);
+
+        playerArmor?.sync?.();
+        root.updateMatrixWorld(true);
 
         if (progress >= 1) startNextGesture();
         return api;
@@ -691,14 +644,11 @@ export function createCraftingTableArm({
         return !disposed && Boolean(currentGesture);
     }
 
-    function clear() {
+    function clear(currentThirdView = overrideInThirdPerson) {
         if (disposed) return api;
         queue.length = 0;
         currentGesture = null;
-        station = null;
-        setHeldItem(null);
-        root.visible = false;
-        if (root.parent) root.removeFromParent();
+        endOverride(currentThirdView);
         return api;
     }
 
@@ -728,17 +678,17 @@ export function createCraftingTableArm({
         disposed = true;
         for (const entry of previewCache.values()) disposePreviewEntry(entry);
         previewCache.clear();
-        for (const geo of ownGeometries) geo.dispose?.();
-        ownGeometries.length = 0;
-        for (const mat of ownMaterials) mat.dispose?.();
-        ownMaterials.length = 0;
+        if (handTipAnchor.parent === elbow) elbow.remove(handTipAnchor);
     }
 
     const api = {
         root,
-        upperArm,
-        forearm,
+        rightArm,
+        elbow,
         handTipAnchor,
+        upperLen,
+        lowerLen,
+        maxReach,
         enqueueChange,
         update,
         isActive,
