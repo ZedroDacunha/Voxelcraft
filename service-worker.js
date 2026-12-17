@@ -25,7 +25,7 @@
 // versões antigas do cache.
 
 const CACHE_PREFIX = 'voxel-sandbox';
-const CACHE_VERSION = 'v79';
+const CACHE_VERSION = 'v80';
 const CACHE_NAME = `${CACHE_PREFIX}-${CACHE_VERSION}`;
 const OFFLINE_DOCUMENT = './index.html';
 const TOOLS_PATH = new URL('./tools/', self.location).pathname;
@@ -135,6 +135,8 @@ const MINIMUM_SHELL = [
     // Itens 3D sobre o tampo da bancada (Parte 2): o display da grade 3x3
     // entra no grafo do game.js e precisa estar na casca offline.
     './src/player/crafting-table-items.js',
+    // Braço direito articulado sobre a bancada (Parte 3).
+    './src/player/crafting-table-arm.js',
 ];
 
 // Imagens que o jogo carrega já dentro do mundo (não aparecem no index.html).
