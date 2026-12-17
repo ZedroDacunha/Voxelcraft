@@ -2638,24 +2638,19 @@ function animate() {
     fxaa.begin();
     renderer.clear();
     renderer.render(scene, visualCamera);
+    // Pausado a mão sai; na bancada aberta os dois braços ficam visíveis igual à
+    // 1ª pessoa (sem item segurado nem clone esquerdo duplicado durante o alcance).
+    const hideHeldForTable = Boolean(craftingTableShowing && heldAnchor);
+    const hideLeftForArm = Boolean(craftingTableArm?.isActive() && firstPersonArms?.left);
+    const prevHeldVis = hideHeldForTable ? heldAnchor.visible : true;
+    const prevLeftVis = hideLeftForArm ? firstPersonArms.left.visible : true;
+    if (hideHeldForTable) heldAnchor.visible = false;
+    if (hideLeftForArm) firstPersonArms.left.visible = false;
     renderer.clearDepth();
-    // Pausado, a mão sai do quadro: o fundo do menu é o mundo limpo. Na bancada
-    // aberta os dois braços permanecem visíveis igual à 1ª pessoa (ocultando só
-    // o item segurado para não cobrir o slot 8); enquanto o braço articulado
-    // entra pela esquerda, o clone esquerdo cede vez sem duplicar braço.
-    if (!pauseMenuShown && !sleep.active && !thirdViewActive) {
-        const armActive = Boolean(craftingTableArm?.isActive());
-        const hideHeldForTable = Boolean(craftingTableShowing && heldAnchor);
-        const hideLeftForArm = Boolean(armActive && firstPersonArms?.left);
-        const prevHeldVis = hideHeldForTable ? heldAnchor.visible : true;
-        const prevLeftVis = hideLeftForArm ? firstPersonArms.left.visible : true;
-        if (hideHeldForTable) heldAnchor.visible = false;
-        if (hideLeftForArm) firstPersonArms.left.visible = false;
-        renderer.render(handScene, handCamera);
-        if (hideHeldForTable) heldAnchor.visible = prevHeldVis;
-        if (hideLeftForArm) firstPersonArms.left.visible = prevLeftVis;
-    }
+    if (!pauseMenuShown && !sleep.active && !thirdViewActive) renderer.render(handScene, handCamera);
     fxaa.end();
+    if (hideHeldForTable) heldAnchor.visible = prevHeldVis;
+    if (hideLeftForArm) firstPersonArms.left.visible = prevLeftVis;
 
     const cpu = performance.now() - now;
     perf.sum += cpu; perf.frames++; perf.t += rawDt;
