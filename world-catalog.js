@@ -43,6 +43,11 @@ export const TILE = { GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, WOOD: 4, C
                // mesmas 10 linhas do atlas.
                LEAVES_TOP: 59,
                LEAVES_BOTTOM: 61,
+               // Faces de topo e base da pedra estratificada (granito salpicado
+               // com mica), usando os slots 62 e 63 dentro das mesmas 10 linhas
+               // do atlas. As laterais e o fundo dos minérios usam TILE.STONE.
+               STONE_TOP: 62,
+               STONE_BOTTOM: 63,
                // Cascalho: granulado mineral (seixos + grãos), desenhado em
                // src/textures/block-textures.js.
                GRAVEL: 46,
@@ -187,7 +192,7 @@ export const BED_VARIANTS = Object.freeze([
 
 export const BLOCKS = {
     [ID.GRASS]: { name: 'Grama',      hardness: 0.6, drop: ID.DIRT,   tool: 'shovel', tiles: { top: TILE.GRASS_TOP, side: TILE.GRASS_SIDE, bottom: TILE.DIRT } },
-    [ID.STONE]: { name: 'Pedra',      hardness: 1.5, drop: ID.COBBLE, tool: 'pickaxe', requiresTool: true, minTier: 1, tiles: allFaces(TILE.STONE) },
+    [ID.STONE]: { name: 'Pedra',      hardness: 1.5, drop: ID.COBBLE, tool: 'pickaxe', requiresTool: true, minTier: 1, tiles: { top: TILE.STONE_TOP, side: TILE.STONE, bottom: TILE.STONE_BOTTOM } },
     [ID.LOG]: { name: 'Madeira',    hardness: 2.0, drop: ID.LOG,    tool: 'axe',    tiles: { top: TILE.WOOD_END, side: TILE.WOOD, bottom: TILE.WOOD_END } },
     [ID.DIRT]: { name: 'Terra',      hardness: 0.5, drop: ID.DIRT,   tool: 'shovel', tiles: allFaces(TILE.DIRT) },
     [ID.COBBLE]: { name: 'Pedregulho', hardness: 2.0, drop: ID.COBBLE, tool: 'pickaxe', requiresTool: true, minTier: 1, tiles: allFaces(TILE.COBBLE) },

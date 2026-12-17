@@ -3,6 +3,7 @@ import { woolPixel } from './src/textures/wool-textures.js';
 import { soilPixel, grassTopPixel, grassSidePixel } from './world-ground-textures.js';
 import { trunkBarkPixel, trunkEndPixel } from './world-trunk-textures.js';
 import { leafPixel, leafTopPixel, leafBottomPixel } from './world-leaf-textures.js';
+import { stonePixel as stoneSidePixel, stoneTopPixel, stoneBottomPixel } from './world-stone-textures.js';
 import { hash2, mulberry32 } from './world-math.js';
 import { copperArmorSprite } from './world-copper-armor-icons.js';
 import { ironArmorSprite } from './world-iron-armor-icons.js';
@@ -122,13 +123,7 @@ export function speleothemPixel(role, x, y) {
  * tinha outra textura. Quem muda a pedra muda o fundo de todo minério junto.
  */
 export function stonePixel(x, y, alt = 0) {
-    const stratum = hash2(Math.floor(x / 4), Math.floor(y / 2), 5021 + alt * 113);
-    const grain = hash2(Math.floor(x / 2), Math.floor(y / 2), 641 + alt * 197);
-    const fleck = hash2(x, y, 1801 + alt * 67);
-    let c = 124 + (stratum - 0.5) * 18 + (grain - 0.5) * 12;
-    if (fleck > 0.975) c += 12;
-    else if (fleck < 0.025) c -= 12;
-    return [c, c + 1, c + 2];
+    return stoneSidePixel(x, y, alt);
 }
 
 function cobblePixel(x, y, variant) {
@@ -1236,6 +1231,10 @@ export function createTilePixelSource() {
                 // A mesma pedra que serve de fundo para todo minério.
                 return stonePixel(x, y, alt);
             }
+            case TILE.STONE_TOP:
+                return stoneTopPixel(x, y);
+            case TILE.STONE_BOTTOM:
+                return stoneBottomPixel(x, y);
             case TILE.COBBLE: {
                 return cobblePixel(x, y, alt);
             }
