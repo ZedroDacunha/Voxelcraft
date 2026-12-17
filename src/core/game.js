@@ -1,6 +1,7 @@
 import { beginAiSensorFrame } from '../entities/ai-sensor-budget.js';
 import { createFirstPersonBody } from '../player/player-first-person-body.js';
 import { createCraftingTableItemDisplay } from '../player/crafting-table-items.js';
+import { createCraftingTableArm } from '../player/crafting-table-arm.js';
 
 
 import { clamp01, hash2, mulberry32, Noise2D, smoothstep } from '../../world-math.js';
@@ -273,15 +274,154 @@ function clearCraftingTableItems() {
     craftingTableItemsStation = null;
 }
 
+// Braço direito articulado sobre a bancada (Parte 3 da bancada imersiva).
+let craftingTableArm = null;
+let craftingTableArmFailed = false;
+const armShoulderWorld = new THREE.Vector3();
+let armHiddenRightParts = null;
+
+function restoreThirdPersonRightArm(restoreVisibility = true) {
+    if (!armHiddenRightParts) return;
+    if (restoreVisibility) {
+        for (const part of armHiddenRightParts) part.visible = true;
+    }
+    armHiddenRightParts = null;
+}
+
+function hideThirdPersonRightArm() {
+    if (armHiddenRightParts || !playerModel?.root) return;
+    const parts = [];
+    if (playerModel.rightArm?.visible) parts.push(playerModel.rightArm);
+    playerModel.root.traverse(part => {
+        if (part.name === 'chest-right-pivot' && part.visible) parts.push(part);
+    });
+    for (const part of parts) part.visible = false;
+    armHiddenRightParts = parts;
+}
+
+function createArmItemPreview(item) {
+    if (!item || item.id == null || !world) return null;
+    const def = ITEMS[item.id];
+    if (!def) return null;
+    const block = !def.sprite
+        ? (BLOCKS[def.block ?? item.id] ?? null)
+        : (def.sprite.kind === 'block' && def.block != null ? (BLOCKS[def.block] ?? null) : null);
+    const isBlock = Boolean(block && block.tiles);
+    let geometry = null;
+    let sourceMat = spriteMaterial;
+    let usesVertexColors = true;
+    if (isBlock) {
+        if (block.render === 'instanced' && typeof createTallGrassGeometry === 'function') {
+            geometry = createTallGrassGeometry({ THREE }).scale(0.32, 0.32, 0.32);
+            sourceMat = tallGrassMaterial;
+            usesVertexColors = true;
+        } else {
+            geometry = buildCubeGeo(block.tiles, 0.13);
+            sourceMat = block.render === 'cutout' ? world.itemCutoutMaterial
+                : block.render === 'liquid' ? world.water.material : world.material;
+            usesVertexColors = false;
+        }
+    } else if (def.sprite) {
+        const pixels = textureTools.spritePixels(def.sprite.kind, def.sprite.mat);
+        if (!pixels) return null;
+        geometry = buildSpriteGeo(pixels, 0.012, 0.012);
+        sourceMat = spriteMaterial;
+        usesVertexColors = true;
+    }
+    if (!geometry) return null;
+    const material = sourceMat?.clone ? sourceMat.clone() : new THREE.MeshLambertMaterial();
+    material.vertexColors = usesVertexColors;
+    material.needsUpdate = true;
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.frustumCulled = false;
+    if (!isBlock) {
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.y = 0.02;
+    }
+    return mesh;
+}
+
+function getCraftingArmAppearance() {
+    const chestId = armorSlots?.[1]?.id;
+    const mat = chestId != null ? ITEMS[chestId]?.sprite?.mat : null;
+    return { armorTier: mat || null };
+}
+
+function initCraftingTableArm() {
+    if (craftingTableArm || craftingTableArmFailed) return craftingTableArm;
+    const display = initCraftingTableItems();
+    if (!display) return null;
+    craftingTableArm = createCraftingTableArm({
+        THREE,
+        scene,
+        getSlotWorldPosition: display.getSlotWorldPosition,
+        createItemPreview: createArmItemPreview,
+        getArmAppearance: getCraftingArmAppearance,
+        lightObject: lightWorldObject,
+    });
+    return craftingTableArm;
+}
+
+function updateCraftingTableArm(dt, thirdViewActive) {
+    if (craftingTableArmFailed) {
+        restoreThirdPersonRightArm(thirdViewActive);
+        return;
+    }
+    try {
+        const arm = initCraftingTableArm();
+        if (!arm) return;
+        const station = isCraftingTableOpen() && inventoryOpen && !pauseMenuShown && !dead
+            ? getCraftingTableStation() : null;
+        const active = Boolean(station)
+            && world?.getBlock(station.x, station.y, station.z) === ID.CRAFTING_TABLE;
+        if (!active) {
+            arm.clear();
+            restoreThirdPersonRightArm(thirdViewActive);
+            return;
+        }
+        let shoulderWorld = null;
+        if (thirdViewActive && playerModel?.rightArm) {
+            playerModel.root.updateMatrixWorld(true);
+            playerModel.rightArm.getWorldPosition(armShoulderWorld);
+            shoulderWorld = armShoulderWorld;
+        }
+        arm.update(dt, {
+            playerPos: player.pos,
+            yaw: look.yaw,
+            eyeY: player.eye,
+            station,
+            thirdViewActive,
+            shoulderWorld,
+        });
+        if (thirdViewActive && arm.isActive()) hideThirdPersonRightArm();
+        else restoreThirdPersonRightArm(thirdViewActive);
+    } catch (error) {
+        craftingTableArmFailed = true;
+        console.error('Braço articulado da bancada desativado após falha:', error);
+        restoreThirdPersonRightArm(thirdViewActive);
+        try { craftingTableArm?.clear(); } catch { /* sem braço para limpar */ }
+    }
+}
+
 function handleCraftingGridChange(change) {
     const display = initCraftingTableItems();
     if (!display) return;
     if (!change || change.action === 'close' || !change.station) {
         clearCraftingTableItems();
+        craftingTableArm?.clear();
+        restoreThirdPersonRightArm(cameraView !== 'first');
         return;
     }
     setCraftingTableItemsStation(change.station);
     if (Array.isArray(change.slots)) display.syncSlots(change.slots);
+    if (!craftingTableArmFailed) {
+        try { initCraftingTableArm()?.enqueueChange(change); }
+        catch (error) {
+            craftingTableArmFailed = true;
+            console.error('Braço articulado da bancada desativado após falha:', error);
+            restoreThirdPersonRightArm(cameraView !== 'first');
+        }
+    }
 }
 
 // O display 3D é cosmético e roda no topo de `animate()`, antes do `renderer.render`.
@@ -729,6 +869,7 @@ function initGameplayAssets() {
     buildInventoryUI();
     buildRecipeList();
     initCraftingTableItems();
+    initCraftingTableArm();
     
     
     updateHotbarUI();
@@ -2390,6 +2531,7 @@ function animate() {
     const firstPersonBodyView = !thirdViewActive;
     if (thirdViewActive || playerModel.root.visible) updatePlayerBody(firstPersonBodyView);
     updatePlayerVoxelLight(dt, firstPersonBodyView);
+    updateCraftingTableArm(dt, thirdViewActive);
     let visualCamera = thirdViewActive?thirdCamera:camera;
     if (!thirdViewActive && !sleep.active && (swimState.blend > 0 || currentEatPose.camNod > 0)) {
         // Só a imagem balança. A câmera original continua nos olhos e é usada
@@ -2469,8 +2611,9 @@ function animate() {
     renderer.render(scene, visualCamera);
     renderer.clearDepth();
     // Pausado, a mão sai do quadro: o fundo do menu é o mundo, sem um braço
-    // atravessado na frente. Na bancada a mão continua: a câmera é a mesma 1ª pessoa.
-    if (!pauseMenuShown && !sleep.active && !thirdViewActive) renderer.render(handScene, handCamera);
+    // atravessado na frente. Na bancada a mão sai enquanto o braço articulado
+    // estiver ativo alcançando os quadrantes, e volta ao recolher.
+    if (!pauseMenuShown && !sleep.active && !thirdViewActive && !craftingTableArm?.isActive()) renderer.render(handScene, handCamera);
     fxaa.end();
 
     const cpu = performance.now() - now;
