@@ -179,9 +179,10 @@ test('contrato de integração: bancada abre e fecha sem mover a câmera em 1ª 
     assert.ok(thirdMatch, 'bloco de visão de 1ª/3ª pessoa deve existir');
     assert.doesNotMatch(thirdMatch[0], /crafting/i, 'bancada não altera visibilidade do corpo nem a 3ª pessoa');
     assert.match(game, /const thirdViewActive = updateThirdPerson\(\);/);
-    // Com a bancada aberta ou o braço articulado em movimento, a mão em 1ª pessoa
-    // sai da frente para deixar todo o tampo 3×3 livre (sem bloco tampando o slot 8).
-    assert.match(game, /if \(!pauseMenuShown && !sleep\.active && !thirdViewActive && !craftingTableShowing && !craftingTableArm\?\.isActive\(\)\) renderer\.render\(handScene, handCamera\);/);
+    // Com a bancada aberta os dois braços em 1ª pessoa continuam visíveis (só
+    // o item segurado sai para não cobrir o slot 8); durante a animação do braço
+    // articulado pela esquerda, o braço esquerdo de `handScene` cede vez.
+    assert.match(game, /if \(hideHeldForTable\) heldAnchor\.visible = false;[\s\S]*?if \(hideLeftForArm\) firstPersonArms\.left\.visible = false;[\s\S]*?if \(!pauseMenuShown && !sleep\.active && !thirdViewActive\) renderer\.render\(handScene, handCamera\);/);
 
     // O laço principal roda o tween do olhar todo quadro, antes do display 3D.
     assert.match(game, /updateCraftingTableLook\(dt\);\s*\/\/[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*updateCraftingTableItems\(dt\);/,

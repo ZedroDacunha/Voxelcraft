@@ -313,7 +313,7 @@ test('código do braço não contém escalonamento dinâmico nem caixas substitu
     assert.match(gameSrc, /playerArmor,/);
     assert.match(gameSrc, /heldItemAnchor:\s*playerHeldItem\?\.anchor/);
     assert.doesNotMatch(gameSrc, /hideThirdPersonRightArm|restoreThirdPersonRightArm|getCraftingArmAppearance/);
-    assert.match(gameSrc, /!thirdViewActive\s*&&\s*!craftingTableShowing\s*&&\s*!craftingTableArm\?\.isActive\(\)\)\s*renderer\.render\(handScene,\s*handCamera\)/);
+    assert.match(gameSrc, /hideHeldForTable[\s\S]*?hideLeftForArm[\s\S]*?if \(!pauseMenuShown && !sleep\.active && !thirdViewActive\) renderer\.render\(handScene, handCamera\);/);
     assert.match(gameSrc, /if \(craftingTableShowing\) \{\s*selectionCenter\.set\(0, -2, 0\);\s*selectionGlow\.value = 0;\s*\}/);
 });
 
