@@ -1,241 +1,311 @@
-// Braço direito articulado da bancada de trabalho (Parte 3).
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
 import * as THREE from '../vendor/three/three.module.js';
 import { ID } from '../world-catalog.js';
+import { PLAYER_MODEL_HEIGHT, createPlayerModel } from '../src/player/player-model.js';
+import { rigLocomotion } from '../src/player/player-locomotion.js';
+import { createPlayerHeldItem } from '../src/player/player-held-item.js';
+import { createPlayerArmor } from '../src/player/player-armor.js';
+import { createFirstPersonBody } from '../src/player/player-first-person-body.js';
 import {
-    solveTwoBoneArmIK,
-    sampleArmArc,
     createCraftingTableArm,
+    measureRightArmLengths,
+    sampleArmArc,
+    solveTwoBoneArmIK,
 } from '../src/player/crafting-table-arm.js';
 
-const approx = (actual, expected, eps = 1e-5, msg = '') =>
-    assert.ok(Math.abs(actual - expected) <= eps, `${msg}esperado ${expected}, recebeu ${actual}`);
+const UNIT = PLAYER_MODEL_HEIGHT / 32;
 
-const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+function createFixture(slotZ = 0.72) {
+    const model = createPlayerModel(THREE);
+    const locomotionRig = rigLocomotion(THREE, model);
+    const heldItem = createPlayerHeldItem(THREE, model.rightArm);
+    // Replica o reanexo real de `rigLocomotion` quando `heldItem` já existe.
+    locomotionRig.elbows[1].attach(heldItem.anchor);
+    const armor = createPlayerArmor(THREE, model, UNIT);
+    const firstPersonBody = createFirstPersonBody(model);
+    let slotOffset = { x: 0, y: 1.0, z: slotZ };
+    const previews = [];
 
-function finiteVec(v) {
-    return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
-}
-
-function makeSlotGetter(table = { x: 0, y: 0, z: 0 }) {
-    const cell = 4.5 / 16;
-    return (slotIndex, out = {}) => {
-        const i = Math.max(0, Math.min(8, Math.floor(slotIndex)));
-        const row = Math.floor(i / 3);
-        const col = i % 3;
-        out.x = table.x + 0.5 + (col - 1) * cell;
-        out.y = table.y + 1.0;
-        out.z = table.z + 0.5 + (row - 1) * cell;
-        return out;
-    };
-}
-
-function makeArm(overrides = {}) {
-    const scene = new THREE.Scene();
-    const lightCalls = [];
-    const createdPreviews = [];
-    const disposedPreviews = [];
     const arm = createCraftingTableArm({
         THREE,
-        scene,
-        getSlotWorldPosition: makeSlotGetter({ x: 0, y: 0, z: 0 }),
-        createItemPreview: (item) => {
-            const geo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
-            const mat = new THREE.MeshLambertMaterial({ color: 0xcc8844 });
-            const origGeoDispose = geo.dispose.bind(geo);
-            const origMatDispose = mat.dispose.bind(mat);
-            geo.dispose = () => { disposedPreviews.push(geo); origGeoDispose(); };
-            mat.dispose = () => { disposedPreviews.push(mat); origMatDispose(); };
-            const mesh = new THREE.Mesh(geo, mat);
-            mesh.name = `preview-${item.id}`;
-            createdPreviews.push({ item, mesh, geo, mat });
+        playerModel: model,
+        elbow: locomotionRig.elbows[1],
+        playerArmor: armor,
+        heldItemAnchor: heldItem.anchor,
+        getSlotWorldPosition(slotIndex, out = {}) {
+            const col = slotIndex % 3;
+            const row = Math.floor(slotIndex / 3);
+            out.x = slotOffset.x + (col - 1) * 0.22;
+            out.y = slotOffset.y;
+            out.z = slotOffset.z + (row - 1) * 0.22;
+            return out;
+        },
+        createItemPreview(item) {
+            const mesh = new THREE.Mesh(
+                new THREE.BoxGeometry(0.1, 0.1, 0.1),
+                new THREE.MeshBasicMaterial(),
+            );
+            mesh.userData.itemId = item.id;
+            previews.push(mesh);
             return mesh;
         },
-        getArmAppearance: () => ({ armorTier: null }),
-        lightObject: (root, x, y, z) => lightCalls.push({ root, x, y, z }),
-        ...overrides,
     });
-    return { arm, scene, lightCalls, createdPreviews, disposedPreviews };
+
+    return {
+        model,
+        locomotionRig,
+        heldItem,
+        armor,
+        firstPersonBody,
+        arm,
+        previews,
+        setSlotOffset(next) { slotOffset = next; },
+    };
 }
 
-test('solveTwoBoneArmIK mantém comprimentos dos ossos e respeita clamp sem NaN', () => {
-    const shoulder = { x: 0.34, y: 1.38, z: 0.5 };
-    const upperLen = 0.36;
-    const lowerLen = 0.38;
-    const poleHint = { x: 0.85, y: -0.85, z: 0 };
+function assertRigidArm(arm, model, elbow, label) {
+    const assertUnitScale = (node, name) => {
+        assert.ok(Math.abs(node.scale.x - 1) < 1e-6, `${label}: ${name}.scale.x=${node.scale.x}`);
+        assert.ok(Math.abs(node.scale.y - 1) < 1e-6, `${label}: ${name}.scale.y=${node.scale.y}`);
+        assert.ok(Math.abs(node.scale.z - 1) < 1e-6, `${label}: ${name}.scale.z=${node.scale.z}`);
+    };
+    assertUnitScale(model.rightArm, 'rightArm');
+    assertUnitScale(elbow, 'elbow');
+    assertUnitScale(arm.handTipAnchor, 'handTipAnchor');
+    for (const child of elbow.children) {
+        if (child.name === 'heldItem') continue;
+        assertUnitScale(child, child.name || 'child');
+    }
+
+    // Comprimentos medidos no espaço local rígido de `model.root`.
+    model.root.updateMatrixWorld(true);
+    const invRoot = new THREE.Matrix4().copy(model.root.matrixWorld).invert();
+    const s = model.rightArm.getWorldPosition(new THREE.Vector3()).applyMatrix4(invRoot);
+    const e = elbow.getWorldPosition(new THREE.Vector3()).applyMatrix4(invRoot);
+    const tipLocal = new THREE.Vector3(0, -arm.lowerLen, 0);
+    const h = tipLocal.applyMatrix4(elbow.matrixWorld).applyMatrix4(invRoot);
+
+    for (const vec of [s, e, h]) {
+        assert.ok(Number.isFinite(vec.x) && Number.isFinite(vec.y) && Number.isFinite(vec.z), `${label}: NaN/Infinity`);
+    }
+    const upperDist = s.distanceTo(e);
+    const lowerDist = e.distanceTo(h);
+    assert.ok(Math.abs(upperDist - arm.upperLen) < 1e-4, `${label}: upperDist=${upperDist} !== ${arm.upperLen}`);
+    assert.ok(Math.abs(lowerDist - arm.lowerLen) < 1e-4, `${label}: lowerDist=${lowerDist} !== ${arm.lowerLen}`);
+    assert.ok(model.torso.rotation.x >= -1e-6 && model.torso.rotation.x <= 0.35 + 1e-6,
+        `${label}: torso.rotation.x fora do limite (${model.torso.rotation.x})`);
+}
+
+test('measureRightArmLengths lê os pivôs reais do personagem (5*unit e 7*unit)', () => {
+    const model = createPlayerModel(THREE);
+    const rig = rigLocomotion(THREE, model);
+    const { upperLen, lowerLen } = measureRightArmLengths(model.rightArm, rig.elbows[1]);
+    assert.ok(Math.abs(upperLen - 5 * UNIT) < 1e-5, `upperLen inesperado: ${upperLen}`);
+    assert.ok(Math.abs(lowerLen - 7 * UNIT) < 1e-5, `lowerLen inesperado: ${lowerLen}`);
+    model.dispose();
+});
+
+test('sampleArmArc faz ease-in-out cúbico com arco positivo no meio e clamp de t', () => {
+    const from = { x: 0, y: 1, z: 0 };
+    const to = { x: 1, y: 1, z: 2 };
+    const start = sampleArmArc(from, to, -0.5, 0.2);
+    const mid = sampleArmArc(from, to, 0.5, 0.2);
+    const end = sampleArmArc(from, to, 1.5, 0.2);
+    assert.deepEqual(start, from);
+    assert.deepEqual(end, to);
+    assert.ok(Math.abs(mid.x - 0.5) < 1e-6);
+    assert.ok(Math.abs(mid.z - 1) < 1e-6);
+    assert.ok(Math.abs(mid.y - 1.2) < 1e-6);
+});
+
+test('solveTwoBoneArmIK mantém ossos estritamente rígidos em qualquer distância e sem NaN', () => {
+    const shoulder = { x: 0.34, y: 1.35, z: 0 };
+    const upperLen = 5 * UNIT;
+    const lowerLen = 7 * UNIT;
+    const maxReach = (upperLen + lowerLen) * 0.985;
+    const minReach = Math.max(0.08, Math.abs(upperLen - lowerLen) + 0.04);
 
     const targets = [
-        { x: 0.2, y: 1.1, z: 0.05 },        // alcance normal
-        { x: 10, y: 10, z: -20 },           // muito além do alcance
-        { x: 0.34, y: 1.38, z: 0.5 },       // exatamente sobre o ombro
-        { x: 0.34, y: 1.39, z: 0.5 },       // muito próximo do ombro
-        { x: 0.34, y: 0.2, z: 0.5 },        // colinear com o eixo Y
+        { label: 'perto', pos: { x: 0.34, y: 1.35, z: 0.001 } },
+        { label: 'normal', pos: { x: 0.15, y: 1.05, z: 0.45 } },
+        { label: '2m', pos: { x: 0.15, y: 1.0, z: 2.0 } },
+        { label: '4m', pos: { x: 0.15, y: 1.0, z: 4.0 } },
+        { label: '6m', pos: { x: 0.15, y: 1.0, z: 6.0 } },
+        { label: 'coincidente', pos: { x: shoulder.x, y: shoulder.y, z: shoulder.z } },
+        { label: 'colinear', pos: { x: shoulder.x, y: shoulder.y - 0.6, z: shoulder.z } },
     ];
-
-    for (const target of targets) {
-        const result = solveTwoBoneArmIK({ shoulder, target, upperLen, lowerLen, poleHint });
-        assert.ok(finiteVec(result.elbow), 'elbow finito');
-        assert.ok(finiteVec(result.hand), 'hand finita');
-        approx(dist(shoulder, result.elbow), upperLen, 1e-4, 'ombro→cotovelo: ');
-        approx(dist(result.elbow, result.hand), lowerLen, 1e-4, 'cotovelo→mão: ');
-        const reach = dist(shoulder, result.hand);
-        assert.ok(reach <= (upperLen + lowerLen) * 0.985 + 1e-5, `clamp máximo (${reach})`);
-        assert.ok(reach >= Math.abs(upperLen - lowerLen), `clamp mínimo (${reach})`);
+    for (const { label, pos } of targets) {
+        const res = solveTwoBoneArmIK({ shoulder, target: pos, upperLen, lowerLen });
+        for (const p of [res.elbow, res.hand]) {
+            assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z), `${label}: NaN`);
+        }
+        const du = Math.hypot(res.elbow.x - shoulder.x, res.elbow.y - shoulder.y, res.elbow.z - shoulder.z);
+        const dl = Math.hypot(res.hand.x - res.elbow.x, res.hand.y - res.elbow.y, res.hand.z - res.elbow.z);
+        const dh = Math.hypot(res.hand.x - shoulder.x, res.hand.y - shoulder.y, res.hand.z - shoulder.z);
+        assert.ok(Math.abs(du - upperLen) < 1e-4, `${label}: upper=${du} !== ${upperLen}`);
+        assert.ok(Math.abs(dl - lowerLen) < 1e-4, `${label}: lower=${dl} !== ${lowerLen}`);
+        assert.ok(dh >= minReach - 1e-4 && dh <= maxReach + 1e-4, `${label}: alcance fora [${minReach}, ${maxReach}] -> ${dh}`);
     }
 });
 
-test('solveTwoBoneArmIK dobra o cotovelo na direção do poleHint (fora/baixo)', () => {
-    const shoulder = { x: 0, y: 1.5, z: 0 };
-    const target = { x: 0, y: 1.2, z: -0.5 };
-    const res = solveTwoBoneArmIK({
-        shoulder, target, upperLen: 0.4, lowerLen: 0.4,
-        poleHint: { x: 1, y: -1, z: 0 },
-    });
-    const mid = { x: (shoulder.x + res.hand.x) / 2, y: (shoulder.y + res.hand.y) / 2, z: (shoulder.z + res.hand.z) / 2 };
-    assert.ok(res.elbow.x > mid.x, `cotovelo deve dobrar para fora (+X): ${res.elbow.x} vs ${mid.x}`);
-    assert.ok(res.elbow.y < mid.y, `cotovelo deve dobrar para baixo (-Y): ${res.elbow.y} vs ${mid.y}`);
+test('reutiliza diretamente o braço real do personagem sem malhas substitutas', () => {
+    const f = createFixture(0.6);
+    assert.equal(f.arm.rightArm, f.model.rightArm);
+    assert.equal(f.arm.elbow, f.locomotionRig.elbows[1]);
+    assert.equal(f.arm.handTipAnchor.parent, f.locomotionRig.elbows[1]);
+
+    const sleeve = f.locomotionRig.elbows[1].getObjectByName('sleeve');
+    const hand = f.locomotionRig.elbows[1].getObjectByName('hand');
+    assert.ok(sleeve && hand, 'malhas reais sleeve/hand devem permanecer sob o cotovelo real');
+    assert.equal(f.arm.elbow.getObjectByName('sleeve'), sleeve);
+    assert.equal(f.arm.elbow.getObjectByName('hand'), hand);
+
+    // Nenhum BoxGeometry substituto criado além do handTipAnchor vazio.
+    assert.equal(f.arm.handTipAnchor.children.length, 0);
+    f.arm.dispose();
+    f.armor.dispose();
+    f.model.dispose();
 });
 
-test('sampleArmArc começa em from, termina em to e eleva no meio', () => {
-    const from = { x: 0.5, y: 1.0, z: 0.8 };
-    const to = { x: -0.2, y: 1.0, z: 0.2 };
-    const start = sampleArmArc(from, to, 0, 0.2);
-    const mid = sampleArmArc(from, to, 0.5, 0.2);
-    const end = sampleArmArc(from, to, 1, 0.2);
-    approx(start.x, from.x); approx(start.y, from.y); approx(start.z, from.z);
-    approx(end.x, to.x); approx(end.y, to.y); approx(end.z, to.z);
-    approx(mid.x, (from.x + to.x) / 2);
-    approx(mid.z, (from.z + to.z) / 2);
-    approx(mid.y, 1.2, 1e-6, 'pico parabólico em t=0.5: ');
-
-    const clamped = sampleArmArc(from, to, 2, 0.2);
-    approx(clamped.y, to.y);
-});
-
-test('createCraftingTableArm anima fill, empty, move, swap e craft e volta ao repouso', () => {
-    const { arm, scene, lightCalls } = makeArm();
-    const ctx = {
-        playerPos: { x: 0.5, y: 0, z: 1.4 },
-        yaw: 0,
-        eyeY: 1.62,
-        station: { x: 0, y: 0, z: 0 },
-        thirdViewActive: false,
-    };
-
-    assert.equal(arm.isActive(), false);
-    assert.equal(arm.isAnimating(), false);
-
-    // open mantém ocioso e invisível.
-    arm.enqueueChange({ action: 'open', station: ctx.station, slots: Array(9).fill(null) });
-    assert.equal(arm.isActive(), false);
-    assert.equal(arm.root.visible, false);
-
-    // fill: começa segurando o item, toca toSlot e recolhe vazio.
-    arm.enqueueChange({ action: 'fill', toSlot: 2, itemId: ID.PLANKS, count: 1, station: ctx.station });
-    assert.equal(arm.isActive(), true);
-    arm.update(0.05, ctx);
-    assert.equal(arm.root.parent, scene);
-    assert.equal(arm.root.visible, true);
-    assert.equal(arm.handTipAnchor.children.length, 1, 'fill segura miniatura na ida');
-    assert.ok(lightCalls.length >= 1, 'ilumina o braço sobre a bancada');
-    arm.update(0.16, ctx);
-    assert.equal(arm.handTipAnchor.children.length, 0, 'fill solta ao recolher');
-    arm.update(0.2, ctx);
-    assert.equal(arm.isActive(), false, 'recolhe após terminar fill');
-    assert.equal(arm.root.visible, false);
-
-    // empty: vai vazio até fromSlot e volta segurando o item.
-    arm.enqueueChange({ action: 'empty', fromSlot: 0, itemId: ID.STONE, count: 1, station: ctx.station });
-    arm.update(0.04, ctx);
-    assert.equal(arm.handTipAnchor.children.length, 0, 'empty vai vazio');
-    arm.update(0.15, ctx);
-    assert.equal(arm.handTipAnchor.children.length, 1, 'empty recolhe com miniatura');
-    arm.update(0.2, ctx);
-    assert.equal(arm.isActive(), false);
-
-    // move: vazio → segura entre fromSlot e toSlot → solta no retorno.
-    arm.enqueueChange({ action: 'move', fromSlot: 0, toSlot: 8, itemId: ID.DIRT, count: 1, station: ctx.station });
-    arm.update(0.04, ctx);
-    assert.equal(arm.handTipAnchor.children.length, 0);
-    arm.update(0.12, ctx);
-    assert.equal(arm.handTipAnchor.children.length, 1);
-    arm.update(0.14, ctx);
-    assert.equal(arm.handTipAnchor.children.length, 0);
-    arm.update(0.2, ctx);
-    assert.equal(arm.isActive(), false);
-
-    // swap: troca a miniatura exibida ao alcançar o slot.
-    arm.enqueueChange({ action: 'swap', fromSlot: 4, toSlot: 4, itemId: ID.STICK, count: 1, station: ctx.station });
-    arm.update(0.04, ctx);
-    assert.equal(arm.handTipAnchor.children.length, 0);
-    arm.update(0.12, ctx);
-    assert.equal(arm.handTipAnchor.children.length, 1);
-    assert.equal(arm.handTipAnchor.children[0].name, `preview-${ID.STICK}`);
-    arm.update(0.2, ctx);
-    assert.equal(arm.isActive(), false);
-
-    // craft: varre até o centro e recolhe com o resultado.
-    arm.enqueueChange({
-        action: 'craft',
-        fromSlot: 1,
-        toSlot: 4,
-        result: { id: ID.CRAFTING_TABLE, count: 1 },
-        station: ctx.station,
-    });
-    arm.update(0.16, ctx);
-    assert.equal(arm.handTipAnchor.children.length, 1);
-    assert.equal(arm.handTipAnchor.children[0].name, `preview-${ID.CRAFTING_TABLE}`);
-    arm.update(0.2, ctx);
-    assert.equal(arm.isActive(), false);
-
-    arm.dispose();
-});
-
-test('fila compacta cliques rápidos e mantém resposta ágil sem acumular atraso', () => {
-    const { arm } = makeArm();
-    const ctx = { playerPos: { x: 0.5, y: 0, z: 1.4 }, yaw: 0, eyeY: 1.62, station: { x: 0, y: 0, z: 0 } };
-
-    // Dispara muitos eventos seguidos (mesmos e diferentes slots).
-    for (let i = 0; i < 20; i++) {
-        arm.enqueueChange({ action: 'fill', toSlot: i % 9, itemId: ID.PLANKS, count: i + 1, station: ctx.station });
+test('mantém scale=(1,1,1) e comprimentos constantes em fill/empty/move/swap/craft e em 2m, 4m e 6m', () => {
+    const f = createFixture(0.65);
+    const actions = [
+        { action: 'fill', toSlot: 4, itemId: 1, count: 1 },
+        { action: 'empty', fromSlot: 4, itemId: 1, count: 1 },
+        { action: 'move', fromSlot: 0, toSlot: 8, itemId: 2, count: 1 },
+        { action: 'swap', fromSlot: 1, toSlot: 7, itemId: 3, count: 1 },
+        { action: 'craft', fromSlot: 4, toSlot: 4, result: { id: 4, count: 1 } },
+    ];
+    for (const dist of [0.65, 2.0, 4.0, 6.0]) {
+        f.setSlotOffset({ x: 0, y: 1.0, z: dist });
+        for (const change of actions) {
+            f.arm.enqueueChange(change);
+            let maxLean = 0;
+            for (let step = 0; step < 6; step++) {
+                f.arm.update(0.05, { thirdViewActive: true });
+                if (f.arm.isActive()) {
+                    assertRigidArm(f.arm, f.model, f.locomotionRig.elbows[1], `${change.action}@${dist}m`);
+                    maxLean = Math.max(maxLean, f.model.torso.rotation.x);
+                }
+            }
+            if (dist >= 2.0) {
+                assert.ok(maxLean > 0.05 && maxLean <= 0.35,
+                    `tronco deve inclinar suavemente em ${dist}m, pico=${maxLean}`);
+            }
+            f.arm.clear(true);
+        }
     }
-    assert.equal(arm.isActive(), true);
+    f.arm.dispose();
+    f.armor.dispose();
+    f.model.dispose();
+});
 
-    // Com fila limitada (<= 5) e duração acelerada (0.18s), tudo termina em ~1.1s a 60 fps.
+test('em 1ª pessoa mostra só o braço direito real (e ombreira ativa), oculta heldItem e restaura tudo', () => {
+    const f = createFixture(0.65);
+    f.armor.setEquipment([null, { id: ID.IRON_CHESTPLATE }, null, null]);
+    f.firstPersonBody.setFirstPerson(true);
+    f.model.root.visible = false;
+    f.heldItem.anchor.visible = true;
+
+    const chestRightPivots = [];
+    const chestLeftPivots = [];
+    f.model.root.traverse((part) => {
+        if (part.name === 'chest-right-pivot') chestRightPivots.push(part);
+        if (part.name === 'chest-left-pivot') chestLeftPivots.push(part);
+    });
+    const activeRight = chestRightPivots.find((p) => p.parent?.visible);
+    const inactiveRights = chestRightPivots.filter((p) => !p.parent?.visible);
+    assert.ok(activeRight, 'deve existir ombreira direita no peitoral de ferro equipado');
+    assert.equal(f.model.rightArm.visible, false);
+
+    // Simula jogador agachado com scale.y != 1 antes do gesto em 1ª pessoa.
+    f.model.root.scale.set(1, 0.833, 1);
+    f.arm.enqueueChange({ action: 'fill', toSlot: 4, itemId: 12, count: 1 });
+    f.arm.update(0.08, { thirdViewActive: false, showFirstPersonBody: false });
+
+    assert.equal(f.model.root.visible, true);
+    assert.equal(f.model.rightArm.visible, true);
+    assert.equal(f.model.head.visible, false);
+    assert.equal(f.model.leftArm.visible, false);
+    assert.equal(f.model.torso.visible, false);
+    assert.equal(f.heldItem.anchor.visible, false);
+    assert.equal(activeRight.visible, true, 'ombreira direita do peitoral equipado deve aparecer no gesto');
+    for (const p of inactiveRights) assert.equal(p.visible, false, 'ombreiras não equipadas devem ficar ocultas');
+    for (const p of chestLeftPivots) assert.equal(p.visible, false, 'ombreira esquerda deve ficar oculta em 1ª pessoa');
+    assert.equal(f.model.root.scale.y, 1, '1ª pessoa não deve achatar o braço com scale.y de agachamento');
+    assertRigidArm(f.arm, f.model, f.locomotionRig.elbows[1], '1p-iron-chest');
+
+    // Troca para sem armadura: nenhuma ombreira deve aparecer.
+    f.armor.setEquipment([null, null, null, null]);
+    f.arm.update(0.04, { thirdViewActive: false, showFirstPersonBody: false });
+    for (const p of chestRightPivots) assert.equal(p.visible, false);
+
+    // Limpa e confirma restauração exata.
+    f.arm.clear(false);
+    assert.equal(f.model.root.visible, false);
+    assert.equal(f.model.rightArm.visible, false);
+    assert.equal(f.heldItem.anchor.visible, true);
+    assert.equal(f.model.torso.rotation.x, 0);
+    assert.ok(Math.abs(f.model.root.scale.y - 0.833) < 1e-6);
+
+    f.arm.dispose();
+    f.armor.dispose();
+    f.model.dispose();
+});
+
+test('em 3ª pessoa com agachamento resolve IK rígido em espaço local sem deformar escala do braço', () => {
+    const f = createFixture(0.65);
+    f.model.root.scale.set(1, 0.833, 1);
+    f.model.root.visible = true;
+    f.heldItem.anchor.visible = true;
+    f.arm.enqueueChange({ action: 'fill', toSlot: 2, itemId: 5, count: 1 });
+    f.arm.update(0.1, { thirdViewActive: true });
+    assertRigidArm(f.arm, f.model, f.locomotionRig.elbows[1], '3p-crouch');
+    assert.equal(f.heldItem.anchor.visible, false);
+    f.arm.clear(true);
+    assert.equal(f.heldItem.anchor.visible, true);
+    f.arm.dispose();
+    f.armor.dispose();
+    f.model.dispose();
+});
+
+test('fila limitada, coalescência e dispose seguro sem destruir o playerModel', () => {
+    const f = createFixture(0.6);
+    const sleeveGeo = f.locomotionRig.elbows[1].getObjectByName('sleeve').geometry;
+    let disposedCount = 0;
+    const origDispose = sleeveGeo.dispose.bind(sleeveGeo);
+    sleeveGeo.dispose = () => { disposedCount++; origDispose(); };
+
+    for (let i = 0; i < 8; i++) {
+        f.arm.enqueueChange({ action: 'fill', toSlot: i % 3, itemId: 10 + i, count: 1 });
+    }
     let elapsed = 0;
-    const dt = 1 / 60;
-    while (arm.isActive() && elapsed < 2) {
-        arm.update(dt, ctx);
-        elapsed += dt;
+    while (f.arm.isActive() && elapsed < 2) {
+        f.arm.update(1 / 60, { thirdViewActive: true });
+        elapsed += 1 / 60;
     }
-    assert.equal(arm.isActive(), false, `fila drenou em tempo controlado (${elapsed.toFixed(2)}s)`);
-    assert.ok(elapsed <= 1.25, `não acumulou atraso (${elapsed.toFixed(2)}s)`);
-    arm.dispose();
+    assert.equal(f.arm.isActive(), false);
+    assert.ok(elapsed <= 1.25, `fila demorou demais: ${elapsed}`);
+
+    f.arm.dispose();
+    assert.equal(disposedCount, 0, 'dispose do controlador não pode descartar geometrias do playerModel');
+    f.armor.dispose();
+    f.model.dispose();
 });
 
-test('clear cancela na hora e dispose libera geometrias e materiais sem vazar', () => {
-    const { arm, scene, createdPreviews, disposedPreviews } = makeArm();
-    const ctx = { playerPos: { x: 0.5, y: 0, z: 1.4 }, yaw: 0, eyeY: 1.62, station: { x: 0, y: 0, z: 0 } };
+test('código do braço não contém escalonamento dinâmico nem caixas substitutas', () => {
+    const armSrc = readFileSync(new URL('../src/player/crafting-table-arm.js', import.meta.url), 'utf8');
+    assert.doesNotMatch(armSrc, /MAX_STRETCH_FACTOR|reachScale|scale\.y\s*=|scale\.setScalar\(/);
+    assert.doesNotMatch(armSrc, /BoxGeometry/);
+    assert.match(armSrc, /scale\.set\(1,\s*1,\s*1\)/);
 
-    arm.enqueueChange({ action: 'fill', toSlot: 4, itemId: ID.PLANKS, count: 1, station: ctx.station });
-    arm.update(0.05, ctx);
-    assert.equal(arm.isActive(), true);
-    assert.equal(arm.root.parent, scene);
-    assert.ok(createdPreviews.length === 1);
-
-    arm.clear();
-    assert.equal(arm.isActive(), false);
-    assert.equal(arm.isAnimating(), false);
-    assert.equal(arm.root.parent, null);
-    assert.equal(arm.root.visible, false);
-    assert.equal(arm.handTipAnchor.children.length, 0);
-
-    arm.dispose();
-    assert.ok(disposedPreviews.length >= 2, 'geometria e material do preview descartados');
-    // Depois de dispose, tudo vira no-op seguro.
-    arm.enqueueChange({ action: 'fill', toSlot: 0, itemId: ID.STONE, count: 1, station: ctx.station });
-    arm.update(0.05, ctx);
-    assert.equal(arm.isActive(), false);
-    assert.equal(arm.root.parent, null);
+    const gameSrc = readFileSync(new URL('../src/core/game.js', import.meta.url), 'utf8');
+    assert.match(gameSrc, /createCraftingTableArm\s*\(\{/);
+    assert.match(gameSrc, /elbow:\s*locomotionRig\.elbows\[1\]/);
+    assert.match(gameSrc, /playerArmor,/);
+    assert.match(gameSrc, /heldItemAnchor:\s*playerHeldItem\?\.anchor/);
+    assert.doesNotMatch(gameSrc, /hideThirdPersonRightArm|restoreThirdPersonRightArm|getCraftingArmAppearance/);
+    assert.match(gameSrc, /!thirdViewActive\s*&&\s*!craftingTableArm\?\.isActive\(\)\)\s*renderer\.render\(handScene,\s*handCamera\)/);
 });

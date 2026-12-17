@@ -10,7 +10,7 @@ import { findSpawn } from '../../world-terrain.js';
 
 import { createWaterSystemClass } from '../../world-water.js';
 import { waterImmersionAt } from '../world/world-water.js';
-import { ACTIVE_FURNACE_LIGHT, BLOCK_LIGHT_GAIN, BLOCK_LIGHT_MAX, BIOME, SKY_COLOR, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS, WATER_LEVEL } from '../world/world-constants.js';
+import { ACTIVE_FURNACE_LIGHT, BLOCK_LIGHT_GAIN, BLOCK_LIGHT_MAX, BIOME, H_STAND, SKY_COLOR, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS, WATER_LEVEL } from '../world/world-constants.js';
 import { Inventory } from '../inventory/inventory-model.js';
 
 import { SURVIVAL, flightTap } from '../../world-creative.js';
@@ -207,7 +207,7 @@ import {
     NO_FURNACES, createCrackAssets, dropSelectedItem, lightWorldObject, meshFrustum, meshViewProjection, openStation, placeBed, placeWoodDoor, selectionCenter, selectionGlow, strikeCreature, toggleWoodDoor, updateContactShadows, updateCrackVisual, updateCreatureLightsFromVoxels, updateFurnaces, updateItemEntities, updateMining, updateTarget,
 } from './game-block-actions.js';
 import {
-    World, collides, dropBedWhenUnsupported, gait, loadGame, onLookMove, pauseTouchPlay, peerAvatar, setBedSpawn, setWorldLoadProgress, showWorldLoadError, startOnlinePlay, swimState, trySleep, unstickPlayer, updateOnlinePlay, updatePhysics, updateSleep,
+    World, collides, dropBedWhenUnsupported, gait, loadGame, locomotionRig, onLookMove, pauseTouchPlay, peerAvatar, setBedSpawn, setWorldLoadProgress, showWorldLoadError, startOnlinePlay, swimState, trySleep, unstickPlayer, updateOnlinePlay, updatePhysics, updateSleep,
 } from './game-world-session.js';
 import { setLocomotionRig } from './game-world-session.js';
 
@@ -274,30 +274,11 @@ function clearCraftingTableItems() {
     craftingTableItemsStation = null;
 }
 
-// Braço direito articulado sobre a bancada (Parte 3 da bancada imersiva).
+// Braço direito articulado sobre a bancada (Parte 3 da bancada imersiva):
+// reutiliza diretamente `playerModel.rightArm` e `locomotionRig.elbows[1]`,
+// sem geometrias substitutas nem escalonamento dinâmico.
 let craftingTableArm = null;
 let craftingTableArmFailed = false;
-const armShoulderWorld = new THREE.Vector3();
-let armHiddenRightParts = null;
-
-function restoreThirdPersonRightArm(restoreVisibility = true) {
-    if (!armHiddenRightParts) return;
-    if (restoreVisibility) {
-        for (const part of armHiddenRightParts) part.visible = true;
-    }
-    armHiddenRightParts = null;
-}
-
-function hideThirdPersonRightArm() {
-    if (armHiddenRightParts || !playerModel?.root) return;
-    const parts = [];
-    if (playerModel.rightArm?.visible) parts.push(playerModel.rightArm);
-    playerModel.root.traverse(part => {
-        if (part.name === 'chest-right-pivot' && part.visible) parts.push(part);
-    });
-    for (const part of parts) part.visible = false;
-    armHiddenRightParts = parts;
-}
 
 function createArmItemPreview(item) {
     if (!item || item.id == null || !world) return null;
@@ -341,32 +322,24 @@ function createArmItemPreview(item) {
     return mesh;
 }
 
-function getCraftingArmAppearance() {
-    const chestId = armorSlots?.[1]?.id;
-    const mat = chestId != null ? ITEMS[chestId]?.sprite?.mat : null;
-    return { armorTier: mat || null };
-}
-
 function initCraftingTableArm() {
     if (craftingTableArm || craftingTableArmFailed) return craftingTableArm;
     const display = initCraftingTableItems();
-    if (!display) return null;
+    if (!display || !playerModel?.rightArm || !locomotionRig?.elbows?.[1]) return null;
     craftingTableArm = createCraftingTableArm({
         THREE,
-        scene,
+        playerModel,
+        elbow: locomotionRig.elbows[1],
         getSlotWorldPosition: display.getSlotWorldPosition,
         createItemPreview: createArmItemPreview,
-        getArmAppearance: getCraftingArmAppearance,
-        lightObject: lightWorldObject,
+        playerArmor,
+        heldItemAnchor: playerHeldItem?.anchor ?? null,
     });
     return craftingTableArm;
 }
 
 function updateCraftingTableArm(dt, thirdViewActive) {
-    if (craftingTableArmFailed) {
-        restoreThirdPersonRightArm(thirdViewActive);
-        return;
-    }
+    if (craftingTableArmFailed) return;
     try {
         const arm = initCraftingTableArm();
         if (!arm) return;
@@ -375,31 +348,27 @@ function updateCraftingTableArm(dt, thirdViewActive) {
         const active = Boolean(station)
             && world?.getBlock(station.x, station.y, station.z) === ID.CRAFTING_TABLE;
         if (!active) {
-            arm.clear();
-            restoreThirdPersonRightArm(thirdViewActive);
+            arm.clear(thirdViewActive);
             return;
         }
-        let shoulderWorld = null;
-        if (thirdViewActive && playerModel?.rightArm) {
-            playerModel.root.updateMatrixWorld(true);
-            playerModel.rightArm.getWorldPosition(armShoulderWorld);
-            shoulderWorld = armShoulderWorld;
+        const showFirstPersonBody = !thirdViewActive && look.pitch < 0 && !sleep.active && !dead && !pauseMenuShown;
+        if (!thirdViewActive && arm.isActive()) {
+            const crouchDrop = H_STAND - player.height;
+            if (!showFirstPersonBody) {
+                playerModel.root.position.set(player.pos.x, player.pos.y - crouchDrop, player.pos.z);
+                playerModel.root.rotation.set(0, look.yaw + Math.PI, 0, 'YXZ');
+            } else {
+                playerModel.root.position.y = player.pos.y - crouchDrop;
+            }
         }
         arm.update(dt, {
-            playerPos: player.pos,
-            yaw: look.yaw,
-            eyeY: player.eye,
-            station,
             thirdViewActive,
-            shoulderWorld,
+            showFirstPersonBody,
         });
-        if (thirdViewActive && arm.isActive()) hideThirdPersonRightArm();
-        else restoreThirdPersonRightArm(thirdViewActive);
     } catch (error) {
         craftingTableArmFailed = true;
         console.error('Braço articulado da bancada desativado após falha:', error);
-        restoreThirdPersonRightArm(thirdViewActive);
-        try { craftingTableArm?.clear(); } catch { /* sem braço para limpar */ }
+        try { craftingTableArm?.clear(thirdViewActive); } catch { /* sem braço para limpar */ }
     }
 }
 
@@ -408,8 +377,7 @@ function handleCraftingGridChange(change) {
     if (!display) return;
     if (!change || change.action === 'close' || !change.station) {
         clearCraftingTableItems();
-        craftingTableArm?.clear();
-        restoreThirdPersonRightArm(cameraView !== 'first');
+        craftingTableArm?.clear(cameraView !== 'first');
         return;
     }
     setCraftingTableItemsStation(change.station);
@@ -419,7 +387,6 @@ function handleCraftingGridChange(change) {
         catch (error) {
             craftingTableArmFailed = true;
             console.error('Braço articulado da bancada desativado após falha:', error);
-            restoreThirdPersonRightArm(cameraView !== 'first');
         }
     }
 }
