@@ -12,6 +12,7 @@ import { TerrainGenerator } from '../../world-terrain.js';
 import { CHUNK_SIZE, WORLD_HEIGHT } from '../../world-save-settings.js';
 import { chunkKey, idx } from '../../world-grid.js';
 import { NO_SHAPES, doorPartShape, variantTile } from '../../src/world/world-geometry.js';
+import { displayFurnaceFuel } from '../../world-furnace-rules.js';
 import { ACTIVE_FURNACE_LIGHT, BLOCK_LIGHT_GAIN, BLOCK_LIGHT_MAX, BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS } from '../../src/world/world-constants.js';
 import { section, sectionIn, worldFixture } from './world-fixture.mjs';
 import { sandConnectionMaskAt } from '../../src/world/world-mesher.js';
@@ -32,7 +33,7 @@ export function meshBytes(seed, { inspectGeometry = null } = {}) {
     const furnaces = new Map(), openChests = new Set();
     const bindings = { ...catalog, ...orientation, ...buffers, THREE, WaterSystem, TerrainGenerator,
         FACES, faceNaBordaDaCelula, hash2, bedColor, bedPart, bedShapes, woodDoorShape, furnaces, openChests,
-        WATER_LEVEL: 26, doorPartShape, variantTile, BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS,
+        WATER_LEVEL: 26, doorPartShape, variantTile, displayFurnaceFuel, BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS,
         NO_SHAPES, ACTIVE_FURNACE_LIGHT, BLOCK_LIGHT_GAIN, BLOCK_LIGHT_MAX };
     const world = worldFixture(bindings, declarations);
     const cx = seed === 42 ? -1 : 2, cz = -1;

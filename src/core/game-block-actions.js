@@ -14,8 +14,9 @@ import { updateCreatureVoxelLighting } from '../../world-creature-base.js';
 import { DUST_COLOR } from '../../world-creature-dust.js';
 import { attackReady } from '../../world-creature.js';
 import { boxOverlapsXZ, woodDoorPart, woodDoorType } from '../../world-door.js';
-import { furnaceChunk, stepFurnace } from '../../world-furnace-rules.js';
+import { displayFurnaceFuel, furnaceAnimationFrame, furnaceChunk, stepFurnace } from '../../world-furnace-rules.js';
 import { furnaceDistance, furnaceSoundFor } from '../../world-furnace-sounds.js';
+import { updateFurnaceAtlasFrames } from '../../world-textures.js';
 import { floorDiv } from '../../world-grid.js';
 import { startPunch } from '../../world-hand-animation.js';
 import { creatureInReach } from '../../world-mob-hit.js';
@@ -49,34 +50,74 @@ import {
 
 const NO_FURNACES = new Map();
 
+let furnaceAnimClock = 0;
+let coalFireStartedAt = null;
+let woodFireStartedAt = null;
+
 function updateFurnaces(dt) {
+    furnaceAnimClock += Math.max(0, Number.isFinite(dt) ? dt : 0);
+    let anyCoalLit = false;
+    let anyWoodLit = false;
     for (const [key, f] of furnaces) {
         const coords = furnaceChunk(f, key, CHUNK_SIZE);
         const chunk = coords ? world?.getChunk(coords.cx, coords.cz) : null;
         if (!chunk) continue;
 
-        if (onlineGuest) continue;
-        const { changed, litChanged, smelted } = stepFurnace(f, dt);
-        if (changed && online?.host && station?.furnace === f && performance.now() >= nextFurnaceSyncAt) {
-            nextFurnaceSyncAt = performance.now() + 250;
-            publishLocalContainer('furnace', [...furnaces].find(([, value]) => value === f)?.[0]);
+        let changed = false, litChanged = false, smelted = false;
+        let markedDirty = false;
+        if (!onlineGuest) {
+            ({ changed, litChanged, smelted } = stepFurnace(f, dt));
+            if (changed && online?.host && station?.furnace === f && performance.now() >= nextFurnaceSyncAt) {
+                nextFurnaceSyncAt = performance.now() + 250;
+                publishLocalContainer('furnace', [...furnaces].find(([, value]) => value === f)?.[0]);
+            }
+            if (changed && station && station.furnace === f) setFurnaceDirty(true);
+            if (litChanged || smelted) {
+                const sound = furnaceSoundFor({
+                    lit: f.burn > 0,
+                    litChanged,
+                    smelted,
+                    distance: furnaceDistance(key, player.pos),
+                });
+                if (sound) audio.play(sound.name, { gainScale: sound.gainScale });
+            }
+            if (litChanged) {
+                world.refreshLightSourceChunk(chunk.cx, chunk.cz, chunk);
+                const [x,y,z]=key.split(',').map(Number);
+                world.queueLocalLight(x,y,z);
+                world.markChunkDirty(chunk,1);
+                markedDirty = true;
+            }
         }
-        if (changed && station && station.furnace === f) setFurnaceDirty(true);
-        if (litChanged || smelted) {
-            const sound = furnaceSoundFor({
-                lit: f.burn > 0,
-                litChanged,
-                smelted,
-                distance: furnaceDistance(key, player.pos),
-            });
-            if (sound) audio.play(sound.name, { gainScale: sound.gainScale });
+        const renderedFuel = displayFurnaceFuel(f);
+        const lit = f.burn > 0;
+        if (lit) {
+            if (renderedFuel === 'wood') anyWoodLit = true;
+            else anyCoalLit = true;
         }
-        if (litChanged) {
-            world.refreshLightSourceChunk(chunk.cx, chunk.cz, chunk);
-            const [x,y,z]=key.split(',').map(Number);
-            world.queueLocalLight(x,y,z);
-            world.markChunkDirty(chunk,1);
+        const visualKey = `${lit ? 1 : 0}:${renderedFuel || ''}`;
+        if (f._renderedVisual === undefined) {
+            f._renderedVisual = visualKey;
+            if (visualKey !== '0:' && !markedDirty) world.markChunkDirty(chunk, 1);
+        } else if (f._renderedVisual !== visualKey) {
+            f._renderedVisual = visualKey;
+            if (!markedDirty) world.markChunkDirty(chunk, 1);
         }
+    }
+    if (anyCoalLit) {
+        if (coalFireStartedAt === null) coalFireStartedAt = furnaceAnimClock;
+    } else {
+        coalFireStartedAt = null;
+    }
+    if (anyWoodLit) {
+        if (woodFireStartedAt === null) woodFireStartedAt = furnaceAnimClock;
+    } else {
+        woodFireStartedAt = null;
+    }
+    if ((anyCoalLit || anyWoodLit) && world?.atlas) {
+        const coalFrame = anyCoalLit ? furnaceAnimationFrame(furnaceAnimClock, coalFireStartedAt) : 5;
+        const woodFrame = anyWoodLit ? furnaceAnimationFrame(furnaceAnimClock, woodFireStartedAt) : 5;
+        updateFurnaceAtlasFrames(world.atlas, coalFrame, woodFrame);
     }
 }
 
