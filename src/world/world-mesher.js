@@ -1,5 +1,5 @@
 // Núcleo de malhas voxel: arrays e catálogo, sem DOM ou objetos Three.js.
-import { ID,BLOCKS,TILE,atlasUVInto,ATLAS_UV_PAD_PX } from '../../world-catalog.js';
+import { ID,BLOCKS,TILE,ATLAS_COLUMNS,ATLAS_ROWS,TILE_PX,atlasUVInto,ATLAS_UV_PAD_PX } from '../../world-catalog.js';
 import { SAND_EDGE_BITS } from './world-sand-bits.js';
 
 import { CHUNK_SIZE, WORLD_HEIGHT } from '../../world-save-settings.js';
@@ -115,7 +115,7 @@ export function extractChunkMeshSnapshot(chunk,getChunk,{getFacing=()=>DEFAULT_B
         states[i]=state;
     }
     const meshVersion=meshVersionOf(chunk);
-    return {cx:chunk.cx,cz:chunk.cz,maxY,height,revision:meshVersion,meshVersion,
+    return {cx:chunk.cx,cz:chunk.cz,maxY,height,revision:meshVersion,meshVersion,atlasRows:ATLAS_ROWS,
         voxels:voxels.subarray(0,size),sky:sky.subarray(0,size),light:light.subarray(0,size),states:states.subarray(0,stateSize),
         hue:hue.subarray(0,size*3),lightRgb:lightRgb.subarray(0,size)};
 }
@@ -393,6 +393,13 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
                     // mesmo modelo e nunca é vista.
                     if (tile == null) continue;
                     atlasUVInto(tile, ATLAS_UV_PAD_PX, tileUV);
+                    if (snapshot.atlasRows && snapshot.atlasRows !== ATLAS_ROWS) {
+                        const targetRows = snapshot.atlasRows;
+                        const row = Math.floor(tile / ATLAS_COLUMNS);
+                        const atlasHeight = targetRows * TILE_PX;
+                        tileUV.v0 = ((targetRows - 1 - row) * TILE_PX + ATLAS_UV_PAD_PX) / atlasHeight;
+                        tileUV.vHeight = (TILE_PX - 2 * ATLAS_UV_PAD_PX) / atlasHeight;
+                    }
                     const ndx = vertexCount;
                     positions = growTypedArray(positions, (vertexCount + 4) * 3);
                     normals = growTypedArray(normals, (vertexCount + 4) * 3);
@@ -558,9 +565,15 @@ export function createMeshFrameBudget(now=()=>performance.now(),limit=MESH_CPU_B
         consume(n=1){jobs+=n;},
     };
 }
+function mesherWorkerUrl(){
+    const url=new URL('./world-mesher-worker.js',import.meta.url);
+    const v=new URL(import.meta.url).searchParams.get('v');
+    if(v)url.searchParams.set('v',v);
+    return url;
+}
 /** Um job em voo e até duas respostas aguardando upload. A identidade do
  * chunk, além da revisão, impede aplicar uma resposta após unload/reload. */
-export function createChunkMeshQueue({workerFactory=()=>new Worker(new URL('./world-mesher-worker.js',import.meta.url),{type:'module'}),
+export function createChunkMeshQueue({workerFactory=()=>new Worker(mesherWorkerUrl(),{type:'module'}),
     current,redirty,apply,now=()=>performance.now()}){
     let worker=null,inflight=null,nextId=1,snapshotScratch={};
     const ready=[];

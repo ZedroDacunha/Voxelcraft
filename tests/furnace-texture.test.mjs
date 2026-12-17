@@ -31,7 +31,10 @@ const {
     furnaceAnimationFrame,
     stepFurnace,
 } = await import('../world-furnace-rules.js');
-const { extractChunkMeshSnapshot } = await import('../src/world/world-mesher.js');
+const {
+    extractChunkMeshSnapshot,
+    buildChunkMeshBuffers,
+} = await import('../src/world/world-mesher.js');
 const { CHUNK_SIZE, WORLD_HEIGHT } = await import('../world-save-settings.js');
 
 const pixel = createTilePixelSource();
@@ -259,6 +262,28 @@ test('snapshot do mesher empacota combustível e estado aceso sem perder orienta
     assert.equal(st(4) & 4, 4);
     assert.equal(st(3) & 4, 0);
     assert.equal(st(4) & 3, st(1) & 3);
+});
+
+test('mesher usa snapshot.atlasRows para impedir sangramento de linha no atlas', () => {
+    const data = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
+    const skyLight = new Uint8Array(data.length).fill(15);
+    const blockLight = new Uint8Array(data.length);
+    data[4 + 4 * CHUNK_SIZE + 5 * CHUNK_SIZE * CHUNK_SIZE] = ID.FURNACE;
+    const chunk = { cx: 0, cz: 0, maxY: 6, data, skyLight, blockLight, meshVersion: 1 };
+    const snap = extractChunkMeshSnapshot(chunk, () => null, {});
+    assert.equal(snap.atlasRows, ATLAS_ROWS);
+
+    const normal = buildChunkMeshBuffers(snap);
+    // Simula um worker com ATLAS_ROWS diferente recebendo snapshot de 12 linhas.
+    const remapped = buildChunkMeshBuffers({ ...snap, atlasRows: ATLAS_ROWS + 2 });
+    let maxVNormal = 0, maxVRemapped = 0;
+    for (let i = 1; i < normal.uvs.length; i += 2) {
+        if (normal.uvs[i] > maxVNormal) maxVNormal = normal.uvs[i];
+        if (remapped.uvs[i] > maxVRemapped) maxVRemapped = remapped.uvs[i];
+    }
+    const row0Pad = 0.5;
+    assert.ok(Math.abs(maxVNormal - (1 - row0Pad / (ATLAS_ROWS * TILE_PX))) < 1e-6);
+    assert.ok(Math.abs(maxVRemapped - (1 - row0Pad / ((ATLAS_ROWS + 2) * TILE_PX))) < 1e-6);
 });
 
 test('a arte da fornalha não usa Math.random', () => {

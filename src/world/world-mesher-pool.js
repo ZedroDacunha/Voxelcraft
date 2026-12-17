@@ -23,10 +23,16 @@ function defaultWarmupScheduler(callback,delayMs){
 
 const INPUT_KEYS=['voxels','sky','light','states','hue','lightRgb'];
 const inputArrayForKey=(key,buffer)=>key==='lightRgb'?new Uint16Array(buffer):new Uint8Array(buffer);
+function mesherWorkerUrl(){
+    const url=new URL('./world-mesher-worker.js',import.meta.url);
+    const v=new URL(import.meta.url).searchParams.get('v');
+    if(v)url.searchParams.set('v',v);
+    return url;
+}
 /** HIGH preempta a fila NORMAL, não aborta trabalho CPU já em execução.
  * Um slot por worker, snapshots apenas no despacho; pump e drain por frame. */
 export function createMesherPool({
-    size,cores,workerFactory=()=>new Worker(new URL('./world-mesher-worker.js',import.meta.url),{type:'module'}),
+    size,cores,workerFactory=()=>new Worker(mesherWorkerUrl(),{type:'module'}),
     current,eligible=()=>true,snapshot,apply,redirty=()=>{},now=()=>performance.now(),
     timeoutMs=20000,
     // Warmup escalonado: com `staggered`, nasce só 1 worker e os demais entram
