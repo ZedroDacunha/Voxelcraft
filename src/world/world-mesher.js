@@ -63,7 +63,7 @@ function meshSnapshotRgbArray(scratch,size){
     if(!a||a.length<size){let n=a?.length||64;while(n<size)n*=2;scratch.lightRgb=a=createRgbLightBuffer(n);}
     return a;
 }
-export function extractChunkMeshSnapshot(chunk,getChunk,{getFacing=()=>DEFAULT_BLOCK_FACING,isBurning=()=>false,isChestOpen=()=>false,scratch=null}={}){
+export function extractChunkMeshSnapshot(chunk,getChunk,{getFacing=()=>DEFAULT_BLOCK_FACING,isBurning=()=>false,getFurnaceFuel=null,isChestOpen=()=>false,scratch=null}={}){
     const CS=CHUNK_SIZE,side=CS+2,plane=side*side,CS2=CS*CS;
     const maxY=Math.max(0,Math.min(WORLD_HEIGHT-1,chunk.maxY)),height=Math.min(WORLD_HEIGHT,maxY+2);
     const size=plane*height,stateSize=CS2*(maxY+1);
@@ -105,7 +105,12 @@ export function extractChunkMeshSnapshot(chunk,getChunk,{getFacing=()=>DEFAULT_B
         if(!b||!(b.tiles.front!==undefined||b.render==='bed'))continue;
         const wx=chunk.cx*CS+x,wz=chunk.cz*CS+z;
         let state=Math.max(0,FACING_CODES.indexOf(getFacing(wx,y,wz)));
-        if(t===ID.FURNACE&&isBurning(wx,y,wz))state|=4;
+        if(t===ID.FURNACE){
+            if(isBurning(wx,y,wz))state|=4;
+            const fuel=getFurnaceFuel?getFurnaceFuel(wx,y,wz):null;
+            if(fuel==='coal')state|=16;
+            else if(fuel==='wood')state|=32;
+        }
         if(t===ID.CHEST&&isChestOpen(wx,y,wz))state|=8;
         states[i]=state;
     }
@@ -367,11 +372,19 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
                     if (solid(neighborType, t, f.dir, shape)) continue;
                     const frontFace = tiles.front !== undefined && isFrontFace(f.dir, facing);
                     let faceTile = tileForBlockFace(tiles, f.kind, f.dir, facing);
-                    const furnaceFlameFace = frontFace && t === ID.FURNACE && (snapshot.states[lx + lz * CS + y * CS2]&4)!==0;
-                    if (furnaceFlameFace) {
-                        faceTile = TILE.FURNACE_FRONT_ON;
+                    const blockState = snapshot.states[lx + lz * CS + y * CS2];
+                    const furnaceFlameFace = frontFace && t === ID.FURNACE && (blockState & 4) !== 0;
+                    if (frontFace && t === ID.FURNACE) {
+                        const fuelBits = blockState & 48;
+                        if (furnaceFlameFace) {
+                            faceTile = fuelBits === 32 ? TILE.FURNACE_FRONT_ON_WOOD : TILE.FURNACE_FRONT_ON;
+                        } else if (fuelBits === 16) {
+                            faceTile = TILE.FURNACE_FRONT_COAL;
+                        } else if (fuelBits === 32) {
+                            faceTile = TILE.FURNACE_FRONT_WOOD;
+                        }
                     }
-                    if (frontFace && t === ID.CHEST && (snapshot.states[lx + lz * CS + y * CS2]&8)!==0) {
+                    if (frontFace && t === ID.CHEST && (blockState & 8) !== 0) {
                         faceTile = TILE.CHEST_FRONT_OPEN;
                     }
                     const tile = shape ? shape.tiles[f.kind] : variantTile(faceTile, wx, y, wz);

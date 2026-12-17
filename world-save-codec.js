@@ -91,6 +91,7 @@ export function createWorldSaveCodec({ version = WORLD_SAVE_VERSION } = {}) {
                 burn: furnace.burn,
                 burnMax: furnace.burnMax,
                 cook: furnace.cook,
+                fuelKind: furnace.fuelKind === 'wood' ? 'wood' : furnace.fuelKind === 'coal' ? 'coal' : null,
             }]),
             edits,
             // Célula da cama em que o jogador dormiu por último (o ponto de
@@ -211,6 +212,7 @@ export function createWorldSaveCodec({ version = WORLD_SAVE_VERSION } = {}) {
                     burn: Math.max(0, +furnace.burn || 0),
                     burnMax: Math.max(0, +furnace.burnMax || 0),
                     cook: Math.max(0, +furnace.cook || 0),
+                    fuelKind: furnace.fuelKind === 'wood' ? 'wood' : furnace.fuelKind === 'coal' ? 'coal' : null,
                 });
             }
 

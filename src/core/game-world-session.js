@@ -10,6 +10,7 @@ import { BlockFacingStore, isHorizontalFacing } from '../../world-block-orientat
 import { configureBlockSelection } from '../../world-block-selection.js';
 import { woodDoorCollision, woodDoorPart } from '../../world-door.js';
 import { FurnaceSmokeSystem } from '../../world-furnace-effects.js';
+import { displayFurnaceFuel } from '../../world-furnace-rules.js';
 import { advanceGait, createGait, gaitPose } from '../../world-gait.js';
 import { chunkKey, floorDiv, idx } from '../../world-grid.js';
 import { buildLightRegions, propagateBlockLightSpectrum, rebuildLocalBlockLight } from '../../world-light-region.js';
@@ -148,6 +149,7 @@ class World {
         this.nextTerrainJobId = 1;
         this.createTerrainWorker();
         const atlas = createAtlasTexture();
+        this.atlas = atlas;
         suffocationTextures.bake(atlas.image);
         this.material = new THREE.MeshLambertMaterial({ map: atlas });
         // Decoração subterrânea (estalactites, estalagmites e cogumelos). Uma
@@ -951,6 +953,7 @@ class World {
         const options=this.snapshotOptions??={
             getFacing:(x,y,z)=>this.getBlockFacing(x,y,z),
             isBurning:(x,y,z)=>furnaces.get(`${x},${y},${z}`)?.burn>0,
+            getFurnaceFuel:(x,y,z)=>displayFurnaceFuel(furnaces.get(`${x},${y},${z}`)),
             isChestOpen:(x,y,z)=>openChests.has(`${x},${y},${z}`),scratch:null,
         };
         options.scratch=scratch;

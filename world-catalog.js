@@ -28,6 +28,15 @@ export const TILE = { GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, WOOD: 4, C
                // mesma face lateral nos quatro lados; a frente ganha um tile
                // próprio para combinar com a nova arte.
                CRAFT_FRONT: 54,
+               // Face inferior da fornalha (laje com moldura em anel). Antes
+               // reaproveitava o tile COBBLE; usa o slot livre 55 dentro das
+               // mesmas 9 linhas do atlas, sem renumerar nenhum tile.
+               FURNACE_BOTTOM: 55,
+               // Estados visuais da frente da fornalha no novo molde de pedra:
+               // carvão apagado, madeira apagada e madeira acesa (animada).
+               FURNACE_FRONT_COAL: 56,
+               FURNACE_FRONT_WOOD: 57,
+               FURNACE_FRONT_ON_WOOD: 58,
                // Cascalho: granulado mineral (seixos + grãos), desenhado em
                // src/textures/block-textures.js.
                GRAVEL: 46,
@@ -181,7 +190,7 @@ export const BLOCKS = {
     [ID.CRAFTING_TABLE]: { name: 'Bancada',    hardness: 2.5, drop: ID.CRAFTING_TABLE, tool: 'axe', station: 'crafting',
          tiles: { top: TILE.CRAFT_TOP, side: TILE.CRAFT_SIDE, front: TILE.CRAFT_FRONT, bottom: TILE.CRAFT_BOTTOM } },
     [ID.FURNACE]: { name: 'Forno',      hardness: 3.5, drop: ID.FURNACE, tool: 'pickaxe', requiresTool: true, minTier: 1, station: 'furnace',
-         tiles: { top: TILE.FURNACE_TOP, side: TILE.FURNACE_SIDE, front: TILE.FURNACE_FRONT, bottom: TILE.COBBLE } },
+         tiles: { top: TILE.FURNACE_TOP, side: TILE.FURNACE_SIDE, front: TILE.FURNACE_FRONT, bottom: TILE.FURNACE_BOTTOM } },
     [ID.CHEST]: { name: 'Baú',     hardness: 2.5, drop: ID.CHEST, tool: 'axe', station: 'chest',
           tiles: { top: TILE.CHEST_TOP, side: TILE.CHEST_SIDE, front: TILE.CHEST_FRONT, bottom: TILE.CHEST_TOP } },
     [ID.WOOD_DOOR_BOTTOM]: {
@@ -329,7 +338,7 @@ export const ITEMS = {};
 // Cada ícone de item ocupa a sua própria célula no atlas, a começar depois dos
 // tiles do mundo. A contagem começa aqui porque os blocos — logo abaixo — já
 // consomem as primeiras células com os ícones em 3D.
-let nextTile = Object.keys(TILE).length;
+let nextTile = Math.max(...Object.values(TILE)) + 1;
 // Bloco na barra/inventário: ícone em 3D. O sprite `block` monta o cubo
 // isométrico a partir dos tiles do próprio bloco (world-block-icons.js), então
 // cada bloco ganha a sua célula no atlas em vez de reaproveitar a do tile.
