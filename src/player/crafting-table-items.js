@@ -29,6 +29,9 @@
  * devolve todas as geometrias e materiais clonados.
  */
 
+import { sampleRgbLightingAt } from '../world/world-lighting.js';
+import { heldTorchWarmthAt } from '../../world-particle-lighting.js';
+
 /** Deslocamento do centro do tampo ao centro do quadrante: 4,5/16 m (0,28125). */
 const GRID_CELL = 4.5 / 16;
 
@@ -83,7 +86,64 @@ const VERTEX_COLOR_MATERIALS = new Set(['sprite', 'tallGrass']);
 /** Scratch reutilizado por `getSlotWorldPosition` (sem alocar por chamada). */
 const _slotScratch = { x: 0, y: 0, z: 0 };
 
-/** Scratch reutilizado por `getSlotWorldPosition` (sem alocar por chamada). */
+/**
+ * Cria um `MeshLambertMaterial` limpo para itens da bancada e miniaturas da
+ * mão, copiando apenas propriedades visuais seguras da origem.
+ *
+ * Nunca copia `onBeforeCompile` nem `customProgramCacheKey` do terreno
+ * (`sandConnection`, `torchInfluence`, `lightHue`, `aWindWeight`), garantindo
+ * compatibilidade total com `buildCubeGeo` (`position`/`normal`/`uv`) e
+ * `buildSpriteGeo` (`position`/`normal`/`color`).
+ */
+export function createCleanCraftingMaterial(THREE, source = null, { vertexColors = false, tag = '' } = {}) {
+    const params = { vertexColors: Boolean(vertexColors) };
+    if (source) {
+        if (source.map != null) params.map = source.map;
+        if (source.alphaTest > 0) params.alphaTest = source.alphaTest;
+        if (source.transparent) params.transparent = true;
+        if (Number.isFinite(source.opacity)) params.opacity = source.opacity;
+        if (typeof source.depthWrite === 'boolean') params.depthWrite = source.depthWrite;
+        if (source.side != null) params.side = source.side;
+    }
+    const material = new THREE.MeshLambertMaterial(params);
+    if (source?.color && typeof material.color?.copy === 'function') {
+        material.color.copy(source.color);
+    }
+    material.vertexColors = Boolean(vertexColors);
+    material.needsUpdate = true;
+    if (tag) material.userData = { craftingTableItemMaterial: tag };
+    return material;
+}
+
+/**
+ * Amostra a luz unificada no voxel de ar imediatamente acima do tampo da
+ * bancada (`floor(x), floor(y), floor(z)` → `tableY + 1` quando `y = tableY + 1.15`).
+ *
+ * Duas correções críticas em relação a `lightWorldObject`:
+ *  1. `Math.floor(y) + 0.5` lê 100% do voxel de ar acima da mesa em vez de
+ *     misturar 35% do interior sólido da própria `CRAFTING_TABLE` (`0, 0`);
+ *  2. NÃO multiplica `sky` por `daylightForObjects(day)` porque os itens usam
+ *     `MeshLambertMaterial` na cena — que já recebe `hemiLight`/`sunLight`
+ *     moduladas pelo ciclo solar. Assim a luminosidade e matiz batem 1:1 com
+ *     o topo da `CRAFTING_TABLE` no dia, crepúsculo, noite e em cavernas.
+ *
+ * Também compõe a contribuição direta da tocha segurada (`heldLight`) com
+ * atenuação física pela distância até `(x, y, z)`.
+ */
+export function sampleCraftingTableSurfaceLight(x, y, z, read, heldLight = null, out = {}) {
+    const ax = Math.floor(x) + 0.5;
+    const ay = Math.floor(y) + 0.5;
+    const az = Math.floor(z) + 0.5;
+    const sample = sampleRgbLightingAt(ax, ay, az, read, out);
+    const heldWarmth = heldTorchWarmthAt(heldLight, x, y, z);
+    if (heldWarmth > 0) {
+        sample.block = 1 - (1 - sample.block) * (1 - heldWarmth);
+        const total = sample.block || 1;
+        const prevStrength = sample.hueStrength ?? 0;
+        sample.hueStrength = Math.max(0, prevStrength * (1 - heldWarmth / total));
+    }
+    return sample;
+}
 
 /**
  * Centro do quadrante `slotIndex` (0..8) no espaço local do tampo.
@@ -181,30 +241,19 @@ export function createCraftingTableItemDisplay({
     let station = null;
     let disposed = false;
 
-    // --- materiais clonados (nunca os globais do mundo) -------------------
+    // --- materiais limpos e isolados (nunca os globais do mundo) -----------
     const materialClones = new Map();
     const cloneMaterial = (key) => {
         if (materialClones.has(key)) return materialClones.get(key);
         const source = materials?.[key];
-        let clone;
-        if (source && typeof source.clone === 'function') {
-            clone = source.clone();
-        } else {
-            clone = new THREE.MeshLambertMaterial();
-        }
-        // O material global de folhas/água (`itemCutoutMaterial`, água) tem
-        // `vertexColors: true` porque o chunk pinta luz por vértice. O cubo do
-        // tampo (`buildCubeGeo`) não tem atributo `color`: com a flag ligada o
-        // GL lê o atributo ausente como (0,0,0) e a cor sai preta (folhas,
-        // vidro e líquidos sumiam). Só as famílias com cor de vértice de
-        // verdade mantêm a flag; `needsUpdate` recompila o programa sem
-        // `USE_COLOR` para as demais.
-        clone.vertexColors = VERTEX_COLOR_MATERIALS.has(key);
-        clone.needsUpdate = true;
-        // `userData` novo (o clone do Three copia via JSON e não carrega
-        // referências): marca a origem para diagnóstico e nunca contamina o
-        // material de origem.
-        clone.userData = { ...(clone.userData || {}), craftingTableItemMaterial: key };
+        // Nunca clona `onBeforeCompile`/`customProgramCacheKey` do terreno
+        // (`sandConnection`, `torchInfluence`, `lightHue`, `aWindWeight`), nem
+        // herda `vertexColors: true` em cubos (`buildCubeGeo` só gera
+        // `position/normal/uv`: sem atributo `color` o WebGL lê preto).
+        const clone = createCleanCraftingMaterial(THREE, source, {
+            vertexColors: VERTEX_COLOR_MATERIALS.has(key),
+            tag: key,
+        });
         materialClones.set(key, clone);
         return clone;
     };

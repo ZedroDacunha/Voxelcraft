@@ -18,10 +18,14 @@ import { createMesher } from '../src/world/world-mesher-render.js';
 import { createTextureTools } from '../src/textures/texture-atlas.js';
 import { createTallGrassGeometry } from '../world-tall-grass.js';
 import {
+    createCleanCraftingMaterial,
     createCraftingTableItemDisplay,
     craftingSlotLocalOffset,
+    sampleCraftingTableSurfaceLight,
     snapCraftingTableYaw,
 } from '../src/player/crafting-table-items.js';
+import { updateCreatureVoxelLighting } from '../world-creature-base.js';
+import { packRgbLight } from '../src/world/world-lighting.js';
 
 const CELL = 4.5 / 16;
 const CUBE_EDGE = 0.165;
@@ -622,4 +626,109 @@ test('ciclo da bancada: bloco e sprite em slots distintos ficam visíveis acima 
     let leftovers = 0;
     display.root.traverse((o) => { if (o.isMesh) leftovers++; });
     assert.equal(leftovers, 0, 'sem malhas sobrando depois de fechar');
+});
+
+// --- iluminação unificada e materiais limpos sem hooks de chunk ------------
+
+test('createCleanCraftingMaterial nunca herda onBeforeCompile/sandConnection/torchInfluence do terreno', () => {
+    const dirtySolid = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+    dirtySolid.customProgramCacheKey = () => 'voxel-terrain-daylight-v6-warm-sand-connection-v1';
+    dirtySolid.onBeforeCompile = () => { throw new Error('não deveria copiar onBeforeCompile do terreno'); };
+
+    const cleanSolid = createCleanCraftingMaterial(THREE, dirtySolid, { vertexColors: false, tag: 'solid' });
+    assert.equal(cleanSolid.vertexColors, false);
+    assert.doesNotMatch(cleanSolid.customProgramCacheKey(), /sand-connection|torch-flicker|voxel-terrain/);
+    assert.equal(cleanSolid.onBeforeCompile, THREE.Material.prototype.onBeforeCompile);
+    const shader = { uniforms: {}, vertexShader: '#include <common>', fragmentShader: '#include <common>\n#include <color_fragment>\n#include <emissivemap_fragment>' };
+    assert.doesNotThrow(() => cleanSolid.onBeforeCompile(shader));
+    assert.equal(dirtySolid.vertexColors, true, 'material original permanece intocado');
+
+    // Na bancada, blocos sólidos/cutout/liquid usam cópia limpa e `sprite` mantém `vertexColors: true`.
+    const { display } = makeDisplay({
+        materials: { ...makeMaterials(), solid: dirtySolid },
+    });
+    display.setStation({ x: 0, y: 0, z: 0 }, { playerX: 0.5, playerZ: 4.5 });
+    const slots = Array(9).fill(null);
+    slots[0] = { id: ID.STONE, count: 1 };
+    slots[1] = { id: ID.STICK, count: 1 };
+    display.syncSlots(slots, { animate: false });
+
+    const stoneMat = slotStack(display.root, 0).children[0].material;
+    const stickMat = slotStack(display.root, 1).children[0].material;
+    assert.equal(stoneMat.vertexColors, false);
+    assert.equal(stickMat.vertexColors, true);
+    assert.doesNotMatch(stoneMat.customProgramCacheKey(), /sand-connection|torch-flicker|voxel-terrain/);
+    assert.equal(stoneMat.onBeforeCompile, THREE.Material.prototype.onBeforeCompile);
+    assert.doesNotThrow(() => stoneMat.onBeforeCompile(shader));
+
+    // Com `updateCreatureVoxelLighting`, o shader final fica limpo e sem duplicar `voxelWarmLight`.
+    updateCreatureVoxelLighting(THREE, display.root, { sky: 1, block: 0.5, hue: null, hueStrength: 0 });
+    const litStoneMat = slotStack(display.root, 0).children[0].material;
+    const litShader = { uniforms: {}, vertexShader: '#include <common>', fragmentShader: '#include <common>\n#include <color_fragment>\n#include <emissivemap_fragment>' };
+    litStoneMat.onBeforeCompile(litShader);
+    assert.ok(litShader.uniforms.uVoxelObjectLight);
+    assert.equal((litShader.fragmentShader.match(/vec3 voxelWarmLight\(/g) ?? []).length, 1);
+    assert.equal(litShader.uniforms.uSandMask, undefined);
+    display.dispose();
+});
+
+test('sampleCraftingTableSurfaceLight lê 100% do ar acima da mesa, sem dupla iluminação solar', () => {
+    const table = { x: 4, y: 64, z: -2 };
+    const makeRead = (airSky, airBlock, hue = null, hueStrength = 0) => (x, y, z) => {
+        // Interior sólido da própria bancada (não pode contaminar o tampo!).
+        if (x === table.x && y === table.y && z === table.z) {
+            return { sky: 0, block: 0, packed: 0, hue: null, hueStrength: 0 };
+        }
+        // Voxel de ar imediatamente acima da bancada.
+        if (x === table.x && y === table.y + 1 && z === table.z) {
+            const packed = hue && hueStrength > 0
+                ? packRgbLight(hue[0] * airBlock, hue[1] * airBlock, hue[2] * airBlock)
+                : packRgbLight(airBlock, airBlock, airBlock);
+            return { sky: airSky, block: airBlock, packed, hue, hueStrength };
+        }
+        return { sky: 0, block: 0, packed: 0, hue: null, hueStrength: 0 };
+    };
+
+    const out = {};
+    // Ao ar livre (crepúsculo/noite): sky permanece 1.0 (sem multiplicar por daylightForObjects!).
+    sampleCraftingTableSurfaceLight(table.x + 0.5, table.y + 1.15, table.z + 0.5, makeRead(15, 0), null, out);
+    approx(out.sky, 1.0, 1e-9, 'sky não é contaminado pelo bloco sólido nem por daylightForObjects: ');
+    approx(out.block, 0, 1e-9);
+
+    // Verifica que o uniform enviado ao MeshLambertMaterial da bancada dá 1.0 (sem cair para 0.29!).
+    const scene = new THREE.Scene();
+    const { display } = makeDisplay({ scene });
+    display.setStation(table, { playerX: table.x + 0.5, playerZ: table.z + 3.5 });
+    const slots = Array(9).fill(null);
+    slots[0] = { id: ID.PLANKS, count: 1 };
+    display.syncSlots(slots, { animate: false });
+    updateCreatureVoxelLighting(THREE, display.root, out);
+    const litMat = slotStack(display.root, 0).children[0].material;
+    const shader = { uniforms: {}, vertexShader: '#include <common>', fragmentShader: '#include <common>\n#include <color_fragment>\n#include <emissivemap_fragment>' };
+    litMat.onBeforeCompile(shader);
+    approx(shader.uniforms.uVoxelObjectLight.value.x, 1.0, 1e-6, 'tampo ao ar livre não cai para preto à noite: ');
+
+    // Caverna fechada sem luz: respeita o piso escuro do terreno (0.20, 0).
+    sampleCraftingTableSurfaceLight(table.x + 0.5, table.y + 1.15, table.z + 0.5, makeRead(0, 0), null, out);
+    approx(out.sky, 0, 1e-9);
+    approx(out.block, 0, 1e-9);
+    updateCreatureVoxelLighting(THREE, display.root, out);
+    approx(shader.uniforms.uVoxelObjectLight.value.x, 0.20, 1e-6, 'caverna fechada mantém piso escuro: ');
+    approx(shader.uniforms.uVoxelObjectLight.value.y, 0, 1e-6);
+
+    // Tocha colocada ao lado: 100% do nível no ar acima da bancada.
+    sampleCraftingTableSurfaceLight(table.x + 0.5, table.y + 1.15, table.z + 0.5, makeRead(0, 14), null, out);
+    approx(out.block, 14 / 15, 1e-9);
+    assert.equal(out.hueStrength, 0);
+
+    // Cogumelo azul + tocha segurada: preserva cor do cogumelo e reduz saturação ao somar chama da mão.
+    sampleCraftingTableSurfaceLight(
+        table.x + 0.5, table.y + 1.15, table.z + 0.5,
+        makeRead(0, 10, [0.2, 0.53, 1.0], 0.8),
+        { active: true, x: table.x + 0.5, y: table.y + 1.65, z: table.z + 1.5, intensity: 2.2, distance: 8, decay: 2 },
+        out,
+    );
+    assert.ok(out.block > 10 / 15, `tocha segurada deve elevar blockLight (${out.block})`);
+    assert.ok(out.hueStrength > 0 && out.hueStrength < 0.8, `saturação do cogumelo deve cair ao somar tocha (${out.hueStrength})`);
+    display.dispose();
 });
