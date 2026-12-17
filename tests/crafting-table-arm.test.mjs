@@ -9,10 +9,13 @@ import { createPlayerHeldItem } from '../src/player/player-held-item.js';
 import { createPlayerArmor } from '../src/player/player-armor.js';
 import { createFirstPersonBody } from '../src/player/player-first-person-body.js';
 import {
+    configureUnifiedArmLighting,
     createCraftingTableArm,
+    createUnifiedArmLightingUniforms,
     measureRightArmLengths,
     sampleArmArc,
     solveTwoBoneArmIK,
+    updateUnifiedArmLightingUniforms,
 } from '../src/player/crafting-table-arm.js';
 
 const UNIT = PLAYER_MODEL_HEIGHT / 32;
@@ -308,4 +311,99 @@ test('código do braço não contém escalonamento dinâmico nem caixas substitu
     assert.match(gameSrc, /heldItemAnchor:\s*playerHeldItem\?\.anchor/);
     assert.doesNotMatch(gameSrc, /hideThirdPersonRightArm|restoreThirdPersonRightArm|getCraftingArmAppearance/);
     assert.match(gameSrc, /!thirdViewActive\s*&&\s*!craftingTableArm\?\.isActive\(\)\)\s*renderer\.render\(handScene,\s*handCamera\)/);
+});
+
+test('iluminação unificada do braço evita laranja rasante do sol, dupla iluminação e restaura materiais originais', () => {
+    const uniforms = createUnifiedArmLightingUniforms(THREE);
+    // Crepúsculo com sol fortemente alaranjado (0xffb070) e skyVoxel cheio.
+    const sunsetColor = new THREE.Color(0xffb070);
+    updateUnifiedArmLightingUniforms(uniforms, {
+        sky: 1, block: 0, hue: null, hueStrength: 0,
+        hemiSky: new THREE.Color(0xffb070),
+        hemiGround: new THREE.Color(0x6a4a35),
+        hemiIntensity: 0.34,
+        sunColor: sunsetColor,
+        sunIntensity: 0.25,
+        sunDir: new THREE.Vector3(1, 0.1, 0.2),
+    });
+    assert.equal(uniforms.uArmLight.value.x, 1, 'sem dupla iluminação solar no braço');
+    assert.equal(uniforms.uArmLight.value.y, 0);
+    // A saturação quente (R - B) do sol deve ser amortecida pela mistura com a luminância.
+    const rawSpread = sunsetColor.r - sunsetColor.b;
+    const dampedSpread = uniforms.uArmSunColor.value.r - uniforms.uArmSunColor.value.b;
+    assert.ok(dampedSpread < rawSpread * 0.5, `sol do pôr do sol deve ser amortecido (${dampedSpread} vs ${rawSpread})`);
+
+    // Verifica que o shader GLSL gerado é válido, sem escapes literais nem duplicação de `voxelWarmLight`.
+    const testMat = new THREE.MeshBasicMaterial();
+    configureUnifiedArmLighting(testMat, uniforms);
+    const shader = {
+        uniforms: {},
+        vertexShader: '#include <common>\n#include <begin_vertex>',
+        fragmentShader: '#include <common>\n#include <color_fragment>\n#include <opaque_fragment>',
+    };
+    testMat.onBeforeCompile(shader);
+    assert.ok(!shader.fragmentShader.includes('\\n'), 'GLSL sem escapes literais');
+    assert.equal((shader.fragmentShader.match(/vec3 voxelWarmLight\(/g) ?? []).length, 1);
+    assert.match(shader.fragmentShader, /RECIPROCAL_PI/);
+    assert.match(shader.fragmentShader, /0\.18 \+ 0\.82 \* uArmLight\.x/);
+    assert.match(shader.fragmentShader, /max\(max\(armWarm\.r,\s*armWarm\.g\),\s*armWarm\.b\)/);
+
+    // Ciclo real com peitoral de ferro + miniatura + item equipado oculto (não tocado!).
+    const f = createFixture(0.65);
+    f.armor.setEquipment([null, { id: ID.IRON_CHESTPLATE }, null, null]);
+    const heldChild = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), new THREE.MeshLambertMaterial({ color: 0xff0000 }));
+    f.heldItem.anchor.add(heldChild);
+    const origHeldMat = heldChild.material;
+    const sleeve = f.locomotionRig.elbows[1].getObjectByName('sleeve');
+    const origSleeveMat = sleeve.material;
+    const activeChestRight = [];
+    f.model.root.traverse((part) => {
+        if (part.name === 'chest-right-pivot' && part.parent?.visible) {
+            part.traverse((child) => { if (child.isMesh) activeChestRight.push([child, child.material]); });
+        }
+    });
+    assert.ok(activeChestRight.length > 0);
+
+    // Caverna fechada sem luz: uniforms ficam em piso escuro (0, 0).
+    f.arm.enqueueChange({ action: 'fill', toSlot: 4, itemId: ID.PLANKS, count: 1 });
+    f.arm.update(0.08, {
+        thirdViewActive: false,
+        showFirstPersonBody: false,
+        light: {
+            sky: 0, block: 0, hue: [0.2, 0.5, 1], hueStrength: 0.8,
+            hemiSky: new THREE.Color(0x2a3d66),
+            hemiGround: new THREE.Color(0x161f33),
+            hemiIntensity: 0.22,
+            sunColor: new THREE.Color(0x8fa6ff),
+            sunIntensity: 0.14,
+            sunDir: new THREE.Vector3(0, -1, 0),
+        },
+    });
+    assert.equal(f.arm.lightingUniforms.uArmLight.value.x, 0);
+    assert.equal(f.arm.lightingUniforms.uArmLight.value.y, 0);
+    assert.notEqual(sleeve.material, origSleeveMat, 'manga recebeu cópia unificada durante o gesto');
+    assert.equal(sleeve.material.isMeshBasicMaterial, true, 'cópia unificada não sofre sunLight rasante');
+    assert.equal(heldChild.material, origHeldMat, 'item equipado oculto não teve seu material alterado');
+    for (const [child, orig] of activeChestRight) {
+        assert.notEqual(child.material, orig, 'ombreira ativa recebeu cópia unificada');
+    }
+    assert.ok(f.previews.length > 0, 'miniatura foi criada');
+    assert.equal(f.previews[0].material.isMeshBasicMaterial, true, 'miniatura também usa material unificado');
+    assertRigidArm(f.arm, f.model, f.locomotionRig.elbows[1], '1p-unified-light-cave');
+
+    // Encerrar restaura exatamente os materiais originais (inclusive manga, ombreira e miniatura).
+    f.arm.clear(false);
+    assert.equal(sleeve.material, origSleeveMat, 'manga restaurada ao material original');
+    assert.equal(heldChild.material, origHeldMat);
+    for (const [child, orig] of activeChestRight) {
+        assert.equal(child.material, orig, 'ombreira restaurada ao material original');
+    }
+
+    // Sem vazar nem descartar os materiais originais do playerModel no dispose.
+    f.arm.dispose();
+    f.armor.dispose();
+    f.model.dispose();
+    heldChild.geometry.dispose();
+    origHeldMat.dispose();
+    testMat.dispose();
 });

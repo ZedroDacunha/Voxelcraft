@@ -1,3 +1,5 @@
+import { WARM_LIGHT_GLSL } from '../../world-lighting-effects.js';
+
 /**
  * Braço direito articulado do personagem sobre a Mesa de Trabalho
  * (Parte 3 da bancada imersiva).
@@ -27,8 +29,128 @@ const NORMAL_DURATION = 0.28;
 const FAST_DURATION = 0.18;
 const HAND_LIFT_Y = 0.08;
 const DEFAULT_ARC_HEIGHT = 0.14;
+const SUN_CHROMA_MIX = 0.40;
+const ARM_UNIFIED_LIGHT_KEY = 'crafting-table-arm-unified-light-v1';
 
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+/**
+ * Cria os uniforms compartilhados da iluminação unificada do braço e da
+ * miniatura durante a animação na bancada (zero alocação por quadro).
+ */
+export function createUnifiedArmLightingUniforms(THREE) {
+    return {
+        uArmHemiSky: { value: new THREE.Color(1, 1, 1) },
+        uArmHemiGround: { value: new THREE.Color(0.25, 0.25, 0.25) },
+        uArmSunColor: { value: new THREE.Color(1, 1, 1) },
+        uArmSunIntensity: { value: 0 },
+        uArmSunDir: { value: new THREE.Vector3(0.3, 0.9, 0.3).normalize() },
+        uArmLight: { value: new THREE.Vector2(1, 0) },
+        uArmHue: { value: new THREE.Vector4(1, 1, 1, 0) },
+    };
+}
+
+/**
+ * Atualiza os uniforms in-place usando a luz unificada do voxel e as luzes
+ * reais da cena (`hemiLight` / `sunLight`), amortecendo a saturação quente
+ * rasante do pôr do sol para evitar faces alaranjadas e salto com `handScene`.
+ */
+export function updateUnifiedArmLightingUniforms(uniforms, light = {}) {
+    if (!uniforms) return uniforms;
+    const skyLevel = clamp(safeNum(light.sky, 1), 0, 1);
+    const blockLevel = clamp(safeNum(light.block, 0), 0, 1);
+    uniforms.uArmLight.value.set(skyLevel, blockLevel);
+
+    const hue = light.hue;
+    const hueStrength = clamp(safeNum(light.hueStrength, 0), 0, 1);
+    uniforms.uArmHue.value.set(
+        safeNum(hue?.[0], 1),
+        safeNum(hue?.[1], 1),
+        safeNum(hue?.[2], 1),
+        hueStrength,
+    );
+
+    const hemiI = Math.max(0, safeNum(light.hemiIntensity, 1));
+    const hs = light.hemiSky;
+    const hg = light.hemiGround ?? hs;
+    uniforms.uArmHemiSky.value.setRGB(
+        Math.max(0, safeNum(hs?.r, 1)) * hemiI,
+        Math.max(0, safeNum(hs?.g, 1)) * hemiI,
+        Math.max(0, safeNum(hs?.b, 1)) * hemiI,
+    );
+    uniforms.uArmHemiGround.value.setRGB(
+        Math.max(0, safeNum(hg?.r, 0.25)) * hemiI,
+        Math.max(0, safeNum(hg?.g, 0.25)) * hemiI,
+        Math.max(0, safeNum(hg?.b, 0.25)) * hemiI,
+    );
+
+    const sc = light.sunColor;
+    const sr = Math.max(0, safeNum(sc?.r, 1));
+    const sg = Math.max(0, safeNum(sc?.g, 1));
+    const sb = Math.max(0, safeNum(sc?.b, 1));
+    const luma = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
+    uniforms.uArmSunColor.value.setRGB(
+        luma + (sr - luma) * SUN_CHROMA_MIX,
+        luma + (sg - luma) * SUN_CHROMA_MIX,
+        luma + (sb - luma) * SUN_CHROMA_MIX,
+    );
+    uniforms.uArmSunIntensity.value = Math.max(0, safeNum(light.sunIntensity, 0));
+
+    const sd = light.sunDir;
+    const dx = safeNum(sd?.x, 0.3);
+    const dy = safeNum(sd?.y, 0.9);
+    const dz = safeNum(sd?.z, 0.3);
+    const len = Math.hypot(dx, dy, dz) || 1;
+    uniforms.uArmSunDir.value.set(dx / len, dy / len, dz / len);
+    return uniforms;
+}
+
+/**
+ * Configura um `MeshBasicMaterial` para receber exatamente a mesma equação
+ * `BRDF_Lambert` (`RECIPROCAL_PI`) + piso `0.18 + 0.82 * skyVoxel` + emissivo
+ * quente/colorido do terreno (`WARM_LIGHT_GLSL`), sem sofrer dupla iluminação
+ * nem o laranja rasante da `sunLight` na `scene`.
+ */
+export function configureUnifiedArmLighting(material, uniforms) {
+    material.onBeforeCompile = function (shader) {
+        shader.uniforms.uArmHemiSky = uniforms.uArmHemiSky;
+        shader.uniforms.uArmHemiGround = uniforms.uArmHemiGround;
+        shader.uniforms.uArmSunColor = uniforms.uArmSunColor;
+        shader.uniforms.uArmSunIntensity = uniforms.uArmSunIntensity;
+        shader.uniforms.uArmSunDir = uniforms.uArmSunDir;
+        shader.uniforms.uArmLight = uniforms.uArmLight;
+        shader.uniforms.uArmHue = uniforms.uArmHue;
+        shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vArmWorldNormal;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvArmWorldNormal = normalize(mat3(modelMatrix) * normal);');
+        const warmLight = shader.fragmentShader.includes('vec3 voxelWarmLight(float level)') ? '' : WARM_LIGHT_GLSL;
+        shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', `#include <common>
+uniform vec3 uArmHemiSky;
+uniform vec3 uArmHemiGround;
+uniform vec3 uArmSunColor;
+uniform float uArmSunIntensity;
+uniform vec3 uArmSunDir;
+uniform vec2 uArmLight;
+uniform vec4 uArmHue;
+varying vec3 vArmWorldNormal;
+${warmLight}`)
+            .replace('#include <color_fragment>', '#include <color_fragment>\nvec3 voxelObjectAlbedo = diffuseColor.rgb;')
+            .replace('#include <opaque_fragment>', `
+vec3 armN = dot(vArmWorldNormal, vArmWorldNormal) > 0.0001 ? normalize(vArmWorldNormal) : vec3(0.0, 1.0, 0.0);
+float armUp = 0.5 + 0.5 * armN.y;
+vec3 armHemi = mix(uArmHemiGround, uArmHemiSky, armUp);
+float armSunWrap = max(0.0, 0.35 + 0.65 * dot(armN, uArmSunDir));
+vec3 armSceneRad = (armHemi + uArmSunColor * (uArmSunIntensity * armSunWrap)) * RECIPROCAL_PI;
+vec3 armWarm = voxelWarmLight(uArmLight.y);
+float armPeak = max(max(armWarm.r, armWarm.g), armWarm.b);
+vec3 armColored = mix(armWarm, armPeak * uArmHue.rgb, uArmHue.a);
+outgoingLight = voxelObjectAlbedo * (0.18 + 0.82 * uArmLight.x) * armSceneRad + voxelObjectAlbedo * (0.86 * armColored);
+#include <opaque_fragment>`);
+    };
+    material.customProgramCacheKey = () => ARM_UNIFIED_LIGHT_KEY;
+    return material;
+}
 const smoothstep = (t) => {
     const u = clamp(Number.isFinite(t) ? t : 0, 0, 1);
     return u * u * (3 - 2 * u);
@@ -319,6 +441,83 @@ export function createCraftingTableArm({
     let heldKey = '';
     let heldPreview = null;
 
+    // Cache de materiais unificados do braço (trocados só durante o gesto e
+    // restaurados ao encerrar — nunca muta materiais originais do jogador).
+    const armLightUniforms = createUnifiedArmLightingUniforms(THREE);
+    const armMaterialCache = new Map();
+    const armCopySet = new WeakSet();
+    const savedMaterials = new Map();
+
+    function getUnifiedArmMaterial(source) {
+        if (!source || armCopySet.has(source)) return source;
+        let copy = armMaterialCache.get(source);
+        if (!copy) {
+            const params = {
+                vertexColors: Boolean(source.vertexColors),
+                fog: source.fog !== false,
+            };
+            if (source.map != null) params.map = source.map;
+            if (source.alphaTest > 0) params.alphaTest = source.alphaTest;
+            if (source.transparent) params.transparent = true;
+            if (Number.isFinite(source.opacity)) params.opacity = source.opacity;
+            if (typeof source.depthWrite === 'boolean') params.depthWrite = source.depthWrite;
+            if (source.side != null) params.side = source.side;
+            copy = new THREE.MeshBasicMaterial(params);
+            if (source.color && typeof copy.color?.copy === 'function') copy.color.copy(source.color);
+            configureUnifiedArmLighting(copy, armLightUniforms);
+            copy.needsUpdate = true;
+            armMaterialCache.set(source, copy);
+            armCopySet.add(copy);
+        }
+        return copy;
+    }
+
+    function isInsideHeldAnchor(part) {
+        if (!resolvedHeldAnchor) return false;
+        for (let node = part; node && node !== elbow; node = node.parent) {
+            if (node === resolvedHeldAnchor) return true;
+        }
+        return false;
+    }
+
+    function applyUnifiedArmLightingToRoot(branch) {
+        if (!branch) return;
+        branch.traverse((part) => {
+            if (!part.isMesh || !part.material) return;
+            if (isInsideHeldAnchor(part)) return;
+            const current = part.material;
+            if (Array.isArray(current)) {
+                let changed = false;
+                const next = current.map((m) => {
+                    const unified = getUnifiedArmMaterial(m);
+                    if (unified !== m) changed = true;
+                    return unified;
+                });
+                if (changed) {
+                    if (!savedMaterials.has(part)) savedMaterials.set(part, current);
+                    part.material = next;
+                }
+            } else if (!armCopySet.has(current)) {
+                if (!savedMaterials.has(part)) savedMaterials.set(part, current);
+                part.material = getUnifiedArmMaterial(current);
+            }
+        });
+    }
+
+    function applyUnifiedArmLighting(light) {
+        if (!light) return;
+        updateUnifiedArmLightingUniforms(armLightUniforms, light);
+        applyUnifiedArmLightingToRoot(rightArm);
+        for (const pivot of chestRightPivots) {
+            if (pivot.parent?.visible) applyUnifiedArmLightingToRoot(pivot);
+        }
+    }
+
+    function restoreArmMaterials() {
+        for (const [part, original] of savedMaterials) part.material = original;
+        savedMaterials.clear();
+    }
+
     // Estado da fila e override temporário do modelo.
     const queue = [];
     let currentGesture = null;
@@ -419,6 +618,7 @@ export function createCraftingTableArm({
             for (const [part, vis] of savedVisibility) part.visible = vis;
         }
         savedVisibility.clear();
+        restoreArmMaterials();
         if (resolvedHeldAnchor) resolvedHeldAnchor.visible = savedHeldVisible;
         playerArmor?.sync?.();
     }
@@ -630,6 +830,7 @@ export function createCraftingTableArm({
         handTipAnchor.scale.set(1, 1, 1);
 
         playerArmor?.sync?.();
+        if (context?.light) applyUnifiedArmLighting(context.light);
         root.updateMatrixWorld(true);
 
         if (progress >= 1) startNextGesture();
@@ -678,6 +879,8 @@ export function createCraftingTableArm({
         disposed = true;
         for (const entry of previewCache.values()) disposePreviewEntry(entry);
         previewCache.clear();
+        for (const copy of armMaterialCache.values()) copy.dispose?.();
+        armMaterialCache.clear();
         if (handTipAnchor.parent === elbow) elbow.remove(handTipAnchor);
     }
 
@@ -686,6 +889,7 @@ export function createCraftingTableArm({
         rightArm,
         elbow,
         handTipAnchor,
+        lightingUniforms: armLightUniforms,
         upperLen,
         lowerLen,
         maxReach,

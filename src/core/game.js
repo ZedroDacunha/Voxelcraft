@@ -1,6 +1,6 @@
 import { beginAiSensorFrame } from '../entities/ai-sensor-budget.js';
 import { createFirstPersonBody } from '../player/player-first-person-body.js';
-import { createCraftingTableItemDisplay } from '../player/crafting-table-items.js';
+import { createCleanCraftingMaterial, createCraftingTableItemDisplay, sampleCraftingTableSurfaceLight } from '../player/crafting-table-items.js';
 import { createCraftingTableArm } from '../player/crafting-table-arm.js';
 
 
@@ -204,7 +204,7 @@ import { setHurtFlash, setInputBindings, setInventoryUnlockPending, setInvuln, s
 import { isCraftingTableOpen } from './game-hud-input.js';
 import { getCraftingTableStation, setCraftingGridChangeHandler, updateCraftingTableLook } from './game-hud-input.js';
 import {
-    NO_FURNACES, createCrackAssets, dropSelectedItem, lightWorldObject, meshFrustum, meshViewProjection, openStation, placeBed, placeWoodDoor, selectionCenter, selectionGlow, strikeCreature, toggleWoodDoor, updateContactShadows, updateCrackVisual, updateCreatureLightsFromVoxels, updateFurnaces, updateItemEntities, updateMining, updateTarget,
+    NO_FURNACES, createCrackAssets, dropSelectedItem, meshFrustum, meshViewProjection, openStation, placeBed, placeWoodDoor, selectionCenter, selectionGlow, strikeCreature, toggleWoodDoor, updateContactShadows, updateCrackVisual, updateCreatureLightsFromVoxels, updateFurnaces, updateItemEntities, updateMining, updateTarget,
 } from './game-block-actions.js';
 import {
     World, collides, dropBedWhenUnsupported, gait, loadGame, locomotionRig, onLookMove, pauseTouchPlay, peerAvatar, setBedSpawn, setWorldLoadProgress, showWorldLoadError, startOnlinePlay, swimState, trySleep, unstickPlayer, updateOnlinePlay, updatePhysics, updateSleep,
@@ -228,6 +228,19 @@ const { buildCubeGeo, buildSpriteGeo, buildHeldBedGeo } = mesher;
 let craftingTableItems = null;
 let craftingTableItemsStation = null;
 
+// Retratos reutilizados da luz do tampo da bancada e do braço (zero alocação por quadro).
+const sampledTableLight = { sky: 0, block: 0, rgb: [0, 0, 0], packed: 0, hue: null, hueStrength: 0 };
+const armLightState = {
+    sky: 1, block: 0, hue: null, hueStrength: 0,
+    hemiSky: null, hemiGround: null, hemiIntensity: 1,
+    sunColor: null, sunIntensity: 0, sunDir: null,
+};
+
+function lightCraftingTableObject(root, x, y, z) {
+    sampleCraftingTableSurfaceLight(x, y, z, readObjectLight, readParticleHeldLight(), sampledTableLight);
+    updateCreatureVoxelLighting(THREE, root, sampledTableLight);
+}
+
 function initCraftingTableItems() {
     if (craftingTableItems) return craftingTableItems;
     if (!world) return null;
@@ -243,7 +256,7 @@ function initCraftingTableItems() {
             tallGrass: tallGrassMaterial,
             sprite: spriteMaterial,
         },
-        lightObject: lightWorldObject,
+        lightObject: lightCraftingTableObject,
     });
     setCraftingGridChangeHandler(handleCraftingGridChange);
     // Bancada que já estava aberta quando o display nasceu (o mundo pode ter
@@ -310,9 +323,10 @@ function createArmItemPreview(item) {
         usesVertexColors = true;
     }
     if (!geometry) return null;
-    const material = sourceMat?.clone ? sourceMat.clone() : new THREE.MeshLambertMaterial();
-    material.vertexColors = usesVertexColors;
-    material.needsUpdate = true;
+    const material = createCleanCraftingMaterial(THREE, sourceMat, {
+        vertexColors: usesVertexColors,
+        tag: 'crafting-arm-preview',
+    });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.frustumCulled = false;
     if (!isBlock) {
@@ -361,9 +375,28 @@ function updateCraftingTableArm(dt, thirdViewActive) {
                 playerModel.root.position.y = player.pos.y - crouchDrop;
             }
         }
+        let light = null;
+        if (arm.isActive()) {
+            sampleCraftingTableSurfaceLight(
+                station.x + 0.5, station.y + 1.15, station.z + 0.5,
+                readObjectLight, readParticleHeldLight(), sampledTableLight,
+            );
+            armLightState.sky = sampledTableLight.sky;
+            armLightState.block = sampledTableLight.block;
+            armLightState.hue = sampledTableLight.hue;
+            armLightState.hueStrength = sampledTableLight.hueStrength;
+            armLightState.hemiSky = hemiLight?.color ?? null;
+            armLightState.hemiGround = hemiLight?.groundColor ?? null;
+            armLightState.hemiIntensity = hemiLight?.intensity ?? 1;
+            armLightState.sunColor = sunLight?.color ?? null;
+            armLightState.sunIntensity = sunLight?.intensity ?? 0;
+            armLightState.sunDir = sunLight?.position ?? null;
+            light = armLightState;
+        }
         arm.update(dt, {
             thirdViewActive,
             showFirstPersonBody,
+            light,
         });
     } catch (error) {
         craftingTableArmFailed = true;
