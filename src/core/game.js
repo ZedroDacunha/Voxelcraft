@@ -1809,7 +1809,17 @@ async function init() {
     document.addEventListener('keydown', (event) => {
         // Com o chat aberto, o teclado é dele (inclusive o T que abriu).
         if (chat.open) return;
-        if (inventoryOpen) { handleInventoryKey(event); return; }
+        if (inventoryOpen) {
+            if (isCraftingTableOpen()
+                && !event.target?.closest?.('input, textarea, select')
+                && event.code === bindingCode('toggleThirdPerson')
+                && !event.repeat) {
+                toggleThirdPerson();
+                return;
+            }
+            handleInventoryKey(event);
+            return;
+        }
         if (!controls.isLocked || dead || document.hidden || document.querySelector('dialog[open]')) return;
         const code = event.code;
         // Autorepeat de uma tecla que ficou fisicamente apertada durante blur
@@ -2620,14 +2630,19 @@ function animate() {
         sheltered = rain.ceilings.get(Math.floor(eye.x), Math.floor(eye.z)) > eye.y;
     }
     audio.setRainLevel(ambientWorldRunning && !dead && !document.hidden ? intensity : 0, sheltered);
+    const craftingTableShowing = isCraftingTableOpen() && inventoryOpen;
+    if (craftingTableShowing) {
+        selectionCenter.set(0, -2, 0);
+        selectionGlow.value = 0;
+    }
     fxaa.begin();
     renderer.clear();
     renderer.render(scene, visualCamera);
     renderer.clearDepth();
-    // Pausado, a mão sai do quadro: o fundo do menu é o mundo, sem um braço
-    // atravessado na frente. Na bancada a mão sai enquanto o braço articulado
-    // estiver ativo alcançando os quadrantes, e volta ao recolher.
-    if (!pauseMenuShown && !sleep.active && !thirdViewActive && !craftingTableArm?.isActive()) renderer.render(handScene, handCamera);
+    // Pausado ou com a bancada aberta, a mão em primeira pessoa sai do quadro:
+    // no menu o fundo é o mundo limpo; na bancada o tampo 3×3 fica totalmente
+    // livre (sem bloco gigante cobrindo o quadrante 8 nem salto ao animar o braço).
+    if (!pauseMenuShown && !sleep.active && !thirdViewActive && !craftingTableShowing && !craftingTableArm?.isActive()) renderer.render(handScene, handCamera);
     fxaa.end();
 
     const cpu = performance.now() - now;

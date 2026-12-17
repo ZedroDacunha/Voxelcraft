@@ -888,9 +888,16 @@ function updateInventoryFloaters() {
         if (it.food) text += `\nRecupera ${it.food.hunger} de fome`;
         if (FUEL[hovered.id]) text += `\nCombustível: ${FUEL[hovered.id]}s`;
         tip.textContent = text;
-        tip.style.left = (invMouse.x + 14) + 'px';
-        tip.style.top = (invMouse.y + 14) + 'px';
         tip.style.display = 'block';
+        const margin = 8;
+        const tipW = tip.offsetWidth || 0;
+        const tipH = tip.offsetHeight || 0;
+        let tipX = invMouse.x + 14;
+        let tipY = invMouse.y + 14;
+        if (tipX + tipW > window.innerWidth - margin) tipX = invMouse.x - tipW - 12;
+        if (tipY + tipH > window.innerHeight - margin) tipY = invMouse.y - tipH - 12;
+        tip.style.left = Math.max(margin, Math.min(tipX, Math.max(margin, window.innerWidth - tipW - margin))) + 'px';
+        tip.style.top = Math.max(margin, Math.min(tipY, Math.max(margin, window.innerHeight - tipH - margin))) + 'px';
     } else {
         tip.style.display = 'none';
     }
