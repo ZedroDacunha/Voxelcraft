@@ -399,7 +399,21 @@ export function createCraftingTableItemDisplay({
         state.signature = signature;
         state.pop = animate ? 0 : 1;
         state.animating = animate;
+        state.popStart = animate ? POP_START_SCALE : 1;
         return needsRefresh;
+    }
+
+    /** Leve amortecimento/pop no item já pousado (ex.: conclusão de receita). */
+    function pulseSlot(slotIndex, startScale = 0.84) {
+        if (disposed || !station || !Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= SLOT_COUNT) return api;
+        const state = slotState[slotIndex];
+        if (state.meshes.length === 0) return api;
+        const clamped = Math.max(0.5, Math.min(0.98, Number(startScale) || 0.84));
+        state.popStart = clamped;
+        state.pop = 0;
+        state.animating = true;
+        slotStacks[slotIndex].scale.setScalar(clamped);
+        return api;
     }
 
     function applyLight() {
@@ -474,9 +488,11 @@ export function createCraftingTableItemDisplay({
             if (!state.animating) continue;
             state.pop = Math.min(1, state.pop + step / POP_DURATION);
             const eased = easeOutCubic(state.pop);
-            slotStacks[i].scale.setScalar(POP_START_SCALE + (1 - POP_START_SCALE) * eased);
+            const base = state.popStart ?? POP_START_SCALE;
+            slotStacks[i].scale.setScalar(base + (1 - base) * eased);
             if (state.pop >= 1) {
                 state.animating = false;
+                state.popStart = POP_START_SCALE;
                 slotStacks[i].scale.setScalar(1);
             }
         }
@@ -545,6 +561,8 @@ export function createCraftingTableItemDisplay({
          * fornecido.
          */
         getSlotWorldPosition,
+        /** Leve pop de assentamento no item de um quadrante (sem tocar em luz/grade). */
+        pulseSlot,
         /** Esvazia os quadrantes e tira o grupo da cena (caches preservados). */
         clear: clearDisplay,
         /** Descarta tudo: geometrias cacheadas, materiais clonados e o grupo. */

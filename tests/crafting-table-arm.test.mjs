@@ -9,6 +9,7 @@ import { createPlayerHeldItem } from '../src/player/player-held-item.js';
 import { createPlayerArmor } from '../src/player/player-armor.js';
 import { createFirstPersonBody } from '../src/player/player-first-person-body.js';
 import {
+    computeArmPreviewTransform,
     configureUnifiedArmLighting,
     createCraftingTableArm,
     createUnifiedArmLightingUniforms,
@@ -17,6 +18,8 @@ import {
     solveTwoBoneArmIK,
     updateUnifiedArmLightingUniforms,
 } from '../src/player/crafting-table-arm.js';
+import { createSoundEngine } from '../src/audio/sound-engine.js';
+import { SOUND_RECIPES } from '../world-audio.js';
 
 const UNIT = PLAYER_MODEL_HEIGHT / 32;
 
@@ -430,9 +433,12 @@ test('gestos encadeados, toque no tampo, suavização do tronco e reset de incli
     const curHand = new THREE.Vector3();
     f.arm.handTipAnchor.getWorldPosition(prevHand);
     let sawHoverTilt = false;
+    const lastActiveHand = new THREE.Vector3();
     for (let i = 0; i < 90; i++) {
         f.arm.update(0.016, { thirdViewActive: false, showFirstPersonBody: false });
+        if (!f.arm.isActive()) break;
         f.arm.handTipAnchor.getWorldPosition(curHand);
+        lastActiveHand.copy(curHand);
         const jump = curHand.distanceTo(prevHand);
         if (jump > handMaxDistJump) handMaxDistJump = jump;
         prevHand.copy(curHand);
@@ -440,11 +446,12 @@ test('gestos encadeados, toque no tampo, suavização do tronco e reset de incli
             sawHoverTilt = true;
         }
         assertRigidArm(f.arm, f.model, f.locomotionRig.elbows[1], `chain-${i}`);
-        if (!f.arm.isActive()) break;
     }
     assert.equal(f.arm.isActive(), false, 'fila encadeada termina e desativa o override');
     assert.ok(sawHoverTilt, 'miniatura recebe leve inclinação de transporte durante o arco');
-    assert.ok(handMaxDistJump < 0.32, `sem salto brusco entre gestos encadeados (maxJump=${handMaxDistJump})`);
+    assert.ok(handMaxDistJump < 0.28, `sem salto brusco entre gestos encadeados (maxJump=${handMaxDistJump})`);
+    assert.ok(lastActiveHand.z >= 0.20 && lastActiveHand.y >= 0.80,
+        `último frame ativo retorna ao canto inferior direito em 1ª pessoa (${lastActiveHand.toArray().join(',')})`);
     assert.equal(f.arm.handTipAnchor.rotation.x, 0, 'rotação da miniatura zera ao encerrar');
     assert.equal(f.arm.handTipAnchor.rotation.z, 0, 'roll da miniatura zera ao encerrar');
     assert.equal(f.model.torso.rotation.x, 0, 'tronco volta ao repouso ao encerrar');
@@ -452,4 +459,163 @@ test('gestos encadeados, toque no tampo, suavização do tronco e reset de incli
     f.arm.dispose();
     f.armor.dispose();
     f.model.dispose();
+});
+
+test('coalescência da fila sob rajada: cancela fill+empty, limita backlog em 3 e craft responde mais rápido', () => {
+    const events = [];
+    const model = createPlayerModel(THREE);
+    const locomotionRig = rigLocomotion(THREE, model);
+    const arm = createCraftingTableArm({
+        THREE,
+        playerModel: model,
+        elbow: locomotionRig.elbows[1],
+        getSlotWorldPosition: (slot, out = {}) => {
+            out.x = ((slot % 3) - 1) * 0.22;
+            out.y = 1.0;
+            out.z = 0.72 + (Math.floor(slot / 3) - 1) * 0.22;
+            return out;
+        },
+        onContact: (ev) => events.push(ev),
+    });
+
+    // Ativo (`fill` no slot 0) + fila pendente (`fill` no 1 seguido de `empty` no 1 → se cancelam!).
+    arm.enqueueChange({ action: 'fill', toSlot: 0, itemId: ID.PLANKS, count: 1 });
+    arm.enqueueChange({ action: 'fill', toSlot: 1, itemId: ID.STICK, count: 1 });
+    arm.enqueueChange({ action: 'empty', fromSlot: 1, itemId: ID.STICK, count: 1 });
+    for (let i = 0; i < 30; i++) {
+        arm.update(0.016, { thirdViewActive: false, showFirstPersonBody: false });
+        if (!arm.isActive()) break;
+    }
+    assert.equal(arm.isActive(), false, 'par fill+empty pendente no mesmo slot foi cancelado');
+    assert.equal(events.filter(e => e.slot === 1).length, 0, 'slot cancelado não gerou contato/som');
+    assert.equal(events.filter(e => e.slot === 0 && e.type === 'place').length, 1);
+
+    // Gesto `craft` isolado é mais curto que `fill` e dispara contato `craft` no slot 4.
+    events.length = 0;
+    const measureFrames = (change) => {
+        arm.enqueueChange(change);
+        let frames = 0;
+        for (let i = 0; i < 60; i++) {
+            arm.update(0.01, { thirdViewActive: false, showFirstPersonBody: false });
+            frames++;
+            if (!arm.isActive()) break;
+        }
+        return frames;
+    };
+    const fillFrames = measureFrames({ action: 'fill', toSlot: 2, itemId: ID.PLANKS, count: 1 });
+    const craftFrames = measureFrames({ action: 'craft', fromSlot: 0, toSlot: 4, itemId: ID.PLANKS, result: { id: ID.STICK, count: 4 } });
+    assert.ok(craftFrames < fillFrames, `craft (${craftFrames}f) deve ser mais curto que fill (${fillFrames}f)`);
+    assert.ok(events.some(e => e.type === 'craft' && e.slot === 4), 'craft disparou contato no quadrante central');
+
+    // Rajada com limite de backlog (3) + `craft` limpa pendentes redundantes.
+    events.length = 0;
+    for (let s = 0; s < 8; s++) {
+        arm.enqueueChange({ action: 'fill', toSlot: s, itemId: ID.PLANKS, count: 1 });
+    }
+    arm.enqueueChange({ action: 'craft', fromSlot: 0, toSlot: 4, itemId: ID.PLANKS, result: { id: ID.STICK, count: 4 } });
+    for (let i = 0; i < 60; i++) {
+        arm.update(0.016, { thirdViewActive: false, showFirstPersonBody: false });
+        if (!arm.isActive()) break;
+    }
+    assert.equal(arm.isActive(), false, 'rajada encerrou rapidamente sem reproduzir passado longo');
+    assert.ok(events.some(e => e.type === 'craft'), 'craft da rajada executou normalmente');
+    assert.ok(events.filter(e => e.type === 'place').length <= 1, 'craft descartou pendentes redundantes de arranjo');
+
+    arm.dispose();
+    model.dispose();
+});
+
+test('anti-clipping vertical nos slots 0..8, rigidez em agachamento e cancelamento ao fechar/quebrar', () => {
+    const f = createFixture(0.68);
+    const handWorld = new THREE.Vector3();
+    for (let slot = 0; slot < 9; slot++) {
+        f.model.root.scale.y = 1.5 / 1.8;
+        f.arm.enqueueChange({ action: 'fill', toSlot: slot, itemId: ID.PLANKS, count: 1 });
+        for (let i = 0; i < 30; i++) {
+            f.arm.update(0.016, { thirdViewActive: false, showFirstPersonBody: false });
+            if (!f.arm.isActive()) break;
+            assertRigidArm(f.arm, f.model, f.locomotionRig.elbows[1], `anti-clip-s${slot}-f${i}`);
+            // Durante a manipulação sobre o tampo (até o pouso), a mão nunca atravessa `tableY + 1.0`.
+            if (i < 10) {
+                f.arm.handTipAnchor.getWorldPosition(handWorld);
+                assert.ok(handWorld.y >= 1.0 - 1e-4, `mão não atravessa tampo no slot ${slot} f${i} (y=${handWorld.y})`);
+            }
+        }
+    }
+
+    const sleeve = f.locomotionRig.elbows[1].getObjectByName('sleeve');
+    const origMat = sleeve.material;
+    f.arm.enqueueChange({ action: 'fill', toSlot: 4, itemId: ID.PLANKS, count: 1 });
+    f.arm.update(0.016, {
+        thirdViewActive: false,
+        showFirstPersonBody: false,
+        light: { sky: 1, block: 0, hue: [1, 1, 1], hueStrength: 0, hemiSky: new THREE.Color(1, 1, 1), hemiGround: new THREE.Color(0.3, 0.3, 0.3), hemiIntensity: 0.8, sunColor: new THREE.Color(1, 1, 1), sunIntensity: 0.6, sunDir: new THREE.Vector3(0, 1, 0) },
+    });
+    assert.equal(sleeve.material.isMeshBasicMaterial, true, 'primeiro frame já entra com material unificado');
+    assert.equal(f.heldItem.anchor.visible, false, 'item equipado ocultado no primeiro frame ativo');
+    f.arm.enqueueChange({ action: 'close' });
+    assert.equal(f.arm.isActive(), false);
+    assert.equal(sleeve.material, origMat, 'close restaura material original');
+    assert.equal(f.heldItem.anchor.visible, true, 'close restaura item equipado');
+    assert.equal(f.model.torso.rotation.x, 0);
+    assert.equal(f.model.rightArm.scale.x, 1);
+
+    f.arm.dispose();
+    f.armor.dispose();
+    f.model.dispose();
+});
+
+test('offsets/rotações válidas por categoria e som procedural com cooldown sem AudioContext', () => {
+    const categories = ['block', 'tool', 'plant', 'flat'];
+    const seen = new Set();
+    for (const cat of categories) {
+        const t = computeArmPreviewTransform(cat);
+        assert.equal(t.category, cat);
+        assert.equal(t.position.length, 3);
+        assert.equal(t.rotation.length, 3);
+        assert.ok(t.position.every(Number.isFinite) && t.rotation.every(Number.isFinite));
+        assert.ok(t.position[2] > 0.04, `${cat}: posicionado à frente dos dedos sem entrar na manga`);
+        seen.add(`${t.position.join(',')}|${t.rotation.join(',')}`);
+    }
+    assert.equal(seen.size, categories.length, 'cada categoria tem encaixe próprio');
+    assert.equal(computeArmPreviewTransform('desconhecido').category, 'flat');
+
+    assert.ok(SOUND_RECIPES['craft-place']);
+    assert.ok(SOUND_RECIPES['craft-pickup']);
+    assert.ok(SOUND_RECIPES['craft-done']);
+    assert.equal(SOUND_RECIPES['craft-done'].repeat, 2);
+
+    let clock = 100;
+    const played = [];
+    const engine = createSoundEngine({
+        getAudio: () => ({ play: (name, opts) => { played.push({ name, rate: opts.rate }); return true; } }),
+        getPlayer: () => ({ pos: { x: 0, y: 0, z: 0 } }),
+        getWorld: () => ({ getBlock: () => 0 }),
+        getCurrentHit: () => null,
+        ID, getDay: () => 1, WATER_LEVEL: 0,
+        playing: () => true, isDead: () => false, isHidden: () => false,
+        isSprinting: () => false, isCrouching: () => false, haptic: () => {},
+        now: () => clock,
+        random: () => 0.75,
+    });
+    assert.equal(engine.playCraftingTableSound('place'), true);
+    clock += 20;
+    assert.equal(engine.playCraftingTableSound('place'), false, 'cooldown bloqueia repetição imediata');
+    assert.equal(engine.playCraftingTableSound('craft'), true, 'craft corta cooldown de place');
+    clock += 80;
+    assert.equal(engine.playCraftingTableSound('pickup'), true);
+    assert.deepEqual(played.map(p => p.name), ['craft-place', 'craft-done', 'craft-pickup']);
+    assert.ok(played.every(p => p.rate >= 0.94 && p.rate <= 1.06));
+
+    const silentEngine = createSoundEngine({
+        getAudio: () => null,
+        getPlayer: () => ({ pos: { x: 0, y: 0, z: 0 } }),
+        getWorld: () => ({ getBlock: () => 0 }),
+        getCurrentHit: () => null,
+        ID, getDay: () => 1, WATER_LEVEL: 0,
+        playing: () => true, isDead: () => false, isHidden: () => false,
+        isSprinting: () => false, isCrouching: () => false, haptic: () => {},
+    });
+    assert.equal(silentEngine.playCraftingTableSound('place'), false);
+    assert.equal(silentEngine.playCraftingTableSound('invalido'), false);
 });

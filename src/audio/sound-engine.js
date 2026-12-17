@@ -51,6 +51,9 @@ export function createSoundEngine(ctx) {
         // funcionando sem passar nada.
         getCaveFactor = () => 0,
         materialHardness = () => 1,
+        // Relógio/PRNG opcionais para testes determinísticos de cooldown/pitch.
+        now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()),
+        random = Math.random,
     } = ctx;
 
     /**
@@ -131,11 +134,44 @@ export function createSoundEngine(ctx) {
         haptic('step');
     }
 
+    // Sons táteis da mesa de trabalho com cooldown curto contra saturação
+    // em rajadas (Shift+Click / Livro de Receitas) e leve variação de pitch.
+    const CRAFT_SOUND_COOLDOWN_MS = 65;
+    const CRAFT_SOUND_MAP = { place: 'craft-place', pickup: 'craft-pickup', craft: 'craft-done' };
+    let lastCraftSoundAt = -Infinity;
+    let lastCraftSoundKind = '';
+
+    function playCraftingTableSound(kind) {
+        const recipe = CRAFT_SOUND_MAP[kind];
+        if (!recipe) return false;
+        const audio = getAudio?.();
+        if (!audio || typeof audio.play !== 'function') return false;
+        const ts = Number(now());
+        if (Number.isFinite(ts) && ts - lastCraftSoundAt < CRAFT_SOUND_COOLDOWN_MS && lastCraftSoundKind === kind) {
+            return false;
+        }
+        // Permite `craft` cortar cooldown de `place`/`pickup`, mas evita empilhar o mesmo toque.
+        if (Number.isFinite(ts) && kind !== 'craft' && ts - lastCraftSoundAt < CRAFT_SOUND_COOLDOWN_MS * 0.6) {
+            return false;
+        }
+        const pitch = 0.94 + Math.max(0, Math.min(1, Number(random()) || 0.5)) * 0.12;
+        try {
+            const ok = audio.play(recipe, { rate: pitch });
+            if (ok !== false && Number.isFinite(ts)) {
+                lastCraftSoundAt = ts;
+                lastCraftSoundKind = kind;
+            }
+            return ok !== false;
+        } catch {
+            return false;
+        }
+    }
+
     // Níveis de ambiente aplicados (o vento visível do capim lê isto para
     // bailar com o mesmo vento que se ouve).
     function getAmbientLevels() {
         return ambientApplied;
     }
 
-    return { applyAmbientLevels, updateAmbient, playMiningHits, playFootsteps, getAmbientLevels };
+    return { applyAmbientLevels, updateAmbient, playMiningHits, playFootsteps, playCraftingTableSound, getAmbientLevels };
 }

@@ -1,7 +1,7 @@
 import { beginAiSensorFrame } from '../entities/ai-sensor-budget.js';
 import { createFirstPersonBody } from '../player/player-first-person-body.js';
 import { createCleanCraftingMaterial, createCraftingTableItemDisplay, sampleCraftingTableSurfaceLight } from '../player/crafting-table-items.js';
-import { createCraftingTableArm } from '../player/crafting-table-arm.js';
+import { computeArmPreviewTransform, createCraftingTableArm } from '../player/crafting-table-arm.js';
 
 
 import { clamp01, hash2, mulberry32, Noise2D, smoothstep } from '../../world-math.js';
@@ -202,7 +202,7 @@ import { getWorkerCoordinator } from './worker-coordinator.js';
 import { setHurtFlash, setInputBindings, setInventoryUnlockPending, setInvuln, setLastPointerKind,
     hurtFlash, inventoryUnlockPending, lastPointerKind } from './game-hud-input.js';
 import { isCraftingTableOpen } from './game-hud-input.js';
-import { getCraftingTableStation, setCraftingGridChangeHandler, updateCraftingTableLook } from './game-hud-input.js';
+import { getCraftingTableStation, playCraftingTableSound, setCraftingGridChangeHandler, updateCraftingTableLook } from './game-hud-input.js';
 import {
     NO_FURNACES, createCrackAssets, dropSelectedItem, meshFrustum, meshViewProjection, openStation, placeBed, placeWoodDoor, selectionCenter, selectionGlow, strikeCreature, toggleWoodDoor, updateContactShadows, updateCrackVisual, updateCreatureLightsFromVoxels, updateFurnaces, updateItemEntities, updateMining, updateTarget,
 } from './game-block-actions.js';
@@ -330,10 +330,16 @@ function createArmItemPreview(item) {
     });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.frustumCulled = false;
-    if (!isBlock) {
-        mesh.rotation.x = -Math.PI / 2;
-        mesh.position.y = 0.02;
+    let previewCategory = 'flat';
+    if (isBlock) {
+        previewCategory = (block.render === 'instanced' || block.render === 'cutout') ? 'plant' : 'block';
+    } else if (HELD_TOOL_KINDS.has(def.sprite?.kind) || Boolean(def.tool)) {
+        previewCategory = 'tool';
     }
+    const transform = computeArmPreviewTransform(previewCategory);
+    mesh.position.set(transform.position[0], transform.position[1], transform.position[2]);
+    mesh.rotation.set(transform.rotation[0], transform.rotation[1], transform.rotation[2]);
+    mesh.userData.previewCategory = transform.category;
     return mesh;
 }
 
@@ -349,6 +355,13 @@ function initCraftingTableArm() {
         createItemPreview: createArmItemPreview,
         playerArmor,
         heldItemAnchor: playerHeldItem?.anchor ?? null,
+        onContact(event) {
+            if (!event) return;
+            playCraftingTableSound?.(event.type);
+            if (event.type === 'craft' || event.type === 'place') {
+                display.pulseSlot?.(event.slot, event.type === 'craft' ? 0.78 : 0.88);
+            }
+        },
     });
     return craftingTableArm;
 }
