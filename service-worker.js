@@ -25,7 +25,7 @@
 // versões antigas do cache.
 
 const CACHE_PREFIX = 'voxel-sandbox';
-const CACHE_VERSION = 'v80';
+const CACHE_VERSION = 'v81';
 const CACHE_NAME = `${CACHE_PREFIX}-${CACHE_VERSION}`;
 const OFFLINE_DOCUMENT = './index.html';
 const TOOLS_PATH = new URL('./tools/', self.location).pathname;
@@ -269,8 +269,9 @@ async function handleDocument(request) {
     try {
         const response = await fetch(request);
         if (response && response.ok) {
-            // guarda a página mais recente como documento offline
-            cache.put(OFFLINE_DOCUMENT, response.clone());
+            // guarda a página mais recente antes de devolver, para que imports
+            // sem query feitos por workers já enxerguem o importmap novo
+            await cache.put(OFFLINE_DOCUMENT, response.clone());
         }
         return response;
     } catch {
@@ -319,7 +320,19 @@ async function handleAsset(event, request) {
                 const u=new URL(file,self.location);
                 return u.pathname===url.pathname&&u.searchParams.has('v');
             });
-            if(version){const hit=await cache.match(version);if(hit)return hit;}
+            if (version) {
+                const hit = await cache.match(version);
+                if (hit) return hit;
+                try {
+                    const fresh = await fetch(version, { cache: 'reload' });
+                    if (fresh && fresh.ok) {
+                        await cache.put(version, fresh.clone());
+                        return fresh;
+                    }
+                } catch {
+                    // offline: tenta o caminho normal abaixo
+                }
+            }
         }
     }
 
