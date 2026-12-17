@@ -192,7 +192,7 @@ import {
 } from './game-state.js';
 import { setBreath, setBuildCubeGeo, setBuildHeldBedGeo, setBuildSpriteGeo, setDead, setHealth, setHemiLight, setStormLightning, setHunger, setIsSprinting, setJumpHeld, setMoveBackward, setMoveForward, setMoveLeft, setMoveRight, setPlayerLighting, setResolutionFullscreen, setSaturation, setSelectedSlot, setSunLight, setSwimStrokeLocked, setTouchPositions, setWantToCrouch, setWorldSaveReady } from './game-state.js';
 import {
-    adaptFrame, applyGameSettings, applyRenderResolution, createHand, currentEatPose, cycleQuality, leavesFrame, mobFramePlayer, mofimFrame, refreshDprLimit, sheepFrame, spawnZombies, swimFrame, syncFXAA, toggleThirdPerson, updateCaveAmbience, updateGrassWind, updateHand, updateHeldTorchLight, updatePlayerBody, updatePlayerVoxelLight, updateWaterfall, updateWorldClock, windState, zombieFrame,
+    adaptFrame, applyGameSettings, applyRenderResolution, createHand, currentEatPose, cycleQuality, firstPersonArms, leavesFrame, mobFramePlayer, mofimFrame, refreshDprLimit, sheepFrame, spawnZombies, swimFrame, syncFXAA, toggleThirdPerson, updateCaveAmbience, updateGrassWind, updateHand, updateHeldTorchLight, updatePlayerBody, updatePlayerVoxelLight, updateWaterfall, updateWorldClock, windState, zombieFrame,
 } from './game-render-environment.js';
 import { setFxaa, setPrevTime, setThirdPersonCrumbs, setWindDirection, fxaa, prevTime, thirdPersonCrumbs, windDirection } from './game-render-environment.js';
 import {
@@ -2639,10 +2639,22 @@ function animate() {
     renderer.clear();
     renderer.render(scene, visualCamera);
     renderer.clearDepth();
-    // Pausado ou com a bancada aberta, a mão em primeira pessoa sai do quadro:
-    // no menu o fundo é o mundo limpo; na bancada o tampo 3×3 fica totalmente
-    // livre (sem bloco gigante cobrindo o quadrante 8 nem salto ao animar o braço).
-    if (!pauseMenuShown && !sleep.active && !thirdViewActive && !craftingTableShowing && !craftingTableArm?.isActive()) renderer.render(handScene, handCamera);
+    // Pausado, a mão sai do quadro: o fundo do menu é o mundo limpo. Na bancada
+    // aberta os dois braços permanecem visíveis igual à 1ª pessoa (ocultando só
+    // o item segurado para não cobrir o slot 8); enquanto o braço articulado
+    // entra pela esquerda, o clone esquerdo cede vez sem duplicar braço.
+    if (!pauseMenuShown && !sleep.active && !thirdViewActive) {
+        const armActive = Boolean(craftingTableArm?.isActive());
+        const hideHeldForTable = Boolean(craftingTableShowing && heldAnchor);
+        const hideLeftForArm = Boolean(armActive && firstPersonArms?.left);
+        const prevHeldVis = hideHeldForTable ? heldAnchor.visible : true;
+        const prevLeftVis = hideLeftForArm ? firstPersonArms.left.visible : true;
+        if (hideHeldForTable) heldAnchor.visible = false;
+        if (hideLeftForArm) firstPersonArms.left.visible = false;
+        renderer.render(handScene, handCamera);
+        if (hideHeldForTable) heldAnchor.visible = prevHeldVis;
+        if (hideLeftForArm) firstPersonArms.left.visible = prevLeftVis;
+    }
     fxaa.end();
 
     const cpu = performance.now() - now;
