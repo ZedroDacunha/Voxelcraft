@@ -26,9 +26,14 @@ const MAX_REACH_FACTOR = 0.985;
 const MAX_TORSO_LEAN = 0.35;
 const MAX_QUEUE = 5;
 const NORMAL_DURATION = 0.28;
+const CRAFT_DURATION = 0.34;
 const FAST_DURATION = 0.18;
 const HAND_LIFT_Y = 0.08;
+const HAND_APPROACH_LIFT_Y = 0.045;
+const HAND_PRESS_OFFSET_Y = -0.022;
+const HAND_HOVER_LIFT_Y = 0.14;
 const DEFAULT_ARC_HEIGHT = 0.14;
+const LEAN_SMOOTH_RATE = 18;
 const SUN_CHROMA_MIX = 0.40;
 const ARM_UNIFIED_LIGHT_KEY = 'crafting-table-arm-unified-light-v1';
 
@@ -352,7 +357,7 @@ function buildGesture(change) {
         return { action: 'swap', fromSlot: fromSlot ?? targetSlot, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot), result: null, duration: 0.24, elapsed: 0 };
     }
     if (action === 'craft') {
-        return { action: 'craft', fromSlot: fromSlot ?? toSlot ?? 4, toSlot: 4, item: payloadItem, result: resultItem ?? payloadItem, duration: 0.26, elapsed: 0 };
+        return { action: 'craft', fromSlot: fromSlot ?? toSlot ?? 4, toSlot: 4, item: payloadItem, result: resultItem ?? payloadItem, duration: CRAFT_DURATION, elapsed: 0 };
     }
     if (action === 'update') {
         const targetSlot = toSlot ?? fromSlot;
@@ -530,6 +535,8 @@ export function createCraftingTableArm({
     const savedElbowQuat = new THREE.Quaternion();
     let savedTorsoRotX = 0;
     let savedHeldVisible = true;
+    let currentLean = 0;
+    let hasLastHand = false;
     const savedRootScale = new THREE.Vector3(1, 1, 1);
 
     // Scratches sem alocação por quadro.
@@ -548,11 +555,15 @@ export function createCraftingTableArm({
     const _slotScratch = { x: 0, y: 0, z: 0 };
     const _shoulderLocal = { x: 0, y: 0, z: 0 };
     const _restLocal = { x: 0, y: 0, z: 0 };
+    const _handStartLocal = { x: 0, y: 0, z: 0 };
+    const _lastHandLocal = { x: 0, y: 0, z: 0 };
     const _fromLocal = { x: 0, y: 0, z: 0 };
     const _toLocal = { x: 0, y: 0, z: 0 };
     const _midLocal = { x: 0, y: 0, z: 0 };
+    const _touchLocal = { x: 0, y: 0, z: 0 };
+    const _hoverLocal = { x: 0, y: 0, z: 0 };
     const _targetLocal = { x: 0, y: 0, z: 0 };
-    const _poleLocal = { x: 0.75, y: -0.65, z: -0.2 };
+    const _poleLocal = { x: 0.78, y: -0.58, z: -0.25 };
     const _ik = { elbow: { x: 0, y: 0, z: 0 }, hand: { x: 0, y: 0, z: 0 } };
 
     function setHeldItem(item) {
@@ -595,6 +606,8 @@ export function createCraftingTableArm({
         savedElbowQuat.copy(elbow.quaternion);
         savedTorsoRotX = torso ? torso.rotation.x : 0;
         savedRootScale.copy(root.scale);
+        currentLean = 0;
+        hasLastHand = false;
         if (resolvedHeldAnchor) {
             savedHeldVisible = resolvedHeldAnchor.visible;
             resolvedHeldAnchor.visible = false;
@@ -605,7 +618,10 @@ export function createCraftingTableArm({
         if (!overrideActive) return;
         const restoreVis = !startedInThirdPerson && !currentThirdView;
         overrideActive = false;
+        currentLean = 0;
+        hasLastHand = false;
         setHeldItem(null);
+        handTipAnchor.rotation.set(0, 0, 0);
         rightArm.position.copy(restRightArmPos);
         rightArm.quaternion.copy(savedRightArmQuat);
         rightArm.scale.set(1, 1, 1);
@@ -643,12 +659,43 @@ export function createCraftingTableArm({
         return writeVec(out, _targetWorld.x, _targetWorld.y, _targetWorld.z);
     }
 
+    function clampReachLocal(point, maxDist) {
+        const dx = point.x - restRightArmPos.x;
+        const dy = point.y - restRightArmPos.y;
+        const dz = point.z - restRightArmPos.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist <= maxDist || dist < 1e-6) return point;
+        const k = maxDist / dist;
+        point.x = restRightArmPos.x + dx * k;
+        point.y = restRightArmPos.y + dy * k;
+        point.z = restRightArmPos.z + dz * k;
+        return point;
+    }
+
+    function computeRestLocal(out) {
+        return writeVec(
+            out,
+            restRightArmPos.x + 0.04,
+            restRightArmPos.y - (upperLen + lowerLen) * 0.80,
+            restRightArmPos.z + 0.16,
+        );
+    }
+
     function startNextGesture() {
+        const hadPrevious = Boolean(currentGesture);
         currentGesture = queue.shift() || null;
-        if (currentGesture && queue.length > 0) {
-            currentGesture.duration = Math.min(currentGesture.duration, FAST_DURATION);
+        if (currentGesture) {
+            if (hadPrevious && hasLastHand) {
+                writeVec(_handStartLocal, _lastHandLocal.x, _lastHandLocal.y, _lastHandLocal.z);
+            } else {
+                computeRestLocal(_handStartLocal);
+            }
+            if (queue.length > 0) {
+                currentGesture.duration = Math.min(currentGesture.duration, FAST_DURATION);
+            }
+        } else {
+            endOverride(overrideInThirdPerson);
         }
-        if (!currentGesture) endOverride(overrideInThirdPerson);
     }
 
     function enqueueChange(change) {
@@ -688,74 +735,157 @@ export function createCraftingTableArm({
         return true;
     }
 
-    function sampleGestureLocal(gesture, progress) {
-        writeVec(
-            _restLocal,
-            restRightArmPos.x + 0.04,
-            restRightArmPos.y - 0.50,
-            restRightArmPos.z + 0.24,
+    function sampleExitTarget(slotPos, out) {
+        // Quando há próximo gesto na fila, mantém a mão pairando sobre a mesa
+        // em vez de recolher até o peito (movimento fluido em cliques rápidos).
+        if (queue.length > 0) {
+            return writeVec(out, slotPos.x, slotPos.y + HAND_HOVER_LIFT_Y, slotPos.z);
+        }
+        return writeVec(out, _restLocal.x, _restLocal.y, _restLocal.z);
+    }
+
+    function sampleTouchDescent(slotPos, localT, down, out) {
+        const s = smoothstep(localT);
+        // Desce do approach acima do slot até o toque firme no tampo e volta.
+        const dip = Math.sin(s * Math.PI);
+        return writeVec(
+            out,
+            slotPos.x,
+            slotPos.y + HAND_APPROACH_LIFT_Y * (1 - dip) + down * dip,
+            slotPos.z,
         );
+    }
+
+    const _slotRawLocal = { x: 0, y: 0, z: 0 };
+
+    function sampleGestureLocal(gesture, progress) {
+        computeRestLocal(_restLocal);
+        const start = hasLastHand ? _handStartLocal : _restLocal;
+        // Limita a distância dos pontos-guia à esfera útil do braço (além do
+        // alcance físico rígido), evitando que o arco gaste quase todo o tempo
+        // fora de `maxReach` e chicoteie no retorno para o corpo.
+        const guideReach = maxReach + 0.16;
+        let carryTilt = 0;
+
         if (gesture.action === 'fill') {
-            worldSlotToLocal(gesture.toSlot, _toLocal);
-            if (progress < 0.55) {
+            worldSlotToLocal(gesture.toSlot, _slotRawLocal);
+            writeVec(_toLocal, _slotRawLocal.x, _slotRawLocal.y, _slotRawLocal.z);
+            clampReachLocal(_toLocal, guideReach);
+            writeVec(_touchLocal, _toLocal.x, _toLocal.y + HAND_APPROACH_LIFT_Y, _toLocal.z);
+            sampleExitTarget(_toLocal, _hoverLocal);
+            if (progress < 0.46) {
+                const u = progress / 0.46;
                 setHeldItem(gesture.item);
-                sampleArmArc(_restLocal, _toLocal, progress / 0.55, DEFAULT_ARC_HEIGHT, _targetLocal);
+                carryTilt = Math.sin(smoothstep(u) * Math.PI);
+                sampleArmArc(start, _touchLocal, u, DEFAULT_ARC_HEIGHT, _targetLocal);
+            } else if (progress < 0.58) {
+                const u = (progress - 0.46) / 0.12;
+                setHeldItem(u < 0.55 ? gesture.item : null);
+                sampleTouchDescent(_toLocal, u, HAND_PRESS_OFFSET_Y, _targetLocal);
             } else {
+                const u = (progress - 0.58) / 0.42;
                 setHeldItem(null);
-                sampleArmArc(_toLocal, _restLocal, (progress - 0.55) / 0.45, DEFAULT_ARC_HEIGHT * 0.6, _targetLocal);
+                sampleArmArc(_touchLocal, _hoverLocal, u, queue.length > 0 ? DEFAULT_ARC_HEIGHT * 0.4 : DEFAULT_ARC_HEIGHT * 0.6, _targetLocal);
             }
-            return;
-        }
-        if (gesture.action === 'empty') {
-            worldSlotToLocal(gesture.fromSlot, _toLocal);
-            if (progress < 0.5) {
+        } else if (gesture.action === 'empty') {
+            worldSlotToLocal(gesture.fromSlot, _slotRawLocal);
+            writeVec(_toLocal, _slotRawLocal.x, _slotRawLocal.y, _slotRawLocal.z);
+            clampReachLocal(_toLocal, guideReach);
+            writeVec(_touchLocal, _toLocal.x, _toLocal.y + HAND_APPROACH_LIFT_Y, _toLocal.z);
+            sampleExitTarget(_toLocal, _hoverLocal);
+            if (progress < 0.42) {
                 setHeldItem(null);
-                sampleArmArc(_restLocal, _toLocal, progress / 0.5, DEFAULT_ARC_HEIGHT * 0.8, _targetLocal);
+                sampleArmArc(start, _touchLocal, progress / 0.42, DEFAULT_ARC_HEIGHT * 0.8, _targetLocal);
+            } else if (progress < 0.54) {
+                const u = (progress - 0.42) / 0.12;
+                setHeldItem(u >= 0.48 ? gesture.item : null);
+                sampleTouchDescent(_toLocal, u, HAND_PRESS_OFFSET_Y, _targetLocal);
             } else {
+                const u = (progress - 0.54) / 0.46;
                 setHeldItem(gesture.item);
-                sampleArmArc(_toLocal, _restLocal, (progress - 0.5) / 0.5, DEFAULT_ARC_HEIGHT * 0.6, _targetLocal);
+                carryTilt = Math.sin(smoothstep(u) * Math.PI);
+                sampleArmArc(_touchLocal, _hoverLocal, u, queue.length > 0 ? DEFAULT_ARC_HEIGHT * 0.45 : DEFAULT_ARC_HEIGHT * 0.65, _targetLocal);
             }
-            return;
-        }
-        if (gesture.action === 'move') {
+        } else if (gesture.action === 'move') {
             worldSlotToLocal(gesture.fromSlot, _fromLocal);
-            worldSlotToLocal(gesture.toSlot, _toLocal);
-            if (progress < 0.3) {
+            worldSlotToLocal(gesture.toSlot, _slotRawLocal);
+            writeVec(_toLocal, _slotRawLocal.x, _slotRawLocal.y, _slotRawLocal.z);
+            clampReachLocal(_fromLocal, guideReach);
+            clampReachLocal(_toLocal, guideReach);
+            writeVec(_touchLocal, _fromLocal.x, _fromLocal.y + HAND_APPROACH_LIFT_Y, _fromLocal.z);
+            writeVec(_midLocal, _toLocal.x, _toLocal.y + HAND_APPROACH_LIFT_Y, _toLocal.z);
+            sampleExitTarget(_toLocal, _hoverLocal);
+            if (progress < 0.27) {
                 setHeldItem(null);
-                sampleArmArc(_restLocal, _fromLocal, progress / 0.3, DEFAULT_ARC_HEIGHT * 0.7, _targetLocal);
-            } else if (progress < 0.72) {
+                sampleArmArc(start, _touchLocal, progress / 0.27, DEFAULT_ARC_HEIGHT * 0.7, _targetLocal);
+            } else if (progress < 0.34) {
+                const u = (progress - 0.27) / 0.07;
+                setHeldItem(u >= 0.45 ? gesture.item : null);
+                sampleTouchDescent(_fromLocal, u, HAND_PRESS_OFFSET_Y, _targetLocal);
+            } else if (progress < 0.68) {
+                const u = (progress - 0.34) / 0.34;
                 setHeldItem(gesture.item);
-                sampleArmArc(_fromLocal, _toLocal, (progress - 0.3) / 0.42, DEFAULT_ARC_HEIGHT, _targetLocal);
+                carryTilt = Math.sin(smoothstep(u) * Math.PI);
+                sampleArmArc(_touchLocal, _midLocal, u, DEFAULT_ARC_HEIGHT, _targetLocal);
+            } else if (progress < 0.76) {
+                const u = (progress - 0.68) / 0.08;
+                setHeldItem(u < 0.5 ? gesture.item : null);
+                sampleTouchDescent(_toLocal, u, HAND_PRESS_OFFSET_Y, _targetLocal);
             } else {
                 setHeldItem(null);
-                sampleArmArc(_toLocal, _restLocal, (progress - 0.72) / 0.28, DEFAULT_ARC_HEIGHT * 0.5, _targetLocal);
+                sampleArmArc(_midLocal, _hoverLocal, (progress - 0.76) / 0.24, queue.length > 0 ? DEFAULT_ARC_HEIGHT * 0.35 : DEFAULT_ARC_HEIGHT * 0.5, _targetLocal);
             }
-            return;
-        }
-        if (gesture.action === 'swap') {
-            worldSlotToLocal(gesture.toSlot, _toLocal);
-            if (progress < 0.5) {
+        } else if (gesture.action === 'swap') {
+            worldSlotToLocal(gesture.toSlot, _slotRawLocal);
+            writeVec(_toLocal, _slotRawLocal.x, _slotRawLocal.y, _slotRawLocal.z);
+            clampReachLocal(_toLocal, guideReach);
+            writeVec(_touchLocal, _toLocal.x, _toLocal.y + HAND_APPROACH_LIFT_Y, _toLocal.z);
+            sampleExitTarget(_toLocal, _hoverLocal);
+            if (progress < 0.42) {
                 setHeldItem(null);
-                sampleArmArc(_restLocal, _toLocal, progress / 0.5, DEFAULT_ARC_HEIGHT * 0.65, _targetLocal);
+                sampleArmArc(start, _touchLocal, progress / 0.42, DEFAULT_ARC_HEIGHT * 0.65, _targetLocal);
+            } else if (progress < 0.56) {
+                const u = (progress - 0.42) / 0.14;
+                setHeldItem(u >= 0.5 ? gesture.item : null);
+                sampleTouchDescent(_toLocal, u, HAND_PRESS_OFFSET_Y, _targetLocal);
             } else {
+                const u = (progress - 0.56) / 0.44;
                 setHeldItem(gesture.item);
-                sampleArmArc(_toLocal, _restLocal, (progress - 0.5) / 0.5, DEFAULT_ARC_HEIGHT * 0.55, _targetLocal);
+                carryTilt = Math.sin(smoothstep(u) * Math.PI) * 0.85;
+                sampleArmArc(_touchLocal, _hoverLocal, u, queue.length > 0 ? DEFAULT_ARC_HEIGHT * 0.4 : DEFAULT_ARC_HEIGHT * 0.55, _targetLocal);
             }
-            return;
-        }
-        // craft: varredura rápida até o centro da mesa (slot 4) recolhendo o resultado.
-        worldSlotToLocal(gesture.fromSlot ?? 0, _fromLocal);
-        worldSlotToLocal(4, _midLocal);
-        if (progress < 0.45) {
-            setHeldItem(null);
-            sampleArmArc(_restLocal, _fromLocal, progress / 0.45, DEFAULT_ARC_HEIGHT * 0.5, _targetLocal);
-        } else if (progress < 0.68) {
-            setHeldItem(gesture.result);
-            sampleArmArc(_fromLocal, _midLocal, (progress - 0.45) / 0.23, DEFAULT_ARC_HEIGHT * 0.35, _targetLocal);
         } else {
-            setHeldItem(gesture.result);
-            sampleArmArc(_midLocal, _restLocal, (progress - 0.68) / 0.32, DEFAULT_ARC_HEIGHT * 0.6, _targetLocal);
+            // craft: alcança o ingrediente, varre até o centro com toque firme de
+            // forja e recolhe exibindo o item recém-fabricado.
+            worldSlotToLocal(gesture.fromSlot ?? 0, _fromLocal);
+            worldSlotToLocal(4, _slotRawLocal);
+            writeVec(_midLocal, _slotRawLocal.x, _slotRawLocal.y, _slotRawLocal.z);
+            clampReachLocal(_fromLocal, guideReach);
+            clampReachLocal(_midLocal, guideReach);
+            writeVec(_touchLocal, _midLocal.x, _midLocal.y + HAND_APPROACH_LIFT_Y, _midLocal.z);
+            sampleExitTarget(_midLocal, _hoverLocal);
+            if (progress < 0.32) {
+                setHeldItem(null);
+                sampleArmArc(start, _fromLocal, progress / 0.32, DEFAULT_ARC_HEIGHT * 0.55, _targetLocal);
+            } else if (progress < 0.54) {
+                setHeldItem(null);
+                sampleArmArc(_fromLocal, _touchLocal, (progress - 0.32) / 0.22, DEFAULT_ARC_HEIGHT * 0.32, _targetLocal);
+            } else if (progress < 0.66) {
+                const u = (progress - 0.54) / 0.12;
+                setHeldItem(u >= 0.4 ? gesture.result : null);
+                sampleTouchDescent(_midLocal, u, HAND_PRESS_OFFSET_Y * 1.15, _targetLocal);
+            } else {
+                const u = (progress - 0.66) / 0.34;
+                setHeldItem(gesture.result);
+                carryTilt = Math.sin(smoothstep(u) * Math.PI) * 0.9;
+                sampleArmArc(_touchLocal, _hoverLocal, u, queue.length > 0 ? DEFAULT_ARC_HEIGHT * 0.4 : DEFAULT_ARC_HEIGHT * 0.65, _targetLocal);
+            }
         }
+
+        // Inclinação sutil de transporte na miniatura (zero escala dinâmica!).
+        handTipAnchor.rotation.set(carryTilt * 0.16, 0, -carryTilt * 0.10);
+        writeVec(_lastHandLocal, _targetLocal.x, _targetLocal.y, _targetLocal.z);
+        hasLastHand = true;
     }
 
     function update(dt, context = {}) {
@@ -788,21 +918,23 @@ export function createCraftingTableArm({
 
         sampleGestureLocal(currentGesture, progress);
 
-        // Inclina o tronco suavemente para frente (até MAX_TORSO_LEAN) se o alvo
-        // estiver além de `maxReach`, deslocando o ombro de forma rígida sem esticar o braço.
+        // Inclina o tronco suavemente para frente (até MAX_TORSO_LEAN) se o slot
+        // real estiver além de `maxReach`, deslocando o ombro rigidamente sem esticar.
         const rawDist = Math.hypot(
-            _targetLocal.x - restRightArmPos.x,
-            _targetLocal.y - restRightArmPos.y,
-            _targetLocal.z - restRightArmPos.z,
+            _slotRawLocal.x - restRightArmPos.x,
+            _slotRawLocal.y - restRightArmPos.y,
+            _slotRawLocal.z - restRightArmPos.z,
         );
-        const lean = rawDist > maxReach
+        const targetLean = rawDist > maxReach
             ? clamp((rawDist - maxReach) / 0.85, 0, 1) * MAX_TORSO_LEAN
             : 0;
-        if (torso) torso.rotation.x = lean;
+        const leanAlpha = step > 0 ? 1 - Math.exp(-step * LEAN_SMOOTH_RATE) : 1;
+        currentLean = clamp(currentLean + (targetLean - currentLean) * leanAlpha, 0, MAX_TORSO_LEAN);
+        if (torso) torso.rotation.x = currentLean;
         rightArm.position.set(
             restRightArmPos.x,
-            waistY + shoulderFromWaist * Math.cos(lean),
-            restRightArmPos.z + shoulderFromWaist * Math.sin(lean),
+            waistY + shoulderFromWaist * Math.cos(currentLean),
+            restRightArmPos.z + shoulderFromWaist * Math.sin(currentLean),
         );
         writeVec(_shoulderLocal, rightArm.position.x, rightArm.position.y, rightArm.position.z);
 

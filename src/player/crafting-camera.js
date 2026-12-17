@@ -1,8 +1,9 @@
 /**
  * Utilitários puros da bancada de trabalho (CRAFTING_TABLE).
  *
- * A câmera da bancada não se move: ao abrir a estação o jogador continua em
- * primeira pessoa, exatamente onde interagiu, e só o painel compacto aparece.
+ * A posição da câmera na bancada não se move: ao abrir a estação o jogador
+ * continua em primeira pessoa, exatamente onde interagiu (com ajuste suave
+ * apenas do olhar em `game-hud-input.js`), e só o painel compacto aparece.
  * O que mora aqui é o que não depende de DOM/Three:
  *  - o foco geométrico do tampo (`craftingTableFocus`), pronto para a etapa
  *    futura de itens 3D sobre a bancada;
