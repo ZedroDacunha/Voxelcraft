@@ -25,10 +25,10 @@ const DEFAULT_LOWER_LEN = 7 * UNIT;
 const MAX_REACH_FACTOR = 0.985;
 const MAX_TORSO_LEAN = 0.35;
 const MAX_QUEUE = 3;
-const NORMAL_DURATION = 0.28;
-const CRAFT_DURATION = 0.22;
-const FAST_DURATION = 0.18;
-const BURST_DURATION = 0.13;
+const NORMAL_DURATION = 0.36;
+const CRAFT_DURATION = 0.28;
+const FAST_DURATION = 0.22;
+const BURST_DURATION = 0.16;
 const HAND_LIFT_Y = 0.08;
 const HAND_APPROACH_LIFT_Y = 0.045;
 const HAND_PRESS_OFFSET_Y = -0.015;
@@ -36,6 +36,9 @@ const HAND_MIN_CLEARANCE_Y = 0.055;
 const HAND_HOVER_LIFT_Y = 0.14;
 const DEFAULT_ARC_HEIGHT = 0.14;
 const LEAN_SMOOTH_RATE = 18;
+const TARGET_SMOOTH_RATE = 24;
+const POSE_SMOOTH_RATE = 28;
+const TILT_SMOOTH_RATE = 18;
 const SUN_CHROMA_MIX = 0.40;
 const ARM_UNIFIED_LIGHT_KEY = 'crafting-table-arm-unified-light-v1';
 
@@ -44,10 +47,10 @@ const ARM_UNIFIED_LIGHT_KEY = 'crafting-table-arm-unified-light-v1';
  * (`block`, `tool`, `plant`, `flat`). Nunca altera a escala do braço.
  */
 const ARM_PREVIEW_TRANSFORMS = Object.freeze({
-    block: Object.freeze({ position: Object.freeze([0, -0.03, 0.085]), rotation: Object.freeze([0.18, 0.32, 0]) }),
-    tool: Object.freeze({ position: Object.freeze([0.02, -0.01, 0.09]), rotation: Object.freeze([-0.95, 0.25, -0.65]) }),
-    plant: Object.freeze({ position: Object.freeze([0, 0.02, 0.06]), rotation: Object.freeze([0.15, 0.20, 0]) }),
-    flat: Object.freeze({ position: Object.freeze([0, 0.01, 0.075]), rotation: Object.freeze([-0.55, 0.22, 0.08]) }),
+    block: Object.freeze({ position: Object.freeze([0, -0.055, 0.055]), rotation: Object.freeze([Math.PI * 0.5, 0.28, 0]) }),
+    tool: Object.freeze({ position: Object.freeze([0, -0.028, 0.128]), rotation: Object.freeze([Math.PI * 0.58, 0.35, Math.PI * 0.25]) }),
+    plant: Object.freeze({ position: Object.freeze([0, -0.025, 0.112]), rotation: Object.freeze([Math.PI * 0.5, 0.35, 0]) }),
+    flat: Object.freeze({ position: Object.freeze([0, -0.025, 0.128]), rotation: Object.freeze([Math.PI * 0.48, 0.36, 0]) }),
 });
 
 export function computeArmPreviewTransform(category = 'flat') {
@@ -180,7 +183,7 @@ outgoingLight = voxelObjectAlbedo * (0.18 + 0.82 * uArmLight.x) * armSceneRad + 
 }
 const smoothstep = (t) => {
     const u = clamp(Number.isFinite(t) ? t : 0, 0, 1);
-    return u * u * (3 - 2 * u);
+    return u * u * u * (u * (u * 6 - 15) + 10);
 };
 const safeNum = (v, fallback = 0) => (Number.isFinite(v) ? v : fallback);
 
@@ -372,11 +375,11 @@ function buildGesture(change) {
         const sourceSlot = fromSlot ?? toSlot;
         const targetSlot = toSlot ?? fromSlot;
         if (sourceSlot == null || targetSlot == null) return null;
-        return { action: 'move', fromSlot: sourceSlot, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot) ?? slotItem(sourceSlot), result: null, duration: NORMAL_DURATION + 0.04, elapsed: 0, contactFired: false, pickupFired: false };
+        return { action: 'move', fromSlot: sourceSlot, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot) ?? slotItem(sourceSlot), result: null, duration: NORMAL_DURATION + 0.06, elapsed: 0, contactFired: false, pickupFired: false };
     }
     if (action === 'swap') {
         const targetSlot = toSlot ?? fromSlot ?? 4;
-        return { action: 'swap', fromSlot: fromSlot ?? targetSlot, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot), result: null, duration: 0.25, elapsed: 0, contactFired: false, pickupFired: false };
+        return { action: 'swap', fromSlot: fromSlot ?? targetSlot, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot), result: null, duration: 0.32, elapsed: 0, contactFired: false, pickupFired: false };
     }
     if (action === 'craft') {
         return { action: 'craft', fromSlot: fromSlot ?? toSlot ?? 4, toSlot: 4, item: payloadItem, result: resultItem ?? payloadItem, duration: CRAFT_DURATION, elapsed: 0, contactFired: false, pickupFired: false };
@@ -384,7 +387,7 @@ function buildGesture(change) {
     if (action === 'update') {
         const targetSlot = toSlot ?? fromSlot;
         if (targetSlot == null) return null;
-        return { action: 'fill', fromSlot: null, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot), result: null, duration: 0.25, elapsed: 0, contactFired: false, pickupFired: false };
+        return { action: 'fill', fromSlot: null, toSlot: targetSlot, item: payloadItem ?? slotItem(targetSlot), result: null, duration: 0.30, elapsed: 0, contactFired: false, pickupFired: false };
     }
     return null;
 }
@@ -574,6 +577,10 @@ export function createCraftingTableArm({
     let savedHeldVisible = true;
     let currentLean = 0;
     let hasLastHand = false;
+    let hasSmoothedTarget = false;
+    let hasSmoothedPose = false;
+    let smoothedTiltX = 0;
+    let smoothedTiltZ = 0;
     const savedRootScale = new THREE.Vector3(1, 1, 1);
 
     // Scratches sem alocação por quadro.
@@ -588,20 +595,23 @@ export function createCraftingTableArm({
     const _upperQuat = new THREE.Quaternion();
     const _upperQuatInv = new THREE.Quaternion();
     const _elbowQuat = new THREE.Quaternion();
+    const _smoothedUpperQuat = new THREE.Quaternion();
+    const _smoothedElbowQuat = new THREE.Quaternion();
     const _targetWorld = new THREE.Vector3();
     const _slotScratch = { x: 0, y: 0, z: 0 };
     const _shoulderLocal = { x: 0, y: 0, z: 0 };
     const _restLocal = { x: 0, y: 0, z: 0 };
     const _handStartLocal = { x: 0, y: 0, z: 0 };
     const _lastHandLocal = { x: 0, y: 0, z: 0 };
+    const _smoothedTargetLocal = { x: 0, y: 0, z: 0 };
     const _fromLocal = { x: 0, y: 0, z: 0 };
     const _toLocal = { x: 0, y: 0, z: 0 };
     const _midLocal = { x: 0, y: 0, z: 0 };
     const _touchLocal = { x: 0, y: 0, z: 0 };
     const _hoverLocal = { x: 0, y: 0, z: 0 };
     const _targetLocal = { x: 0, y: 0, z: 0 };
-    const _poleLocal = { x: 0.78, y: -0.58, z: -0.25 };
-    const _poleDynamic = { x: 0.78, y: -0.58, z: -0.25 };
+    const _poleLocal = { x: 0.62, y: -0.92, z: -0.10 };
+    const _poleDynamic = { x: 0.62, y: -0.92, z: -0.10 };
     const _tableTopWorld = new THREE.Vector3();
     const _ik = { elbow: { x: 0, y: 0, z: 0 }, hand: { x: 0, y: 0, z: 0 } };
 
@@ -647,6 +657,10 @@ export function createCraftingTableArm({
         savedRootScale.copy(root.scale);
         currentLean = 0;
         hasLastHand = false;
+        hasSmoothedTarget = false;
+        hasSmoothedPose = false;
+        smoothedTiltX = 0;
+        smoothedTiltZ = 0;
         if (resolvedHeldAnchor) {
             savedHeldVisible = resolvedHeldAnchor.visible;
             resolvedHeldAnchor.visible = false;
@@ -659,6 +673,10 @@ export function createCraftingTableArm({
         overrideActive = false;
         currentLean = 0;
         hasLastHand = false;
+        hasSmoothedTarget = false;
+        hasSmoothedPose = false;
+        smoothedTiltX = 0;
+        smoothedTiltZ = 0;
         setHeldItem(null);
         handTipAnchor.rotation.set(0, 0, 0);
         rightArm.position.copy(restRightArmPos);
@@ -835,7 +853,7 @@ export function createCraftingTableArm({
 
     const _slotRawLocal = { x: 0, y: 0, z: 0 };
 
-    function sampleGestureLocal(gesture, progress) {
+    function sampleGestureLocal(gesture, progress, step = 0) {
         computeRestLocal(_restLocal);
         const start = hasLastHand ? _handStartLocal : _restLocal;
         // Limita a distância dos pontos-guia à esfera útil do braço (além do
@@ -850,6 +868,10 @@ export function createCraftingTableArm({
             clampReachLocal(_toLocal, guideReach);
             writeVec(_touchLocal, _toLocal.x, _toLocal.y + HAND_APPROACH_LIFT_Y, _toLocal.z);
             sampleExitTarget(_toLocal, _hoverLocal);
+            if (progress >= 0.526 && !gesture.contactFired) {
+                gesture.contactFired = true;
+                emitContact('place', gesture.toSlot, gesture.item);
+            }
             if (progress < 0.46) {
                 const u = progress / 0.46;
                 setHeldItem(gesture.item);
@@ -857,10 +879,6 @@ export function createCraftingTableArm({
                 sampleArmArc(start, _touchLocal, u, DEFAULT_ARC_HEIGHT, _targetLocal);
             } else if (progress < 0.58) {
                 const u = (progress - 0.46) / 0.12;
-                if (u >= 0.55 && !gesture.contactFired) {
-                    gesture.contactFired = true;
-                    emitContact('place', gesture.toSlot, gesture.item);
-                }
                 setHeldItem(u < 0.55 ? gesture.item : null);
                 sampleTouchDescent(_toLocal, u, HAND_PRESS_OFFSET_Y, _targetLocal);
             } else {
@@ -874,15 +892,15 @@ export function createCraftingTableArm({
             clampReachLocal(_toLocal, guideReach);
             writeVec(_touchLocal, _toLocal.x, _toLocal.y + HAND_APPROACH_LIFT_Y, _toLocal.z);
             sampleExitTarget(_toLocal, _hoverLocal);
+            if (progress >= 0.478 && !gesture.contactFired) {
+                gesture.contactFired = true;
+                emitContact('pickup', gesture.fromSlot, gesture.item);
+            }
             if (progress < 0.42) {
                 setHeldItem(null);
                 sampleArmArc(start, _touchLocal, progress / 0.42, DEFAULT_ARC_HEIGHT * 0.8, _targetLocal);
             } else if (progress < 0.54) {
                 const u = (progress - 0.42) / 0.12;
-                if (u >= 0.48 && !gesture.contactFired) {
-                    gesture.contactFired = true;
-                    emitContact('pickup', gesture.fromSlot, gesture.item);
-                }
                 setHeldItem(u >= 0.48 ? gesture.item : null);
                 sampleTouchDescent(_toLocal, u, HAND_PRESS_OFFSET_Y, _targetLocal);
             } else {
@@ -900,15 +918,19 @@ export function createCraftingTableArm({
             writeVec(_touchLocal, _fromLocal.x, _fromLocal.y + HAND_APPROACH_LIFT_Y, _fromLocal.z);
             writeVec(_midLocal, _toLocal.x, _toLocal.y + HAND_APPROACH_LIFT_Y, _toLocal.z);
             sampleExitTarget(_toLocal, _hoverLocal);
+            if (progress >= 0.302 && !gesture.pickupFired) {
+                gesture.pickupFired = true;
+                emitContact('pickup', gesture.fromSlot, gesture.item);
+            }
+            if (progress >= 0.72 && !gesture.contactFired) {
+                gesture.contactFired = true;
+                emitContact('place', gesture.toSlot, gesture.item);
+            }
             if (progress < 0.27) {
                 setHeldItem(null);
                 sampleArmArc(start, _touchLocal, progress / 0.27, DEFAULT_ARC_HEIGHT * 0.7, _targetLocal);
             } else if (progress < 0.34) {
                 const u = (progress - 0.27) / 0.07;
-                if (u >= 0.45 && !gesture.pickupFired) {
-                    gesture.pickupFired = true;
-                    emitContact('pickup', gesture.fromSlot, gesture.item);
-                }
                 setHeldItem(u >= 0.45 ? gesture.item : null);
                 sampleTouchDescent(_fromLocal, u, HAND_PRESS_OFFSET_Y, _targetLocal);
             } else if (progress < 0.68) {
@@ -918,10 +940,6 @@ export function createCraftingTableArm({
                 sampleArmArc(_touchLocal, _midLocal, u, DEFAULT_ARC_HEIGHT, _targetLocal);
             } else if (progress < 0.76) {
                 const u = (progress - 0.68) / 0.08;
-                if (u >= 0.5 && !gesture.contactFired) {
-                    gesture.contactFired = true;
-                    emitContact('place', gesture.toSlot, gesture.item);
-                }
                 setHeldItem(u < 0.5 ? gesture.item : null);
                 sampleTouchDescent(_toLocal, u, HAND_PRESS_OFFSET_Y, _targetLocal);
             } else {
@@ -934,15 +952,15 @@ export function createCraftingTableArm({
             clampReachLocal(_toLocal, guideReach);
             writeVec(_touchLocal, _toLocal.x, _toLocal.y + HAND_APPROACH_LIFT_Y, _toLocal.z);
             sampleExitTarget(_toLocal, _hoverLocal);
+            if (progress >= 0.49 && !gesture.contactFired) {
+                gesture.contactFired = true;
+                emitContact('place', gesture.toSlot, gesture.item);
+            }
             if (progress < 0.42) {
                 setHeldItem(null);
                 sampleArmArc(start, _touchLocal, progress / 0.42, DEFAULT_ARC_HEIGHT * 0.65, _targetLocal);
             } else if (progress < 0.56) {
                 const u = (progress - 0.42) / 0.14;
-                if (u >= 0.5 && !gesture.contactFired) {
-                    gesture.contactFired = true;
-                    emitContact('place', gesture.toSlot, gesture.item);
-                }
                 setHeldItem(u >= 0.5 ? gesture.item : null);
                 sampleTouchDescent(_toLocal, u, HAND_PRESS_OFFSET_Y, _targetLocal);
             } else {
@@ -961,6 +979,10 @@ export function createCraftingTableArm({
             clampReachLocal(_midLocal, guideReach);
             writeVec(_touchLocal, _midLocal.x, _midLocal.y + HAND_APPROACH_LIFT_Y, _midLocal.z);
             sampleExitTarget(_midLocal, _hoverLocal);
+            if (progress >= 0.588 && !gesture.contactFired) {
+                gesture.contactFired = true;
+                emitContact('craft', 4, gesture.result);
+            }
             if (progress < 0.32) {
                 setHeldItem(null);
                 sampleArmArc(start, _fromLocal, progress / 0.32, DEFAULT_ARC_HEIGHT * 0.55, _targetLocal);
@@ -969,10 +991,6 @@ export function createCraftingTableArm({
                 sampleArmArc(_fromLocal, _touchLocal, (progress - 0.32) / 0.22, DEFAULT_ARC_HEIGHT * 0.32, _targetLocal);
             } else if (progress < 0.66) {
                 const u = (progress - 0.54) / 0.12;
-                if (u >= 0.4 && !gesture.contactFired) {
-                    gesture.contactFired = true;
-                    emitContact('craft', 4, gesture.result);
-                }
                 setHeldItem(u >= 0.4 ? gesture.result : null);
                 sampleTouchDescent(_midLocal, u, HAND_PRESS_OFFSET_Y * 1.15, _targetLocal);
             } else {
@@ -983,9 +1001,8 @@ export function createCraftingTableArm({
             }
         }
 
-        // Anti-clipping vertical: durante a aproximação, toque e transporte sobre
-        // o tampo impede atravessar `tableY + 1.0`. No recolhimento final até o
-        // repouso (sem fila pendente), libera a descida suave até `_restLocal`.
+        // Anti-clipping vertical e suavização exponencial contínua do alvo:
+        // elimina quinas entre aproximação, toque, espera e troca de gesto.
         const inFinalReturn = queue.length === 0 && (
             (gesture.action === 'fill' && progress >= 0.58)
             || (gesture.action === 'empty' && progress >= 0.54)
@@ -993,14 +1010,30 @@ export function createCraftingTableArm({
             || (gesture.action === 'swap' && progress >= 0.56)
             || (gesture.action === 'craft' && progress >= 0.66)
         );
+        if (!hasSmoothedTarget || step <= 0) {
+            writeVec(_smoothedTargetLocal, _targetLocal.x, _targetLocal.y, _targetLocal.z);
+            hasSmoothedTarget = true;
+        } else {
+            const targetAlpha = 1 - Math.exp(-step * TARGET_SMOOTH_RATE);
+            _smoothedTargetLocal.x += (_targetLocal.x - _smoothedTargetLocal.x) * targetAlpha;
+            _smoothedTargetLocal.y += (_targetLocal.y - _smoothedTargetLocal.y) * targetAlpha;
+            _smoothedTargetLocal.z += (_targetLocal.z - _smoothedTargetLocal.z) * targetAlpha;
+        }
+        writeVec(_targetLocal, _smoothedTargetLocal.x, _smoothedTargetLocal.y, _smoothedTargetLocal.z);
         if (!inFinalReturn) {
             _tableTopWorld.set(_slotScratch.x, _slotScratch.y + HAND_MIN_CLEARANCE_Y, _slotScratch.z);
             _tableTopWorld.applyMatrix4(_invRoot);
-            if (_targetLocal.y < _tableTopWorld.y) _targetLocal.y = _tableTopWorld.y;
+            if (_targetLocal.y < _tableTopWorld.y) {
+                _targetLocal.y = _tableTopWorld.y;
+                _smoothedTargetLocal.y = _tableTopWorld.y;
+            }
         }
 
-        // Inclinação sutil de transporte na miniatura (zero escala dinâmica!).
-        handTipAnchor.rotation.set(carryTilt * 0.16, 0, -carryTilt * 0.10);
+        // Inclinação suave de transporte na miniatura (zero escala dinâmica!).
+        const tiltAlpha = step > 0 ? 1 - Math.exp(-step * TILT_SMOOTH_RATE) : 1;
+        smoothedTiltX += (carryTilt * 0.16 - smoothedTiltX) * tiltAlpha;
+        smoothedTiltZ += (-carryTilt * 0.10 - smoothedTiltZ) * tiltAlpha;
+        handTipAnchor.rotation.set(smoothedTiltX, 0, smoothedTiltZ);
         writeVec(_lastHandLocal, _targetLocal.x, _targetLocal.y, _targetLocal.z);
         hasLastHand = true;
     }
@@ -1033,7 +1066,7 @@ export function createCraftingTableArm({
         currentGesture.elapsed += step;
         const progress = clamp(currentGesture.elapsed / Math.max(1e-4, currentGesture.duration), 0, 1);
 
-        sampleGestureLocal(currentGesture, progress);
+        sampleGestureLocal(currentGesture, progress, step);
 
         // Inclina o tronco suavemente para frente (até MAX_TORSO_LEAN) se o slot
         // real estiver além de `maxReach`, deslocando o ombro rigidamente sem esticar.
@@ -1073,13 +1106,25 @@ export function createCraftingTableArm({
         _lowerDir.set(_ik.hand.x - _ik.elbow.x, _ik.hand.y - _ik.elbow.y, _ik.hand.z - _ik.elbow.z);
 
         setBoneDirection(_upperQuat, _upperDir, _refRight, _yAxis, _xAxis, _zAxis, _basis);
-        rightArm.quaternion.copy(_upperQuat);
-        rightArm.scale.set(1, 1, 1);
-
         _upperQuatInv.copy(_upperQuat).invert();
         _lowerDir.applyQuaternion(_upperQuatInv);
         setBoneDirection(_elbowQuat, _lowerDir, _refRight, _yAxis, _xAxis, _zAxis, _basis);
-        elbow.quaternion.copy(_elbowQuat);
+
+        // Slerp exponencial nos ossos (preserva comprimentos rígidos 100% intactos):
+        // elimina micro-tremores quando o polo do cotovelo ou o alvo mudam de lado.
+        if (!hasSmoothedPose || step <= 0) {
+            _smoothedUpperQuat.copy(_upperQuat);
+            _smoothedElbowQuat.copy(_elbowQuat);
+            hasSmoothedPose = true;
+        } else {
+            const poseAlpha = 1 - Math.exp(-step * POSE_SMOOTH_RATE);
+            _smoothedUpperQuat.slerp(_upperQuat, poseAlpha);
+            _smoothedElbowQuat.slerp(_elbowQuat, poseAlpha);
+        }
+
+        rightArm.quaternion.copy(_smoothedUpperQuat);
+        rightArm.scale.set(1, 1, 1);
+        elbow.quaternion.copy(_smoothedElbowQuat);
         elbow.scale.set(1, 1, 1);
         handTipAnchor.scale.set(1, 1, 1);
 
