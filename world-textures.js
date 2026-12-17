@@ -2,7 +2,7 @@ import { sandPixel, gravelPixel } from './src/textures/block-textures.js';
 import { woolPixel } from './src/textures/wool-textures.js';
 import { soilPixel, grassTopPixel, grassSidePixel } from './world-ground-textures.js';
 import { trunkBarkPixel, trunkEndPixel } from './world-trunk-textures.js';
-import { leafPixel } from './world-leaf-textures.js';
+import { leafPixel, leafTopPixel, leafBottomPixel } from './world-leaf-textures.js';
 import { hash2, mulberry32 } from './world-math.js';
 import { copperArmorSprite } from './world-copper-armor-icons.js';
 import { ironArmorSprite } from './world-iron-armor-icons.js';
@@ -1245,6 +1245,10 @@ export function createTilePixelSource() {
                 return trunkEndPixel(x, y);
             case TILE.LEAVES:
                 return leafPixel(x, y, alt);
+            case TILE.LEAVES_TOP:
+                return leafTopPixel(x, y);
+            case TILE.LEAVES_BOTTOM:
+                return leafBottomPixel(x, y);
             case TILE.PLANKS: {
                 const board = Math.floor(y / 8);
                 const row = y % 8;

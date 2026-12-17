@@ -37,6 +37,12 @@ export const TILE = { GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, WOOD: 4, C
                FURNACE_FRONT_COAL: 56,
                FURNACE_FRONT_WOOD: 57,
                FURNACE_FRONT_ON_WOOD: 58,
+               // Faces próprias da copa de carvalho (topo em rosetas ao sol e
+               // face inferior sombreada com galho bifurcado), usando o slot
+               // livre 59 e o slot 61 (logo após CRAFT_BOTTOM: 60) dentro das
+               // mesmas 10 linhas do atlas.
+               LEAVES_TOP: 59,
+               LEAVES_BOTTOM: 61,
                // Cascalho: granulado mineral (seixos + grãos), desenhado em
                // src/textures/block-textures.js.
                GRAVEL: 46,
@@ -186,7 +192,7 @@ export const BLOCKS = {
     [ID.DIRT]: { name: 'Terra',      hardness: 0.5, drop: ID.DIRT,   tool: 'shovel', tiles: allFaces(TILE.DIRT) },
     [ID.COBBLE]: { name: 'Pedregulho', hardness: 2.0, drop: ID.COBBLE, tool: 'pickaxe', requiresTool: true, minTier: 1, tiles: allFaces(TILE.COBBLE) },
     [ID.PLANKS]: { name: 'Tábuas',     hardness: 2.0, drop: ID.PLANKS, tool: 'axe',    tiles: allFaces(TILE.PLANKS) },
-    [ID.LEAVES]: { name: 'Folhas',     hardness: 0.2, drop: ID.APPLE, dropChance: 0.06, tool: null, render: 'cutout', tiles: allFaces(TILE.LEAVES) },
+    [ID.LEAVES]: { name: 'Folhas',     hardness: 0.2, drop: ID.APPLE, dropChance: 0.06, tool: null, render: 'cutout', tiles: { top: TILE.LEAVES_TOP, side: TILE.LEAVES, bottom: TILE.LEAVES_BOTTOM } },
     [ID.CRAFTING_TABLE]: { name: 'Bancada',    hardness: 2.5, drop: ID.CRAFTING_TABLE, tool: 'axe', station: 'crafting',
          tiles: { top: TILE.CRAFT_TOP, side: TILE.CRAFT_SIDE, front: TILE.CRAFT_FRONT, bottom: TILE.CRAFT_BOTTOM } },
     [ID.FURNACE]: { name: 'Forno',      hardness: 3.5, drop: ID.FURNACE, tool: 'pickaxe', requiresTool: true, minTier: 1, station: 'furnace',
