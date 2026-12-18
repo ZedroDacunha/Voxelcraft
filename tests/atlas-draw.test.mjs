@@ -4,12 +4,13 @@ import assert from 'node:assert/strict';
 import {
     ATLAS_COLUMNS, ATLAS_ROWS, TILE_PX, TILE, ITEMS, atlasTileRect,
 } from '../world-catalog.js';
-import { STONE_ATLAS_FACE_CELLS } from '../world-stone-textures.js';
+import { STONE_ATLAS_FACE_CELLS, STONE_ATLAS_SOURCE_SIZE } from '../world-stone-textures.js';
 
 // O atlas é desenhado em um canvas; aqui trocamos o canvas por um gravador de
 // fillRect para conferir, sem navegador, que cada tile cai na célula certa.
 const draws = [];
 const imageDraws = [];
+const imageSmoothingStates = [];
 const canvases = [];
 
 function createFakeContext() {
@@ -17,7 +18,7 @@ function createFakeContext() {
         imageSmoothingEnabled: true,
         fillStyle: '#000',
         fillRect(x, y, w, h) { draws.push({ x, y, w, h, fill: this.fillStyle }); },
-        drawImage(...args) { imageDraws.push(args); },
+        drawImage(...args) { imageDraws.push(args); imageSmoothingStates.push(this.imageSmoothingEnabled); },
         getImageData() { return { data: new Uint8ClampedArray(4) }; },
     };
 }
@@ -32,8 +33,8 @@ globalThis.document = {
 };
 
 globalThis.Image = class FakeStoneImage {
-    naturalWidth = 96;
-    naturalHeight = 64;
+    naturalWidth = STONE_ATLAS_SOURCE_SIZE.width;
+    naturalHeight = STONE_ATLAS_SOURCE_SIZE.height;
     set src(value) {
         this.url = value;
         queueMicrotask(() => this.onload?.());
@@ -65,8 +66,11 @@ test('createAtlasTexture usa a grade e não desenha fora do canvas', async () =>
     assert.equal(imageDraws.length, STONE_ATLAS_FACE_CELLS.length, 'o PNG assa exatamente seis células');
     assert.deepEqual(imageDraws.map(args => args.slice(1)), STONE_ATLAS_FACE_CELLS.map(cell => {
         const rect = atlasTileRect(cell.tile);
-        return [cell.x, cell.y, TILE_PX, TILE_PX, rect.x, rect.y, TILE_PX, TILE_PX];
+        return [cell.sourceX, cell.sourceY, STONE_ATLAS_SOURCE_SIZE.cell, STONE_ATLAS_SOURCE_SIZE.cell,
+            rect.x, rect.y, TILE_PX, TILE_PX];
     }));
+    assert.deepEqual(imageSmoothingStates, Array(STONE_ATLAS_FACE_CELLS.length).fill(false),
+        'o recorte 416×416 é reduzido por nearest-neighbor sem blur');
     assert.equal(texture.needsUpdate, true, 'a textura Three recebe a atualização da imagem');
 });
 

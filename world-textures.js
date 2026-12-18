@@ -4,7 +4,7 @@ import { soilPixel, grassTopPixel, grassSidePixel } from './world-ground-texture
 import { trunkBarkPixel, trunkEndPixel } from './world-trunk-textures.js';
 import { leafPixel, leafTopPixel, leafBottomPixel } from './world-leaf-textures.js';
 import {
-    STONE_ATLAS_FACE_CELLS, loadStoneAtlasImage,
+    STONE_ATLAS_FACE_CELLS, STONE_ATLAS_SOURCE_SIZE, loadStoneAtlasImage,
     stonePixel as stoneSidePixel, stoneTopPixel, stoneBottomPixel,
     stoneSideXPixel, stoneSideNegativeZPixel,
 } from './world-stone-textures.js';
@@ -1985,13 +1985,17 @@ export function createTextureTools(THREE) {
         canvas.height = ATLAS_ROWS * TILE_PX;
         const ctx = canvas.getContext('2d', { alpha: true });
         ctx.imageSmoothingEnabled = false;
+        const exactStoneTiles = new Set(STONE_ATLAS_FACE_CELLS.map(cell => cell.tile));
         const pixel = createTilePixelSource();
         for (const tile of Object.values(TILE)) {
             const { x: originX, y: originY } = atlasTileRect(tile);
             for (let x = 0; x < TILE_PX; x++) for (let y = 0; y < TILE_PX; y++) {
                 const raw = pixel(tile, x, y);
                 if (raw[3] === 0) continue;
-                const c = raw.slice(0, 3).map(v => Math.max(0, Math.min(255, Math.round(v / 8) * 8)));
+                const c = raw.slice(0, 3).map(v => {
+                    const color = exactStoneTiles.has(tile) ? Math.round(v) : Math.round(v / 8) * 8;
+                    return Math.max(0, Math.min(255, color));
+                });
                 ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
                 ctx.fillRect(originX + x, originY + y, 1, 1);
             }
@@ -2019,17 +2023,18 @@ export function createTextureTools(THREE) {
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
         // The deterministic pixel source above is the synchronous Node/headless
-        // fallback. In browsers the versioned PNG is the canonical six-face
-        // sheet; copy its six 32×32 cells into the same atlas slots once loaded.
-        // The pixels are deliberately byte-identical to the fallback, so icons,
-        // mineral underlays and particles remain visually coherent before/after.
+        // fallback. In browsers the original 3×2, 1248×832 PNG is canonical:
+        // each 416×416 crop is reduced to its 32×32 atlas slot with nearest-neighbor.
+        // The same source samples feed icons, mineral underlays and break particles.
         void loadStoneAtlasImage().then(image => {
             if (!image || typeof canvas.getContext !== 'function') return;
             const atlasContext = canvas.getContext('2d');
             if (!atlasContext) return;
+            atlasContext.imageSmoothingEnabled = false;
             for (const cell of STONE_ATLAS_FACE_CELLS) {
                 const rect = atlasTileRect(cell.tile);
-                atlasContext.drawImage(image, cell.x, cell.y, TILE_PX, TILE_PX,
+                atlasContext.drawImage(image,
+                    cell.sourceX, cell.sourceY, STONE_ATLAS_SOURCE_SIZE.cell, STONE_ATLAS_SOURCE_SIZE.cell,
                     rect.x, rect.y, TILE_PX, TILE_PX);
             }
             tex.needsUpdate = true;
