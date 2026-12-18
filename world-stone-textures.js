@@ -1,172 +1,176 @@
-// Texturas nativas 32×32 da pedra estratificada extraídas da nova folha de pedra:
-// - Laterais (`TILE.STONE` e `TILE.STONE_ALT`): camadas sedimentares em ardósia
-//   fria com pequenas fendas, pontos minerais e veio discreto — também usadas como
-//   fundo exato dos minérios via `stonePixel(x, y, alt)`.
-// - Topo (`TILE.STONE_TOP`) e base (`TILE.STONE_BOTTOM`): superfícies granuladas
-//   com pontinhos de mica.
+// Textura STONE: folha 3×2 de seis faces, espelhada como fallback síncrono
+// pixel-perfect para o atlas, ícones, minérios, partículas e espeleotemas.
+// A arte deste módulo é a mesma do PNG assets/stone-atlas-v1.png; o teste
+// tests/stone-textures.test.mjs compara os 6.144 texels byte a byte.
+import { ASSET_VERSIONS } from './asset-versions.js';
+import { TILE, TILE_PX } from './world-catalog.js';
 
-export const STONE_PALETTE = Object.freeze({
-    '0': [90, 92, 94], // ponto mineral escuro / fissura profunda
-    '1': [100, 102, 104], // fenda escura entre estratos
-    '2': [110, 112, 114], // estrato inferior ardósia
-    '3': [122, 124, 126], // base principal da pedra
-    '4': [132, 134, 136], // laje intermediária
-    '5': [144, 146, 148], // borda elevada do estrato
-    '6': [156, 158, 160], // crista clara
-    '7': [172, 174, 176], // brilho sutil de mica / quartzo
-});
+export const STONE_ATLAS_ASSET = './assets/stone-atlas-v1.png';
+export const STONE_ATLAS_SIZE = Object.freeze({ width: 96, height: 64, columns: 3, rows: 2, cell: TILE_PX });
 
-const sides = Object.freeze([
-    Object.freeze([
-        '44444444444444444444433333444444',
-        '44444333444444444433333433334444',
-        '44444443333333333334444444444333',
-        '33333344444333344444444433444444',
-        '44443333334444444433333334433444',
-        '44444444333344444444444444333444',
-        '55555555555555444433333355555555',
-        '22335555555544555444554444555522',
-        '22223355555444444555555555552222',
-        '33222222255555555553333552222233',
-        '44444333322222233333333333344444',
-        '44444455533333333333444444443344',
-        '44433354445444344344444443333344',
-        '44444444444444444333334433334444',
-        '33334444443344433344444444444444',
-        '33333333344444444444444444444333',
-        '33333344444444444444444443134444',
-        '44444444433344444444010001444444',
-        '44555544444444444444554444334444',
-        '33334555554444444444443344444433',
-        '44333355555545555444444444333344',
-        '44444433333355555544443333444444',
-        '44444444445555555555444444333444',
-        '55444454444444455555555444444444',
-        '55555544444444444444444555555533',
-        '33555555554444444455554333223333',
-        '33222222255555533223332222233333',
-        '33333322322333333222223333333334',
-        '44444433333333222333333333344444',
-        '44344444443222333333443333444444',
-        '33334433444444444444444444433333',
-        '33333344444444444444443333333333',
-    ]),
-    Object.freeze([
-        '44444444444444444444444444444444',
-        '44444444444444444444444444444444',
-        '33444433333444444444443333334444',
-        '44334444433333444433333334444444',
-        '44444444444444333334444444444444',
-        '44442455554444444444444441544444',
-        '44444444444444444444444444444444',
-        '22444244444444444442244444444222',
-        '32222222222444555445555555222233',
-        '33333333332222225555552222223333',
-        '44444444444444333333333333333444',
-        '44443333444444443333333444444444',
-        '44444444333344444444444443444444',
-        '44544444444444444444444444444544',
-        '44444413555555441444444555555544',
-        '22444445444444444444445554444444',
-        '22224444444444444544444443334433',
-        '33222222222233444444452224444433',
-        '33333333333333332222224333333333',
-        '44444333333332222333333333344444',
-        '44444444443333333333333344444444',
-        '44444444444444333334444444444444',
-        '44441144444444444444444344444444',
-        '44445144444444444444444444444444',
-        '33444443444444444444034444443333',
-        '33334444442244444444544444333233',
-        '33333333333333333333333333333333',
-        '44433333333333222233333333334444',
-        '44444444443333333222222444444444',
-        '44441444444444333334444444444444',
-        '33333333444444444444443333443333',
-        '33333333334444444444444443333333',
-    ]),
+const PALETTE_CODES = '0123456789abcdefghijklmnopqrst';
+const PALETTE_VALUES = Object.freeze([
+    Object.freeze([80, 80, 88]), // 0 #505058
+    Object.freeze([80, 88, 88]), // 1 #505858
+    Object.freeze([80, 88, 96]), // 2 #505860
+    Object.freeze([88, 80, 88]), // 3 #585058
+    Object.freeze([88, 88, 88]), // 4 #585858
+    Object.freeze([88, 88, 96]), // 5 #585860
+    Object.freeze([104, 112, 120]), // 6 #687078
+    Object.freeze([104, 112, 128]), // 7 #687080
+    Object.freeze([104, 120, 120]), // 8 #687878
+    Object.freeze([112, 112, 120]), // 9 #707078
+    Object.freeze([112, 120, 120]), // a #707878
+    Object.freeze([112, 120, 128]), // b #707880
+    Object.freeze([136, 144, 152]), // c #889098
+    Object.freeze([136, 144, 160]), // d #8890a0
+    Object.freeze([144, 144, 152]), // e #909098
+    Object.freeze([144, 144, 160]), // f #9090a0
+    Object.freeze([160, 168, 176]), // g #a0a8b0
+    Object.freeze([160, 176, 176]), // h #a0b0b0
+    Object.freeze([168, 168, 176]), // i #a8a8b0
+    Object.freeze([168, 176, 184]), // j #a8b0b8
+    Object.freeze([176, 168, 176]), // k #b0a8b0
+    Object.freeze([176, 168, 184]), // l #b0a8b8
+    Object.freeze([176, 176, 176]), // m #b0b0b0
+    Object.freeze([176, 176, 184]), // n #b0b0b8
+    Object.freeze([120, 112, 112]), // o #787070
+    Object.freeze([120, 112, 120]), // p #787078
+    Object.freeze([120, 120, 112]), // q #787870
+    Object.freeze([120, 120, 120]), // r #787878
+    Object.freeze([128, 120, 112]), // s #807870
+    Object.freeze([128, 128, 120]), // t #808078
 ]);
+export const STONE_PALETTE = Object.freeze(Object.fromEntries(
+    PALETTE_VALUES.map((color, index) => [PALETTE_CODES[index], color]),
+));
 
-const stoneTop = Object.freeze([
-        '33333344443344444433334444333333',
-        '33333344443344444433334444333333',
-        '33444344443434444444433444334333',
-        '33443544444444444444443443334433',
-        '33445444444444344444443433433333',
-        '44444444444444434444334454433333',
-        '44444444433344344444444465444433',
-        '33443444332534344444445554444443',
-        '33444444432444444444445544455443',
-        '33444454445444444444455444444433',
-        '44444444434444555544444444444333',
-        '44544443444444555544444555544333',
-        '44444443444444555444434555544433',
-        '44444444444444544443344555444433',
-        '44443444454444443344334434333344',
-        '34433344554444433444444444333444',
-        '33444444454443333444444444443433',
-        '33444444444444333433444444444433',
-        '33455444444454333333334444444433',
-        '44455544443444443334334444444433',
-        '44555544424444444334444444444433',
-        '44555544454444444444444454433333',
-        '33444544445444444444444644444344',
-        '33334444444444444444444444444444',
-        '33334455444433444444444444444444',
-        '33435555443333344444444334664433',
-        '44444554444434444444442334644333',
-        '44344444443444445544424344444333',
-        '44334444534444555444444444443334',
-        '44333444444444544433443444443443',
-        '33444444444444443334444433334433',
-        '33444444444444333344444433333333',
+// Cada descrição aponta para uma célula do PNG e para o tile compatível do atlas.
+// As laterais sem tile próprio legadas usam IDs livres 64 e 65; nenhum tile antigo muda.
+export const STONE_ATLAS_FACE_CELLS = Object.freeze([
+    Object.freeze({ face: '+Z', tile: TILE.STONE, column: 0, row: 0, x: 0, y: 0 }),
+    Object.freeze({ face: '+X', tile: TILE.STONE_SIDE_X_POS, column: 1, row: 0, x: 32, y: 0 }),
+    Object.freeze({ face: '+Y', tile: TILE.STONE_TOP, column: 2, row: 0, x: 64, y: 0 }),
+    Object.freeze({ face: '-Z', tile: TILE.STONE_SIDE_Z_NEG, column: 0, row: 1, x: 0, y: 32 }),
+    Object.freeze({ face: '-X', tile: TILE.STONE_ALT, column: 1, row: 1, x: 32, y: 32 }),
+    Object.freeze({ face: '-Y', tile: TILE.STONE_BOTTOM, column: 2, row: 1, x: 64, y: 32 }),
 ]);
+const FACE_BY_NAME = Object.freeze(Object.fromEntries(STONE_ATLAS_FACE_CELLS.map(cell => [cell.face, cell])));
 
-const stoneBottom = Object.freeze([
-        '33333344443333333333344443333333',
-        '33333344443333444433333444333333',
-        '33333443344444433433334433443333',
-        '33334444344444433433344444443333',
-        '22344444444554444433333444433333',
-        '23444344445554444333333444443333',
-        '44433334445544444433333334444443',
-        '44433344445544444443333334444443',
-        '44333334444444444444433343444333',
-        '43333434444444444444443333444433',
-        '43333344443343344444333433443333',
-        '43334444443333344344433443333333',
-        '33334433343333344344444443333333',
-        '33334333333333443334444443333333',
-        '44333333334444444333444444333444',
-        '44444333333444444433444444444433',
-        '33444443344444334433334444444433',
-        '33445443444444334433334444444333',
-        '43444433344443333344344444322333',
-        '44344433344443333444444444322333',
-        '44333443334433334444444444333334',
-        '34333433333444444444444444333333',
-        '44333343344444444444444444433433',
-        '44333344444444444344433334434433',
-        '44433344444444444334333444344433',
-        '44434444444433444333334444454433',
-        '32344434443333344333443443344433',
-        '33334444443333444433443443334433',
-        '33333444433334444444433444334433',
-        '23333343343334443344433444333333',
-        '22222333333333433344443343333333',
-        '22222233323333334444433333333333',
+// 64 linhas × 96 códigos base-36, 1 código por texel. As cores são múltiplas
+// de 8 para sobreviverem ao quantizador do atlas sem diferir da folha PNG.
+const STONE_ATLAS_ART = Object.freeze([
+    'bbbbbbcccccccccccccccbbbbbbbbbbbbrrrbbttbbcccccccccccccccbbbbbbbbbbbbrccccbbccbbbbbbbbccbbbbbbbb',
+    'cccccbbbccccccccccbbbbbcbbbbccccctttccccccccccccccccccccccccccccbbbbbbccccbbccccccbbbbccccbbbbbb',
+    'bccccccbbbbbbbbbbbbccccccccccbbbbbccctsbbbbcccccccccccbbbbbbcccbbbcccbccccbcbccccccccbbcccbbcbbb',
+    'bbbbbbcccccbqobcccccccccbbcccccbccbbttttcbbbbbccccbbbbbbbccccctcbbccbcccccccccccbcccccbccbbbccbb',
+    'ccccbbbbbbcttttcccbbbbbbbccbbcccccccttttccccccbbbbbccccccccccctcbbccccccccccccbcccccccbcbbcbbbbb',
+    'ccccccccbbbbccccccccccccccbbbcccccccotccccccccccccccccccc2ccccccbccccccccccccccbccccbbcccccbbbbb',
+    'ccccfcccccdcccccccbbbbbbccdccccccccctttttcccccccccccccccccccccccbccccccccbbbccbcccccccccgcccccbb',
+    '66bbccccccccccccctttcccccccccc6666cctottttcccccccccb7cccccccc6b6abccbcccbb6cbcbcccccccccccccccca',
+    '6666bbfccccccccccccccccccccc7666b666ooooooottccccccccccccc6666bbaqcccccccb6cccccccccccccccccccca',
+    'bb6666666dfccccccdfsbbbfc66667bbbbbbqsqqqs666666cccfff666666bbbbaqtcccccccccccccccccccccccccccba',
+    'cccccbbbb666666bbqqqbbbbbbbcccccccccttttccccccbbbbbbbbbbbbbbbcccrttccccccbcccccccccccccccccccbbr',
+    'cttttttccbbbbbbbqssbccccccccbbccctccbbbbccccccccbbbbbbbcccccccccrtcccccbcccccccccccccccccccccbbr',
+    'cttoqsctttctttqttqtccccccbbbbbccctttccccbbbbcccccccccccccbccccccrtttcccbcccttccccccccbccccccccbr',
+    'cctttttttttttccccbbbbbccbbbbbbccctccccccccccccccccccccccccccccccrtttcccccccccccccccbbcccccccccbr',
+    'bbbbccccccbbcccbbbcccccccccccccbcccccc0bcccccccc2ccccccccccccctcctttscccccccccccbbccbbccbcbbbbcc',
+    'bbbbbbbbbccccccccccccccccccccbbbrbcccccccccccccccccccccccccccttrtttqsstccccccccbbcccccccccbbbcct',
+    'bbbbbbcccccccccccccccccccb5bcccbabb7cccccccccccccccccccccbbbctqaaottttttcccccbbbbcbbccccccccbcba',
+    'ccccccbccbbbcccccccc252226ccccccab6666666666bbcccccccc667cccccqaaqtcccccccccccbbbcbbccccccccccba',
+    'ccccccccccccccccccccfdccccbbccccbbbbbbbbbbbbbbbb666667cbbbbbbbbbbbccccccccccdcbbbbbbbbccccccccbb',
+    'abbbcccccdccccccccccccbbccctttsacccccbbbbbbqqooooqqqbbbbbbbcccccbcccccccccbcccccbsstbbccccccccbb',
+    'ccbbbbccccccccccctttttccccbssqtcccccccccccbsssoqoqqqsbbbccccccccbcccccccc7cccccctsstccccccccccbb',
+    'ccccccbbbbbbcccccctttcbbbbcctttcccccccccccctttooqosttcccccccccccbccccccccccccccccttccccccccbbbbb',
+    'cccccccccccccccdcccccccttcbbbccccccc52ccccccccctttttcccbccccccccbbcccccccccccccccccccccgcccccbcb',
+    'ccccccccccccccccccccccctttccccccccccc5ccccccccccccccccccccccccccbbbbccccccccccccccbccccccccccccb',
+    'bccccccccccccccccccccctcccccccbbbbcccccbcccccccccccc5bccccccbbbbbbbbcccdccccbbcccccccccccccccccb',
+    'bbfccccccccccccccccccctsss66bbbbbbbbcccccc76ccccccccccccccbbb6bbbbbbccccccbbbbbccccccccbbcggccbb',
+    'bb6666666ccccccbb66bbb6oo66bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcccccccccccbcccccccccbbbcgccbbb',
+    'bbbbbbo7b66bbbbbb66666bbbbbbbbbbcccbbbbbbbbbbb6666bbbbbbbbbbccccbcbcccccccbccccccccccbcbcccccbbb',
+    'ccccctqqobbbbb666bbbbbbbbbbcccccccccccccccbbbbbbb667676cccccccccccbbcccccbccccccccccccccccccbbbc',
+    'ccbcccttccb666bbbbbbccbbbbcccccccccc5cccccccccbbbbbcccccccccccccbcbbbcccccccccccccbbccbcccccbccb',
+    'bbbbccbbcccccccccccccccccccbbbbbbbbbbbbbccccccccccccccbbbbccbbbbbbccccccccccccccbbbcccccbbbbccbb',
+    'bbbbbbcccccccccccccccbbbbbbbbbbbbrrrbbttbbcccccccccccccccbbbbbbbbbbbbrccccbbccbbbbbbbbccbbbbbbbb',
+    'bbbbbb7bbbbbbbbbbbbbbbcrrrbaraabbbbbbbbbbccccccccccccbbbbbbbbbbbabbbbbbbbbbbbbbbbrrrbbbrrrbbbbba',
+    'abbbbbbbbcccbbcccccccccccccctqqabbbbbbcccccccccccccccccccccbbbbbbbbbbbccccbbbbccccbbbbbcccbbbbbb',
+    'ccccbbbcccccccccccbbbbbbbbcccccccccccccccccbbbbbbbbbbbbbccccccccbbbbbttqqccccccbbcbbbbccbbccbbbb',
+    'cccccccccccccccbbbccccctttccccccccccccbbbbbbbbbbbctttqqqosbbccccbbbbctttsttttccbbcbbbcccccccbbbb',
+    'bccccccccbbbbbccccccbcctttcccc6b666666bbbbbbccccttqssqsqqqbb6666bbbctttttttcctbcccbbbbbccccbbbbb',
+    '6bbbbbbccccccccccccccccfff666666666666bccccbbbbbqqtttttqqqbbbbb6bbcccqttttccctbccbbbbbbcccccbbbb',
+    'cccccccccccc66666666666ooosbbbcccccccccccccccccccttttttcccccccccbccbboqtttccttcccbbbbbbbbccccccb',
+    'bbcccccccb666bbb67bbbbbsooqqcccbccccccccccccccbbbqqqqcccccccccccbccbbbttttcctttccccbbbbbbccccccb',
+    'a666666666bbbbbcccbbbbcttttttttabcbbbbccccccccccctttc66cccc666bbtcbbbbbctttttttccccccbbbcbcctsst',
+    '6666666bbbbbccccccccccctttttccb6bbccccccbbbbbbccccccccb6666bbbcbbbbbbbbcctttttccccccccbbbbccccsb',
+    'ccbbbbcccccccccbbcccccbbbbbccccccccccfccccccccccccccccccccccccccbbbbbbccccbbcbbcccccbbbcbbccbbbb',
+    'ccccccccccbbbbbbcbbbbbbbccccccccccccffccccccccccccccccccccccccccbbbbcctcccbbbbbccbcccbbccbbbbbbb',
+    'ccccccbbbbbccccccbcccccccccccfgc6b6666cffffffb66bbbbccccccccccb6aqsqttqbbcbbbbbccbcccccccbbbbbba',
+    'bbbbbbbccccccccbbccccccccdgfgccb6bbbbb66666666bcccbbbbb66bbb6666bbbbcbbbbbbbbbccbbbccccccbbbbbbb',
+    'cccccccbbbcccccccccgggccccccccccccccccc67bbcccccccbbbcbbccccccccccbbbbbbbbcccccccbbbccccccbbbccc',
+    'cccbbbbbbcccccccfgfccccccccccccccccccccccccctcccccccccccccccccccbccccbbbbbbcccccccbbccccccccccbb',
+    'tqbbbbcccccccccffcccccccccccbbctcccccccccctttttcccbbbccccccccctcbbcccccbbcccccbbccbbbbccttccccbb',
+    'bbbccccccccfggfcccccccbbbbbbccbbbbbcccccccccttcccccccbbbbbbbbbbbbbcccccbccccccbbccbbbbcccccccbbb',
+    'ccccccggdcccccccccccccbbbbbbbcccccccbbbbbbbbccccfcccccccccccccccbbccccbbbccccbbbbbccbcccccbbbbbb',
+    'cccgggcccccccccbbbbbcbbccccccctccccccccccccccc6666cccccccccccccctcbcccbbbccccbbbbcccccccccbbbsqt',
+    'cfcccctcccccbbbccccccbcccccccctccccccccccccccccc66gggcccgg666cccccbbbccbbbccbbbbccccccccccbbbqqc',
+    'tccbbbqqbbccccccccccccccccccctot666ffccccccccccccb665gggg6668666acbbbcbbbbbcccbbccccccccccbbbsqa',
+    'bcccctttccccccccccc66667bbbbbbbbbbbb666666cccccccccccbbbbbbbbbbbbcbbbbcbbcccccccccccccbccccbbcbb',
+    'ccccctttc6666666667bbbbbccccccccccbbbb666b66b6cctttcccbbbbbcccccbcbbbbcccccccccccbcccbbbbccbccbb',
+    'b6666oooobbbbbbbbbbbbbbbbbbbcccbctccbbb6bbqqssosttttccbbbcccccccbccbbbcccccccccccbbcbbbbccbcccbb',
+    'bbbbbqqoqccccccbbbbbcccccccccccbccbbbbccccqssqqoqtttccccccbbccccbccbccccccccbbcccbbbbbccccccccbb',
+    'bbbbbqttccccbbbbbcccccccccbccccbccccccbcbcbqqqqtqqqqbbbbccccccccbbbcccbcccbbbbbccbbbccbccbbcccbb',
+    'tcccctttcbccbbccccccccccccb6ooot6ccccccbbbbbbcctttttcbbbbcccccb6bbbbccccccbbbbccccssccbccbbbccbb',
+    'tccccqoqbbbccccccccccccccbbssoqtbbbbbcttccccccccttttccccccbbbbbbbbbbbccccbbbbccctttttsstttbbccbb',
+    'rbbbbbqccccccccccccc676666cttttrccccbbbbbbcccbbbbqqbbbbbbbbbbbccbbbbbbcbbcbbbcccsstttqbcccbbbbbb',
+    'bccccccccbbbb77bbbbbbccccccccbbbbbbbcccccccccccccccbbbbcccccbbbbbbbbbbbbbbbbbbcbsstttcbbcbbbbbbb',
+    'bbbbbb7bbbbbbbbbbbbbbbcrrrbaraabbbbbbbbbbccccccccccccbbbbbbbbbbbabbbbbbbbbbbbbbbbrrrbbbrrrbbbbba',
 ]);
+const wrapCell = value => ((Math.trunc(value) % TILE_PX) + TILE_PX) % TILE_PX;
 
-const wrap = n => ((n % 32) + 32) % 32;
+/** RGB opaco de um texel da folha lógica 96×64, com wrap da folha inteira. */
+export function stoneAtlasPixel(x, y) {
+    const u = ((Math.trunc(x) % STONE_ATLAS_SIZE.width) + STONE_ATLAS_SIZE.width) % STONE_ATLAS_SIZE.width;
+    const v = ((Math.trunc(y) % STONE_ATLAS_SIZE.height) + STONE_ATLAS_SIZE.height) % STONE_ATLAS_SIZE.height;
+    return [...STONE_PALETTE[STONE_ATLAS_ART[v][u]]];
+}
 
+/** RGB de uma face, com repetição seamless 32×32 independente da posição. */
+export function stoneFacePixel(face, x, y) {
+    const cell = FACE_BY_NAME[face] ?? FACE_BY_NAME['+Z'];
+    return stoneAtlasPixel(cell.x + wrapCell(x), cell.y + wrapCell(y));
+}
+
+// Mantém os contratos antigos: a pedra lateral padrão e sua variante continuam
+// sendo a base exata dos minérios e das lascas, sem DOM nem THREE.
 export function stonePixel(x, y, alt = 0) {
-    return [...STONE_PALETTE[sides[alt ? 1 : 0][wrap(y)][wrap(x)]]];
+    return stoneFacePixel(alt ? '-X' : '+Z', x, y);
+}
+export function stoneTopPixel(x, y) { return stoneFacePixel('+Y', x, y); }
+export function stoneBottomPixel(x, y) { return stoneFacePixel('-Y', x, y); }
+export function stoneSideXPixel(x, y) { return stoneFacePixel('+X', x, y); }
+export function stoneSideNegativeZPixel(x, y) { return stoneFacePixel('-Z', x, y); }
+
+/** URL com hash do conteúdo; a cópia síncrona acima é o fallback headless. */
+export function stoneAtlasAssetUrl(base = import.meta.url) {
+    const path = STONE_ATLAS_ASSET.replace(/^\.\//, '');
+    const version = ASSET_VERSIONS?.[path];
+    return new URL(version ? `${STONE_ATLAS_ASSET}?v=${version}` : STONE_ATLAS_ASSET, base).href;
 }
 
-export function stoneTopPixel(x, y) {
-    return [...STONE_PALETTE[stoneTop[wrap(y)][wrap(x)]]];
-}
-
-export function stoneBottomPixel(x, y) {
-    return [...STONE_PALETTE[stoneBottom[wrap(y)][wrap(x)]]];
+let atlasImagePromise;
+/** Carregamento browser opcional; falha ou ausência de Image preserva o fallback. */
+export function loadStoneAtlasImage(ImageClass = globalThis.Image) {
+    if (typeof ImageClass !== 'function') return Promise.resolve(null);
+    if (atlasImagePromise) return atlasImagePromise;
+    atlasImagePromise = new Promise(resolve => {
+        try {
+            const image = new ImageClass();
+            image.onload = () => resolve(image.naturalWidth === 96 && image.naturalHeight === 64 ? image : null);
+            image.onerror = () => resolve(null);
+            image.src = stoneAtlasAssetUrl();
+        } catch {
+            resolve(null);
+        }
+    });
+    return atlasImagePromise;
 }

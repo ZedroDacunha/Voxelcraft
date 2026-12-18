@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pedra STONE · Texturas do Voxelcraft</title>
+<style>
+  * { box-sizing: border-box }
+  :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif }
+  body { margin: 0 auto; padding: 24px; max-width: 1320px; background: #171c20; color: #e8edf0 }
+  h1 { margin: 0 0 6px; font-size: clamp(1.8rem, 4vw, 2.6rem) }
+  h2 { margin: 30px 0 12px; font-size: 1.2rem; color: #d4e1e6 }
+  p { max-width: 78ch; color: #b9c4c9 }
+  code { color: #c8d8de }
+  section { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-items: start }
+  section.faces { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)) }
+  figure { min-width: 0; margin: 0; padding: 12px; border: 1px solid #3a484f; border-radius: 8px; background: #222a2f }
+  figure.wide { grid-column: 1 / -1 }
+  canvas { display: block; max-width: 100%; height: auto; image-rendering: pixelated; background: #11171b; border: 1px solid #46545b }
+  figcaption { margin-top: 8px; color: #d6dfe2; font-weight: 600 }
+  figcaption small { display: block; margin-top: 3px; color: #aab8be; font-weight: 400 }
+  .note { padding: 12px 14px; border-left: 3px solid #8ea7b2; background: #20292e }
+  @media (max-width: 620px) { body { padding: 14px } figure.wide { grid-column: auto } }
+</style>
+<main>
+  <h1>Pedra natural · STONE</h1>
+  <p>Folha de seis faces em células <code>32×32</code>, amostrada em nearest-neighbor e integrada ao atlas do mundo. Os tiles usam o fallback determinístico em Node; no navegador, a cópia versionada do PNG assa as mesmas seis células no atlas.</p>
+
+  <h2>Folha original · 3×2</h2>
+  <section id="sheet"></section>
+
+  <h2>Seis faces ampliadas</h2>
+  <section class="faces" id="faces"></section>
+
+  <h2>Mosaicos · 6×6 por face</h2>
+  <section id="mosaics"></section>
+
+  <h2>Laterais alternadas · 6×6</h2>
+  <section id="alternating"></section>
+
+  <h2>Comparação de materiais</h2>
+  <section id="materials"></section>
+
+  <h2>Encaixe na caverna · espeleotema e rocha-mãe</h2>
+  <section id="speleothem"></section>
+  <p class="note">O exemplo de encaixe usa a textura real da pedra como base das funções <code>speleothemPixel</code> e os templates de espeleotema do jogo. A raiz mantém a mesma família mineral do teto/piso e as faixas de deposição continuam discretas.</p>
+</main>
+<script type="module">
+import { BLOCKS, ID, TILE, TILE_PX } from '../world-catalog.js';
+import { createTilePixelSource, speleothemPixel } from '../world-textures.js';
+import {
+  STONE_ATLAS_FACE_CELLS, loadStoneAtlasImage, stoneAtlasAssetUrl, stoneFacePixel,
+} from '../world-stone-textures.js';
+import { SPELEOTHEM_TEMPLATES } from '../src/world/world-cave-speleothems.js';
+
+const pixel = createTilePixelSource();
+const faceNames = Object.freeze({
+  '+Z': 'Rocha A · frente', '+X': 'Rocha B · direita', '+Y': 'Topo',
+  '-Z': 'Rocha C · fundo', '-X': 'Rocha D · esquerda', '-Y': 'Base',
+});
+
+function frame(parent, title, detail, width, height, displayWidth, draw) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width; canvas.height = height;
+  canvas.style.width = `${displayWidth}px`;
+  const context = canvas.getContext('2d');
+  context.imageSmoothingEnabled = false;
+  draw(context, canvas);
+  const figure = document.createElement('figure');
+  const caption = document.createElement('figcaption');
+  caption.textContent = title;
+  if (detail) {
+    const small = document.createElement('small');
+    small.textContent = detail;
+    caption.append(small);
+  }
+  figure.append(canvas, caption);
+  document.getElementById(parent).append(figure);
+  return { canvas, context };
+}
+
+function paintPixels(context, width, height, read) {
+  const image = context.createImageData(width, height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const color = read(x, y) ?? [0, 0, 0, 0];
+    const at = (y * width + x) * 4;
+    image.data[at] = color[0]; image.data[at + 1] = color[1]; image.data[at + 2] = color[2];
+    image.data[at + 3] = color[3] ?? 255;
+  }
+  context.putImageData(image, 0, 0);
+}
+
+const sheet = frame('sheet', 'PNG versionado · folha edge-to-edge', 'assets/stone-atlas-v1.png · 96×64', 96, 64, 576, () => {});
+const image = await loadStoneAtlasImage();
+if (image) {
+  sheet.context.drawImage(image, 0, 0);
+  sheet.context.save();
+  sheet.context.strokeStyle = 'rgba(225, 243, 248, .78)';
+  sheet.context.lineWidth = 0.35;
+  for (let column = 0; column <= 3; column++) {
+    sheet.context.beginPath(); sheet.context.moveTo(column * 32, 0); sheet.context.lineTo(column * 32, 64); sheet.context.stroke();
+  }
+  for (let row = 0; row <= 2; row++) {
+    sheet.context.beginPath(); sheet.context.moveTo(0, row * 32); sheet.context.lineTo(96, row * 32); sheet.context.stroke();
+  }
+  sheet.context.restore();
+} else {
+  paintPixels(sheet.context, 96, 64, (x, y) => stoneFacePixel(STONE_ATLAS_FACE_CELLS[Math.floor(y / 32) * 3 + Math.floor(x / 32)].face, x % 32, y % 32));
+  sheet.canvas.dataset.fallback = 'true';
+}
+
+for (const cell of STONE_ATLAS_FACE_CELLS) {
+  const title = `${faceNames[cell.face]} · ${cell.face}`;
+  const detail = `tile ${cell.tile} · coluna ${cell.column + 1}, linha ${cell.row + 1}`;
+  frame('faces', title, detail, TILE_PX, TILE_PX, 192,
+    context => paintPixels(context, TILE_PX, TILE_PX, (x, y) => stoneFacePixel(cell.face, x, y)));
+  frame('mosaics', `Mosaico ${cell.face}`, '6×6 blocos · repetição seamless', TILE_PX * 6, TILE_PX * 6, 288,
+    context => paintPixels(context, TILE_PX * 6, TILE_PX * 6,
+      (x, y) => stoneFacePixel(cell.face, x % TILE_PX, y % TILE_PX)));
+}
+
+const sides = ['+Z', '+X', '-Z', '-X'];
+frame('alternating', 'Quatro laterais alternadas', '6×6 · orientação alternada sem costura aparente', TILE_PX * 6, TILE_PX * 6, 384,
+  context => paintPixels(context, TILE_PX * 6, TILE_PX * 6, (x, y) => {
+    const cellX = Math.floor(x / TILE_PX), cellY = Math.floor(y / TILE_PX);
+    const face = sides[(cellX + cellY) % sides.length];
+    return stoneFacePixel(face, x % TILE_PX, y % TILE_PX);
+  }));
+
+const comparisons = [
+  ['STONE · lateral', TILE.STONE, 'face mineral usada como fundo dos minérios'],
+  ['COBBLE', TILE.COBBLE, 'seixos e sombras entre as pedras'],
+  ['FURNACE · lateral', BLOCKS[ID.FURNACE].tiles.side, 'pedra lavrada do forno'],
+  ['GRAVEL', TILE.GRAVEL, 'seixos, sedimentos e pontos claros'],
+  ['DIRT', TILE.DIRT, 'solo terroso do terreno'],
+  ['SAND', TILE.SAND, 'quartzo e ondulações de vento'],
+];
+for (const [label, tile, detail] of comparisons) {
+  frame('materials', label, detail, TILE_PX, TILE_PX, 160,
+    context => paintPixels(context, TILE_PX, TILE_PX, (x, y) => pixel(tile, x, y)));
+}
+
+function speleothemRoleCanvas(role) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = TILE_PX;
+  const context = canvas.getContext('2d'); context.imageSmoothingEnabled = false;
+  paintPixels(context, TILE_PX, TILE_PX, (x, y) => {
+    const c = speleothemPixel(role, x, y);
+    return c.map(value => Math.max(0, Math.min(255, Math.round(value))));
+  });
+  return canvas;
+}
+
+const encaixe = frame('speleothem', 'Contato com a pedra', 'estalactite e estalagmite · textura procedural compartilhada', 192, 128, 576,
+  context => {
+    const width = 192, height = 128;
+    paintPixels(context, width, height, (x, y) => {
+      if (y < 32) return pixel(TILE.STONE_BOTTOM, x % TILE_PX, y % TILE_PX);
+      if (y >= height - 32) return pixel(TILE.STONE_TOP, x % TILE_PX, y % TILE_PX);
+      return [24, 31, 35, 255];
+    });
+    const stalactite = SPELEOTHEM_TEMPLATES.find(template => template.key === 'estalactite-media');
+    const stalagmite = SPELEOTHEM_TEMPLATES.find(template => template.key === 'estalagmite-media');
+    const roleImages = new Map();
+    for (const template of [stalactite, stalagmite]) for (const part of template.boxes) {
+      if (!roleImages.has(part.role)) roleImages.set(part.role, speleothemRoleCanvas(part.role));
+    }
+    const drawTemplate = (template, centerX) => {
+      for (const part of template.boxes) {
+        const x0 = Math.round(centerX - 16 + part.min[0] * TILE_PX);
+        const x1 = Math.round(centerX - 16 + part.max[0] * TILE_PX);
+        let y0, y1;
+        if (template.kind === 'stalactite') {
+          y0 = Math.round(32 + part.min[1] * TILE_PX);
+          y1 = Math.round(32 + part.max[1] * TILE_PX);
+        } else {
+          y0 = Math.round(96 - part.max[1] * TILE_PX);
+          y1 = Math.round(96 - part.min[1] * TILE_PX);
+        }
+        context.drawImage(roleImages.get(part.role), x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
+      }
+    };
+    drawTemplate(stalactite, 48);
+    drawTemplate(stalagmite, 144);
+    context.fillStyle = 'rgba(230,240,242,.9)'; context.font = '5px system-ui';
+    context.fillText('TETO · STONE', 4, 8);
+    context.fillText('PISO · STONE', 4, 124);
+    context.fillText('estalactite', 25, 71);
+    context.fillText('estalagmite', 122, 71);
+  });
+encaixe.canvas.dataset.url = stoneAtlasAssetUrl();
+</script>
+</html>
