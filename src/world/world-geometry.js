@@ -4,7 +4,8 @@
 // em descrições de geometria ou valores derivados — sem depender de
 // estado mutável do jogo ou de DOM/THREE. O `game.js` importa estas
 // funções e mantém o comportamento idêntico.
-import { BLOCKS, TILE } from '../../world-catalog.js';
+import { BLOCKS, ID, TILE } from '../../world-catalog.js';
+import { DEFAULT_BLOCK_FACING, tileForBlockFace } from '../../world-block-orientation.js';
 import { woodDoorShape } from '../../world-door.js';
 import { hash2 } from '../../world-math.js';
 
@@ -20,6 +21,13 @@ export const NO_SHAPES = Object.freeze([null]);
 
 // Orientação padrão de blocos sem orientação variada.
 export const NO_ORIENTATION = Object.freeze([0, 0]);
+
+// Seis recortes da folha COBBLE. Um deslocamento cíclico por voxel reaproveita
+// todos sem trocar a ordem relativa das faces do mesmo bloco.
+const COBBLE_FACE_TILES = Object.freeze([
+    TILE.COBBLE, TILE.COBBLE_SIDE_X_POS, TILE.COBBLE_TOP,
+    TILE.COBBLE_SIDE_Z_NEG, TILE.COBBLE_SIDE_X_NEG, TILE.COBBLE_BOTTOM,
+]);
 
 // ---- Funções puras ----
 
@@ -41,10 +49,15 @@ export function doorPartShape(type, facing) {
 
 /**
  * Escolhe um tile variante para um pixel da textura de um bloco, variando
- * por coordenadas do mundo. O `tile` é o tile original; o hash das
- * coordenadas decide se a variante alternativa é usada.
+ * por coordenadas do mundo. As seis faces do COBBLE recebem um deslocamento
+ * cíclico comum por voxel; os demais materiais mantêm a chance antiga de variante.
  */
 export function variantTile(tile, wx, y, wz) {
+    const cobbleIndex = COBBLE_FACE_TILES.indexOf(tile);
+    if (cobbleIndex !== -1) {
+        const offset = Math.floor(hash2(wx + y * 13, wz - y * 7, 6257) * COBBLE_FACE_TILES.length);
+        return COBBLE_FACE_TILES[(cobbleIndex + offset) % COBBLE_FACE_TILES.length];
+    }
     if (hash2(wx + y * 13, wz - y * 7, 404) > 0.16) return tile;
     if (tile === TILE.GRASS_TOP) return TILE.GRASS_TOP_ALT;
     if (tile === TILE.GRASS_SIDE) return TILE.GRASS_SIDE_ALT;
@@ -69,4 +82,14 @@ export function stoneTileForFace(direction) {
     }
     if (z !== 0) return z > 0 ? TILE.STONE : TILE.STONE_SIDE_Z_NEG;
     return TILE.STONE;
+}
+
+/** Tile da folha COBBLE 3×2 correspondente à normal visível da face. */
+export function cobbleTileForFace(direction) {
+    const x = Number(direction?.[0]) || 0;
+    const y = Number(direction?.[1]) || 0;
+    const z = Number(direction?.[2]) || 0;
+    const vertical = Math.abs(y) >= Math.abs(x) && Math.abs(y) >= Math.abs(z) && y !== 0;
+    const faceKind = vertical ? y > 0 ? 'top' : 'bottom' : 'side';
+    return tileForBlockFace(BLOCKS[ID.COBBLE].tiles, faceKind, direction, DEFAULT_BLOCK_FACING);
 }

@@ -5,6 +5,7 @@ import {
     ATLAS_COLUMNS, ATLAS_ROWS, TILE_PX, TILE, ITEMS, atlasTileRect,
 } from '../world-catalog.js';
 import { STONE_ATLAS_FACE_CELLS, STONE_ATLAS_SOURCE_SIZE } from '../world-stone-textures.js';
+import { COBBLE_ATLAS_FACE_CELLS, COBBLE_ATLAS_SOURCE_SIZE } from '../world-cobble-textures.js';
 
 // O atlas é desenhado em um canvas; aqui trocamos o canvas por um gravador de
 // fillRect para conferir, sem navegador, que cada tile cai na célula certa.
@@ -32,7 +33,7 @@ globalThis.document = {
     },
 };
 
-globalThis.Image = class FakeStoneImage {
+globalThis.Image = class FakeAtlasImage {
     naturalWidth = STONE_ATLAS_SOURCE_SIZE.width;
     naturalHeight = STONE_ATLAS_SOURCE_SIZE.height;
     set src(value) {
@@ -63,14 +64,22 @@ test('createAtlasTexture usa a grade e não desenha fora do canvas', async () =>
         assert.ok(d.x >= 0 && d.x + d.w <= canvas.width, `pixel desenhado fora da largura: ${JSON.stringify(d)}`);
         assert.ok(d.y >= 0 && d.y + d.h <= canvas.height, `pixel desenhado fora da altura: ${JSON.stringify(d)}`);
     }
-    assert.equal(imageDraws.length, STONE_ATLAS_FACE_CELLS.length, 'o PNG assa exatamente seis células');
-    assert.deepEqual(imageDraws.map(args => args.slice(1)), STONE_ATLAS_FACE_CELLS.map(cell => {
-        const rect = atlasTileRect(cell.tile);
-        return [cell.sourceX, cell.sourceY, STONE_ATLAS_SOURCE_SIZE.cell, STONE_ATLAS_SOURCE_SIZE.cell,
-            rect.x, rect.y, TILE_PX, TILE_PX];
-    }));
-    assert.deepEqual(imageSmoothingStates, Array(STONE_ATLAS_FACE_CELLS.length).fill(false),
-        'o recorte 416×416 é reduzido por nearest-neighbor sem blur');
+    assert.equal(imageDraws.length, STONE_ATLAS_FACE_CELLS.length + COBBLE_ATLAS_FACE_CELLS.length,
+        'as folhas STONE e COBBLE assam seis células cada');
+    for (const [asset, cells, sourceSize] of [
+        ['stone-atlas-v1.png', STONE_ATLAS_FACE_CELLS, STONE_ATLAS_SOURCE_SIZE],
+        ['cobble-atlas-v1.png', COBBLE_ATLAS_FACE_CELLS, COBBLE_ATLAS_SOURCE_SIZE],
+    ]) {
+        const drawsForAsset = imageDraws.filter(args => args[0].url.includes(asset));
+        assert.equal(drawsForAsset.length, cells.length, `${asset} assa seis regiões`);
+        assert.deepEqual(drawsForAsset.map(args => args.slice(1)), cells.map(cell => {
+            const rect = atlasTileRect(cell.tile);
+            return [cell.sourceX, cell.sourceY, sourceSize.cell, sourceSize.cell,
+                rect.x, rect.y, TILE_PX, TILE_PX];
+        }));
+    }
+    assert.deepEqual(imageSmoothingStates, Array(imageDraws.length).fill(false),
+        'os recortes 416×416 são reduzidos por nearest-neighbor sem blur');
     assert.equal(texture.needsUpdate, true, 'a textura Three recebe a atualização da imagem');
 });
 

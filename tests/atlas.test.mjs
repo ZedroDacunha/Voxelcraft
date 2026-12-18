@@ -11,7 +11,8 @@ import {
 function usedTiles() {
     return [...new Set([
         ...Object.values(TILE),
-        ...Object.values(BLOCKS).flatMap(block => Object.values(block.tiles)),
+        ...Object.values(BLOCKS).flatMap(block => Object.values(block.tiles).flatMap(value =>
+            typeof value === 'number' ? [value] : Object.values(value))),
         ...Object.values(ITEMS).map(item => item.iconTile),
     ])].sort((a, b) => a - b);
 }

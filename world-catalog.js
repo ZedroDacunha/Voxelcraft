@@ -50,6 +50,13 @@ export const TILE = { GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, WOOD: 4, C
                // livres 64–65; +Z reutiliza STONE e -X reutiliza STONE_ALT.
                STONE_SIDE_X_POS: 64,
                STONE_SIDE_Z_NEG: 65,
+               // A fonte COBBLE também traz seis regiões quadradas. As cinco
+               // faces extras usam os slots 66–70; +Z reutiliza COBBLE (5).
+               COBBLE_TOP: 66,
+               COBBLE_BOTTOM: 67,
+               COBBLE_SIDE_X_POS: 68,
+               COBBLE_SIDE_Z_NEG: 69,
+               COBBLE_SIDE_X_NEG: 70,
                // Cascalho: granulado mineral (seixos + grãos), desenhado em
                // src/textures/block-textures.js.
                GRAVEL: 46,
@@ -197,7 +204,16 @@ export const BLOCKS = {
     [ID.STONE]: { name: 'Pedra',      hardness: 1.5, drop: ID.COBBLE, tool: 'pickaxe', requiresTool: true, minTier: 1, tiles: { top: TILE.STONE_TOP, side: TILE.STONE, iconRight: TILE.STONE_SIDE_X_POS, bottom: TILE.STONE_BOTTOM } },
     [ID.LOG]: { name: 'Madeira',    hardness: 2.0, drop: ID.LOG,    tool: 'axe',    tiles: { top: TILE.WOOD_END, side: TILE.WOOD, bottom: TILE.WOOD_END } },
     [ID.DIRT]: { name: 'Terra',      hardness: 0.5, drop: ID.DIRT,   tool: 'shovel', tiles: allFaces(TILE.DIRT) },
-    [ID.COBBLE]: { name: 'Pedregulho', hardness: 2.0, drop: ID.COBBLE, tool: 'pickaxe', requiresTool: true, minTier: 1, tiles: allFaces(TILE.COBBLE) },
+    [ID.COBBLE]: {
+        name: 'Pedregulho', hardness: 2.0, drop: ID.COBBLE, tool: 'pickaxe', requiresTool: true, minTier: 1,
+        tiles: {
+            top: TILE.COBBLE_TOP, side: TILE.COBBLE, iconRight: TILE.COBBLE_SIDE_X_POS, bottom: TILE.COBBLE_BOTTOM,
+            directional: {
+                '+Z': TILE.COBBLE, '+X': TILE.COBBLE_SIDE_X_POS, '+Y': TILE.COBBLE_TOP,
+                '-Z': TILE.COBBLE_SIDE_Z_NEG, '-X': TILE.COBBLE_SIDE_X_NEG, '-Y': TILE.COBBLE_BOTTOM,
+            },
+        },
+    },
     [ID.PLANKS]: { name: 'Tábuas',     hardness: 2.0, drop: ID.PLANKS, tool: 'axe',    tiles: allFaces(TILE.PLANKS) },
     [ID.LEAVES]: { name: 'Folhas',     hardness: 0.2, drop: ID.APPLE, dropChance: 0.06, tool: null, render: 'cutout', tiles: { top: TILE.LEAVES_TOP, side: TILE.LEAVES, bottom: TILE.LEAVES_BOTTOM } },
     [ID.CRAFTING_TABLE]: { name: 'Bancada',    hardness: 2.5, drop: ID.CRAFTING_TABLE, tool: 'axe', station: 'crafting',
@@ -522,13 +538,14 @@ ITEMS[ID.DIAMOND_BOOTS] = { name: 'Botas de diamante', maxStack: 1, maxDurabilit
 ITEMS[ID.TORCH].sprite = { kind: 'torch', mat: 'wood' };
 
 // O atlas é uma grade fixa, não uma fileira única: com 16 colunas a largura
-// fica em 512 px e a altura cresce em linhas de 32 px (65 tiles = 5 linhas =
-// 160 px). Assim a textura nunca chega perto do limite garantido de 2048 px em
-// WebGL e novos tiles só ocupam a próxima célula livre.
+// fica em 512 px e a altura cresce em linhas de 32 px (os 158 slots atuais usam
+// 10 linhas = 320 px). Assim a textura nunca chega perto do limite garantido de
+// 2048 px em WebGL e novos tiles só ocupam a próxima célula livre.
 export const ATLAS_COLUMNS = 16;
 const ATLAS_TILE_COUNT = [
     ...Object.values(TILE),
-    ...Object.values(BLOCKS).flatMap(block => Object.values(block.tiles)),
+    ...Object.values(BLOCKS).flatMap(block => Object.values(block.tiles).flatMap(value =>
+        typeof value === 'number' ? [value] : Object.values(value))),
     ...Object.values(ITEMS).map(item => item.iconTile),
 ].reduce((count, tile) => Math.max(count, tile + 1), 0);
 export const ATLAS_ROWS = Math.max(1, Math.ceil(ATLAS_TILE_COUNT / ATLAS_COLUMNS));
