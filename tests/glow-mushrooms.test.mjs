@@ -437,9 +437,12 @@ test('a emissão do terreno separa o canal quente do bioluminescente', async () 
     const tipos = assinatura[1].split(',').map(p => p.trim().split(/\s+/)[0]);
     assert.deepEqual(tipos, ['vec3', 'vec3', 'vec3', 'float']);
 
-    // A chamada do terreno: o canal quente leva o tremor, o estável não.
-    assert.match(fonte, /vec3 caveWarm = voxelWarmLight\(vTorchInfluence \* torchFlicker\);/,
-        'o canal quente perdeu o tremor da chama');
+    // O nível quente leva o tremor e o dither antes da curva não linear; o canal
+    // estável não recebe nenhum dos dois.
+    assert.match(fonte, /float caveLevel = vTorchInfluence \* torchFlicker;/,
+        'o nível quente perdeu o tremor da chama');
+    assert.match(fonte, /vec3 caveWarm = voxelWarmLight\(caveLevel\);/,
+        'o canal quente perdeu a curva do nível modulado');
     assert.match(fonte, /vec3 caveSteady = voxelWarmLight\(vTorchInfluence\);/,
         'o canal estável ganhou o tremor — o cogumelo voltaria a cintilar');
     assert.match(fonte, /vec3 caveTint = voxelTerrainEmission\(caveWarm, caveSteady, vLightHue, caveHue\);/,

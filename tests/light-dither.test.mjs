@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
-import { configureTorchFlicker } from '../world-lighting-effects.js';
+import { configureTorchFlicker, warmLightRGB } from '../world-lighting-effects.js';
 
 function patchedMaterial() {
     const material = new THREE.MeshLambertMaterial();
@@ -32,8 +32,12 @@ test('o degrau de 16 níveis é mascarado por um dither de posição da tela', (
     assert.match(shader, /n - 0\.4995/, 'o dither não é centrado na média do hash');
     // A bioluminescência é estável por definição: o dither não pode chegar nela.
     assert.match(shader, /\* \(1\.0 - caveHue\)/, 'o dither não está restrito ao canal quente');
-    // E modula só a intensidade: a matiz não pode ser reescrita pelo ruído.
-    assert.match(shader, /caveTint \*= 1\.0 \+ voxelLightDither/, 'o dither não é só de intensidade');
+    // O ruído entra no nível normalizado, antes da curva quente; a força da matiz
+    // mantém o canal colorido estável e o clamp não deixa emissivo negativo.
+    assert.match(shader, /caveLevel\s*=\s*clamp\(caveLevel\s*\+\s*voxelLightDither\(gl_FragCoord\.xy\)\s*\*\s*\(1\.0 - caveHue\),\s*0\.0,\s*1\.0\)/,
+        'o dither não é aplicado ao nível antes da curva quente');
+    assert.doesNotMatch(shader, /caveTint\s*\*=\s*1\.0\s*\+\s*voxelLightDither/,
+        'o dither não pode subtrair radiância da superfície');
 });
 
 test('a iluminação não depende da posição do objeto no mundo', () => {
@@ -99,12 +103,30 @@ test('cada módulo com GLSL embutido carrega de verdade (crase não fecha o temp
     }
 });
 
-test('o dither nunca divide por zero (a face sem tocha não pode ficar preta)', () => {
+test('o dither não acende uma face sem tocha nem subtrai luz no nível 1/15', () => {
     const shader = patchedMaterial().fragmentShader;
-    // `voxelWarmLight(0)` é (0,0,0): uma face iluminada só pelo céu tem pico 0.
-    // Dividir o dither por esse pico dava Inf → NaN → face preta. Foi o que o
-    // teste de navegador pegou (baseline/sun/shade pretos, tocha ok).
-    const bloco = shader.slice(shader.indexOf('float cavePeak'), shader.indexOf('float cavePeak') + 300);
-    assert.match(bloco, /cavePeak\s*>\s*0\.0001/, 'falta a guarda de divisão por zero');
-    assert.match(bloco, /if\s*\(cavePeak\s*>\s*0\.0001\)\s*caveTint\s*\*=/, 'a guarda não protege o multiplicador');
+    // A face sem emissão não pode ganhar ruído, embora o hash esteja definido.
+    const bloco = shader.slice(shader.indexOf('float cavePeak'), shader.indexOf('vec3 caveWarm'));
+    assert.match(bloco, /if\s*\(cavePeak\s*>\s*0\.0001\)\s*caveLevel\s*=\s*clamp/,
+        'sem luz de bloco não deve nascer emissão do dither');
+
+    // Antes, a meia-amplitude de dither era dividida pelo pico já transformado:
+    // a menor célula de tocha tinha pico < 0,03125 e multiplicador negativo.
+    const weakestLevel = 1 / 15;
+    const warmPeak = warmLightRGB(weakestLevel).r;
+    const halfStep = 0.03125;
+    assert.ok(warmPeak < halfStep, 'o nível mínimo expõe a razão negativa anterior');
+    const oldMinimum = warmPeak * (1 - halfStep / warmPeak);
+    const oldMaximum = warmPeak * (1 + halfStep / warmPeak);
+    assert.ok(oldMinimum < 0, 'a expressão antiga subtraía radiância do solo');
+
+    // O pico também não pode crescer como se recebesse 2,5 níveis de ruído: a
+    // meia-amplitude é aplicada ao nível antes da curva, que preserva a escala.
+    const levelMaximum = warmLightRGB(weakestLevel + halfStep).r;
+    assert.ok(oldMaximum > levelMaximum * 1.5, 'a expressão antiga também criava quadrados claros exagerados');
+
+    // No caminho novo, o ruído desloca o nível antes da curva e o limite inferior
+    // é zero: todos os canais da emissão permanecem válidos e não negativos.
+    const dithered = warmLightRGB(Math.max(0, weakestLevel - halfStep));
+    assert.ok([dithered.r, dithered.g, dithered.b].every(value => Number.isFinite(value) && value >= 0));
 });
