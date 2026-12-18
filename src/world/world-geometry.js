@@ -53,3 +53,20 @@ export function variantTile(tile, wx, y, wz) {
     if (tile === TILE.LEAVES) return TILE.LEAVES_ALT;
     return tile;
 }
+
+/** Tile da folha STONE 3×2 correspondente à normal visível da face. */
+export function stoneTileForFace(direction) {
+    const x = Number(direction?.[0]) || 0;
+    const y = Number(direction?.[1]) || 0;
+    const z = Number(direction?.[2]) || 0;
+    // Raycast/mesher normals are cardinal, but selecting the dominant component
+    // also makes the helper safe for slightly perturbed normals from tools.
+    if (Math.abs(y) >= Math.abs(x) && Math.abs(y) >= Math.abs(z) && y !== 0) {
+        return y > 0 ? TILE.STONE_TOP : TILE.STONE_BOTTOM;
+    }
+    if (Math.abs(x) >= Math.abs(z) && x !== 0) {
+        return x > 0 ? TILE.STONE_SIDE_X_POS : TILE.STONE_ALT;
+    }
+    if (z !== 0) return z > 0 ? TILE.STONE : TILE.STONE_SIDE_Z_NEG;
+    return TILE.STONE;
+}

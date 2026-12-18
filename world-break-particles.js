@@ -1,6 +1,7 @@
 import { atlasUV, BLOCKS, ID, TILE_PX } from './world-catalog.js';
 import { createTilePixelSource } from './src/textures/block-textures.js';
 import { DEFAULT_BLOCK_FACING, tileForBlockFace } from './world-block-orientation.js';
+import { stoneTileForFace } from './src/world/world-geometry.js';
 import {
     brightestExposedLight, lightLevelOrZero, particleLightInto, sceneAmbientInto,
     PARTICLE_LIGHT_TUNING,
@@ -55,16 +56,21 @@ export function planHitChips({ strikes = 1, toolMatch = false } = {}) {
 const chipPalettes = new Map();
 let chipPixelSource = null;
 
-export function chipPaletteFor(type, faceKind = 'side') {
-    const key = `${type}|${faceKind}`;
-    const cached = chipPalettes.get(key);
-    if (cached) return cached;
+export function chipPaletteFor(type, faceKind = 'side', faceDirection = null) {
     const block = BLOCKS[type];
     const tiles = block?.tiles;
+    const direction = faceDirection ?? (faceKind === 'top' ? [0, 1, 0]
+        : faceKind === 'bottom' ? [0, -1, 0] : [1, 0, 0]);
+    const tile = tiles
+        ? type === ID.STONE
+            ? stoneTileForFace(direction)
+            : tileForBlockFace(tiles, faceKind, direction, DEFAULT_BLOCK_FACING)
+        : null;
+    const key = `${type}|${faceKind}|${tile ?? 'none'}`;
+    const cached = chipPalettes.get(key);
+    if (cached) return cached;
     let palette = null;
     if (tiles) {
-        const direction = faceKind === 'top' ? [0, 1, 0] : faceKind === 'bottom' ? [0, -1, 0] : [1, 0, 0];
-        const tile = tileForBlockFace(tiles, faceKind, direction, DEFAULT_BLOCK_FACING);
         chipPixelSource ??= createTilePixelSource();
         const seen = new Set();
         palette = [];
@@ -434,10 +440,10 @@ export function createBreakParticleSystem({
         let total = plan.count + (Math.random() < 0.5 ? 1 : 0);
         total = Math.max(0, Math.min(total, tuning.countMax, maxParticles - particles.length));
         if (total === 0) return 0;
-        const faceKind = ny > 0.5 ? 'top' : ny < -0.5 ? 'bottom' : 'side';
-        const palette = chipPaletteFor(type, faceKind);
         const faceLength = Math.max(1e-6, Math.hypot(nx, ny, nz));
         const fx = nx / faceLength, fy = ny / faceLength, fz = nz / faceLength;
+        const faceKind = fy > 0.5 ? 'top' : fy < -0.5 ? 'bottom' : 'side';
+        const palette = chipPaletteFor(type, faceKind, [fx, fy, fz]);
         // `sampled`: o jogo injetou `readLight`, então a luz é lida no ponto de
         // nascimento e refeita a cada quadro. Sem ele, vale a luz que o chamador
         // informou (testes e ferramentas de inspeção), pintada só no nascimento.

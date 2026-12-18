@@ -4,6 +4,7 @@
 // `?v=<hash deste arquivo>`: trocar o PNG muda a URL, e nem o cache HTTP
 // nem o service worker conseguem devolver a arte antiga.
 export const ASSET_VERSIONS = {
+    'assets/stone-atlas-v1.png': '8060d4ef8b',
     'assets/tall-grass-medium-v2.png': '545b32e5e8',
     'assets/tall-grass-short-v2.png': '3e91d73175',
     'assets/tall-grass-tall-v2.png': 'd01dc06a4a',

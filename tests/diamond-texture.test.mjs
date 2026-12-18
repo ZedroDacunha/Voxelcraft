@@ -120,9 +120,9 @@ test('o relevo acende em cima/esquerda e escurece embaixo/direita', () => {
 test('o diamante é ciano-gelo: azul no topo e bem colorido', () => {
     const media = mediaDoVeio(TILE.DIAMOND_ORE, MASCARA);
     assert.ok(media[2] > media[1] && media[1] > media[0], `diamante fora do ciano? ${media.map(v => v.toFixed(0)).join('/')}`);
-    // A pedra atrás é cinza (R ≈ G ≈ B). O diamante é azul de verdade.
+    // A pedra atrás é neutra-fria; o diamante é azul de verdade.
     const pedra = stonePixel(0, 0, 0);
-    assert.ok(saturacao(pedra) < 10, 'a pedra é cinza');
+    assert.ok(saturacao(pedra) <= 24, 'a pedra mantém a paleta mineral neutra-fria');
     assert.ok(saturacao(media) > 90, `o veio é ciano forte (${saturacao(media).toFixed(0)})`);
     assert.ok(media[2] - media[0] > 80, `pouco azul: B−R = ${(media[2] - media[0]).toFixed(0)}`);
 });

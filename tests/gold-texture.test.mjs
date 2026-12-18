@@ -118,10 +118,10 @@ test('o relevo acende em cima/esquerda e escurece embaixo/direita', () => {
 test('o ouro é amarelo: mais vermelho que azul e bem claro', () => {
     const media = mediaDoVeio(TILE.GOLD_ORE, MASCARA);
     assert.ok(media[0] > media[1] && media[1] > media[2], `ouro fora do amarelo? ${media.map(v => v.toFixed(0)).join('/')}`);
-    // A pedra atrás é cinza (R ≈ G ≈ B). O ouro é quente e claro.
+    // A pedra atrás é neutra-fria. O ouro é quente e claro.
     const pedra = stonePixel(0, 0, 0);
     const saturacao = c => Math.max(...c) - Math.min(...c);
-    assert.ok(saturacao(pedra) < 10, 'a pedra é cinza');
+    assert.ok(saturacao(pedra) <= 24, 'a pedra mantém a paleta mineral neutra-fria');
     assert.ok(saturacao(media) > 90, `o veio é amarelo forte (${saturacao(media).toFixed(0)})`);
     assert.ok(media[1] > 150, `o verde tem de subir para virar amarelo (G = ${media[1].toFixed(0)})`);
     assert.ok(brilho(media) > 120, `o ouro é claro (${brilho(media).toFixed(0)})`);

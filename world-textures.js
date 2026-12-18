@@ -3,7 +3,11 @@ import { woolPixel } from './src/textures/wool-textures.js';
 import { soilPixel, grassTopPixel, grassSidePixel } from './world-ground-textures.js';
 import { trunkBarkPixel, trunkEndPixel } from './world-trunk-textures.js';
 import { leafPixel, leafTopPixel, leafBottomPixel } from './world-leaf-textures.js';
-import { stonePixel as stoneSidePixel, stoneTopPixel, stoneBottomPixel } from './world-stone-textures.js';
+import {
+    STONE_ATLAS_FACE_CELLS, loadStoneAtlasImage,
+    stonePixel as stoneSidePixel, stoneTopPixel, stoneBottomPixel,
+    stoneSideXPixel, stoneSideNegativeZPixel,
+} from './world-stone-textures.js';
 import { hash2, mulberry32 } from './world-math.js';
 import { copperArmorSprite } from './world-copper-armor-icons.js';
 import { ironArmorSprite } from './world-iron-armor-icons.js';
@@ -52,14 +56,14 @@ export const GLOW_MUSHROOM_CAP_TOP = Object.freeze({
 // vestígios que a água deixa (GUIA-DE-ARTE.md §12 e §13.2):
 //
 // - caneluras verticais na raiz, onde o cone se ancora na rocha;
-// - faixas horizontais de calcita/sedimento, ±10 % de tom (o projeto pede de
+// - faixas horizontais de calcita/sedimento, ±9 % de tom (o projeto pede de
 //   ±8 % a ±12 %): deposição em camadas, nunca banding de gradiente;
 // - um leve escurecimento úmido na ponta de gotejamento — escurece, nunca
 //   clareia, porque brilho branco estourado é proibido.
 //
 // As células vivem em `SPELEOTHEM_TEXTURE` (128 × 64, power-of-two), fora do
 // atlas do mundo: um bake só, nenhum canvas por instância.
-const SPELEOTHEM_BANDA = 0.10;
+const SPELEOTHEM_BANDA = 0.09;
 const SPELEOTHEM_UMIDO = 0.17;
 // Caneluras da raiz: quatro vales largos por célula. A amplitude precisa vencer o
 // estrato da própria pedra (que já varia ~±9 níveis a cada 4 px), senão o olho não
@@ -1235,6 +1239,10 @@ export function createTilePixelSource() {
                 return stoneTopPixel(x, y);
             case TILE.STONE_BOTTOM:
                 return stoneBottomPixel(x, y);
+            case TILE.STONE_SIDE_X_POS:
+                return stoneSideXPixel(x, y);
+            case TILE.STONE_SIDE_Z_NEG:
+                return stoneSideNegativeZPixel(x, y);
             case TILE.COBBLE: {
                 return cobblePixel(x, y, alt);
             }
@@ -2010,6 +2018,22 @@ export function createTextureTools(THREE) {
         tex.generateMipmaps = false;
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+        // The deterministic pixel source above is the synchronous Node/headless
+        // fallback. In browsers the versioned PNG is the canonical six-face
+        // sheet; copy its six 32×32 cells into the same atlas slots once loaded.
+        // The pixels are deliberately byte-identical to the fallback, so icons,
+        // mineral underlays and particles remain visually coherent before/after.
+        void loadStoneAtlasImage().then(image => {
+            if (!image || typeof canvas.getContext !== 'function') return;
+            const atlasContext = canvas.getContext('2d');
+            if (!atlasContext) return;
+            for (const cell of STONE_ATLAS_FACE_CELLS) {
+                const rect = atlasTileRect(cell.tile);
+                atlasContext.drawImage(image, cell.x, cell.y, TILE_PX, TILE_PX,
+                    rect.x, rect.y, TILE_PX, TILE_PX);
+            }
+            tex.needsUpdate = true;
+        }).catch(() => {});
         return tex;
     }
     

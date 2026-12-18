@@ -6,7 +6,7 @@ import { CHUNK_SIZE, WORLD_HEIGHT } from '../../world-save-settings.js';
 import { FACES,faceNaBordaDaCelula } from '../../world-faces.js';
 import { DEFAULT_BLOCK_FACING,isFrontFace,tileForBlockFace } from '../../world-block-orientation.js';
 import { bedShapes,bedPart,bedColor } from '../../world-bed.js';
-import { NO_SHAPES,doorPartShape,variantTile } from './world-geometry.js';
+import { NO_SHAPES,doorPartShape,stoneTileForFace,variantTile } from './world-geometry.js';
 import { averageCornerLight, voxelOcclusionWeight, readPackedRgbLight, createRgbLightBuffer } from './world-lighting.js';
 import { createWaterSystemClass } from '../../world-water.js';
 import { acquireMeshScratch,storeMeshScratch,exactMeshBuffer } from '../../world-mesh-buffers.js';
@@ -371,7 +371,9 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
                     const leafLayerFace = renderMode === 'cutout' && BLOCKS[neighborType]?.render === 'cutout' && isLayeredLeafFace(f.dir);
                     if (solid(neighborType, t, f.dir, shape)) continue;
                     const frontFace = tiles.front !== undefined && isFrontFace(f.dir, facing);
-                    let faceTile = tileForBlockFace(tiles, f.kind, f.dir, facing);
+                    let faceTile = t === ID.STONE
+                        ? stoneTileForFace(f.dir)
+                        : tileForBlockFace(tiles, f.kind, f.dir, facing);
                     const blockState = snapshot.states[lx + lz * CS + y * CS2];
                     const furnaceFlameFace = frontFace && t === ID.FURNACE && (blockState & 4) !== 0;
                     if (frontFace && t === ID.FURNACE) {
@@ -387,7 +389,8 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
                     if (frontFace && t === ID.CHEST && (blockState & 8) !== 0) {
                         faceTile = TILE.CHEST_FRONT_OPEN;
                     }
-                    const tile = shape ? shape.tiles[f.kind] : variantTile(faceTile, wx, y, wz);
+                    const tile = shape ? shape.tiles[f.kind]
+                        : t === ID.STONE ? faceTile : variantTile(faceTile, wx, y, wz);
                     // Peça de forma própria pode declarar uma face como
                     // enterrada (`null`): ela existe dentro de outra caixa do
                     // mesmo modelo e nunca é vista.

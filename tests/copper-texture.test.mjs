@@ -112,10 +112,10 @@ test('o cobre é laranja: quente e bem diferente do cinza da pedra', () => {
     const media = [r / total, g / total, b / total];
     assert.ok(media[0] > media[1] && media[1] > media[2], `cobre esverdeado? ${media.map(v => v.toFixed(0)).join('/')}`);
     assert.ok(media[0] - media[2] > 60, `pouco laranja: R−B = ${(media[0] - media[2]).toFixed(0)}`);
-    // A pedra atrás é cinza (R ≈ G ≈ B) e não se confunde com o veio.
+    // A pedra tem neutros frios discretos; o cobre se destaca pela cromaticidade.
     const pedra = stonePixel(0, 0, 0);
-    assert.ok(Math.abs(pedra[0] - pedra[2]) < 6, 'a pedra é cinza');
-    assert.ok(Math.abs(brilho(media) - brilho(pedra)) > 10, 'o veio tem de destoar da pedra');
+    assert.ok(Math.abs(pedra[0] - pedra[2]) <= 24, 'a pedra mantém a paleta mineral neutra-fria');
+    assert.ok(Math.hypot(...media.map((channel, i) => channel - pedra[i])) > 40, 'o veio tem de destoar da pedra');
 });
 
 test('o cobre não repete o carvão: máscara e cor diferentes', () => {

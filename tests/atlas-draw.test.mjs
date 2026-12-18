@@ -4,10 +4,12 @@ import assert from 'node:assert/strict';
 import {
     ATLAS_COLUMNS, ATLAS_ROWS, TILE_PX, TILE, ITEMS, atlasTileRect,
 } from '../world-catalog.js';
+import { STONE_ATLAS_FACE_CELLS } from '../world-stone-textures.js';
 
 // O atlas é desenhado em um canvas; aqui trocamos o canvas por um gravador de
 // fillRect para conferir, sem navegador, que cada tile cai na célula certa.
 const draws = [];
+const imageDraws = [];
 const canvases = [];
 
 function createFakeContext() {
@@ -15,7 +17,7 @@ function createFakeContext() {
         imageSmoothingEnabled: true,
         fillStyle: '#000',
         fillRect(x, y, w, h) { draws.push({ x, y, w, h, fill: this.fillStyle }); },
-        drawImage() {},
+        drawImage(...args) { imageDraws.push(args); },
         getImageData() { return { data: new Uint8ClampedArray(4) }; },
     };
 }
@@ -29,6 +31,15 @@ globalThis.document = {
     },
 };
 
+globalThis.Image = class FakeStoneImage {
+    naturalWidth = 96;
+    naturalHeight = 64;
+    set src(value) {
+        this.url = value;
+        queueMicrotask(() => this.onload?.());
+    }
+};
+
 const THREE = {
     CanvasTexture: class { constructor(image) { this.image = image; } },
     NearestFilter: 1006,
@@ -39,9 +50,10 @@ const THREE = {
 const { createTextureTools } = await import('../world-textures.js');
 const tools = createTextureTools(THREE);
 
-test('createAtlasTexture usa a grade e não desenha fora do canvas', () => {
+test('createAtlasTexture usa a grade e não desenha fora do canvas', async () => {
     const texture = tools.createAtlasTexture();
     const canvas = texture.image;
+    await new Promise(resolve => setImmediate(resolve));
 
     assert.equal(canvas.width, ATLAS_COLUMNS * TILE_PX);
     assert.equal(canvas.height, ATLAS_ROWS * TILE_PX);
@@ -50,6 +62,12 @@ test('createAtlasTexture usa a grade e não desenha fora do canvas', () => {
         assert.ok(d.x >= 0 && d.x + d.w <= canvas.width, `pixel desenhado fora da largura: ${JSON.stringify(d)}`);
         assert.ok(d.y >= 0 && d.y + d.h <= canvas.height, `pixel desenhado fora da altura: ${JSON.stringify(d)}`);
     }
+    assert.equal(imageDraws.length, STONE_ATLAS_FACE_CELLS.length, 'o PNG assa exatamente seis células');
+    assert.deepEqual(imageDraws.map(args => args.slice(1)), STONE_ATLAS_FACE_CELLS.map(cell => {
+        const rect = atlasTileRect(cell.tile);
+        return [cell.x, cell.y, TILE_PX, TILE_PX, rect.x, rect.y, TILE_PX, TILE_PX];
+    }));
+    assert.equal(texture.needsUpdate, true, 'a textura Three recebe a atualização da imagem');
 });
 
 test('todo tile e todo ícone caem dentro da própria célula', () => {

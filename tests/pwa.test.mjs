@@ -97,16 +97,19 @@ test('o worker monta a lista do que guardar a partir do index.html', () => {
     assert.match(worker, /catch \(error\) \{\n\s+\/\/ Sem a página/, 'página ilegível não derruba a instalação');
 });
 
-test('as imagens que o jogo carrega estão na lista do worker (e batem com o módulo do capim)', () => {
+test('as imagens do jogo (capim e folha STONE) estão na lista offline do worker', () => {
     const start = worker.indexOf('const IMAGES = [');
     const end = worker.indexOf('];', start);
     assert.ok(start > 0 && end > start, 'service worker declara IMAGES');
     const listed = [...worker.slice(start, end).matchAll(/'([^']+)'/g)].map(match => match[1]);
+    const listedSet = new Set(listed);
     const grass = read('world-tall-grass.js');
-    const inGame = [...grass.matchAll(/'(?:\.\/)?(assets\/[^']+\.png)'/g)].map(match => `./${match[1]}`);
-    assert.ok(inGame.length >= 3, 'o jogo carrega as texturas de capim');
-    assert.deepEqual([...new Set(inGame)].sort(), [...listed].sort(),
-        'as duas listas precisam ser idênticas (teste existe para elas não divergirem em silêncio)');
+    const inGameGrass = [...grass.matchAll(/'(?:\.\/)?(assets\/[^']+\.png)'/g)].map(match => `./${match[1]}`);
+    assert.ok(inGameGrass.length >= 3, 'o jogo carrega as texturas de capim');
+    for (const url of new Set(inGameGrass)) assert.ok(listedSet.has(url), `${url} do capim entra no cache offline`);
+    const stone = read('world-stone-textures.js');
+    assert.match(stone, /STONE_ATLAS_ASSET\s*=\s*['"]\.\/assets\/stone-atlas-v1\.png['"]/);
+    assert.ok(listedSet.has('./assets/stone-atlas-v1.png'), 'a folha STONE entra no cache offline');
     for (const url of listed) assert.ok(exists(url.replace(/^\.\//, '')), `${url} existe no repositório`);
 });
 

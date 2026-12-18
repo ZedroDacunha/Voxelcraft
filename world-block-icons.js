@@ -74,7 +74,9 @@ function amostrarCaixa(tile, u, v, du, dv, pixel) {
  * textura ele está (as coordenadas `a`, `b` e `c` do cubo unitário).
  *
  * `tiles` precisa de `top` e `side`; `front` substitui a lateral direita quando
- * existe (forno, baú). `pixel(tile, x, y)` devolve `[r, g, b, a]`.
+ * existe (forno, baú), e `iconLeft`/`iconRight` podem fixar uma lateral própria
+ * para a vista de quina sem mudar o roteamento das faces no mundo. `pixel(tile,
+ * x, y)` devolve `[r, g, b, a]`.
  */
 export function createBlockIconPixels(tiles, pixel) {
     const N = BLOCK_ICON_PX;
@@ -84,7 +86,8 @@ export function createBlockIconPixels(tiles, pixel) {
     const cx = (N - 1) / 2;         // centro horizontal (entre os dois pixels do meio)
     const topo = 0;                 // onde o losango começa, no eixo y
 
-    const direita = tiles.front ?? tiles.side;
+    const esquerda = tiles.iconLeft ?? tiles.side;
+    const direita = tiles.iconRight ?? tiles.front ?? tiles.side;
     const px = Array.from({ length: N }, () => Array(N).fill(null));
 
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -105,7 +108,7 @@ export function createBlockIconPixels(tiles, pixel) {
         if (aEsq >= 0 && aEsq <= 1) {
             const c = 1 - (telaY - topo - (aEsq + 1) * hh) / lado;
             if (c >= 0 && c <= 1) {
-                const cor = amostrarCaixa(tiles.side, aEsq, 1 - c, 1 / hw, 1 / lado, pixel);
+                const cor = amostrarCaixa(esquerda, aEsq, 1 - c, 1 / hw, 1 / lado, pixel);
                 if (cor) px[y][x] = escurecer(cor, LUZ.esquerda);
                 continue;
             }

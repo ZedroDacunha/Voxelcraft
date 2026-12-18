@@ -25,7 +25,7 @@
 // versões antigas do cache.
 
 const CACHE_PREFIX = 'voxel-sandbox';
-const CACHE_VERSION = 'v81';
+const CACHE_VERSION = 'v82';
 const CACHE_NAME = `${CACHE_PREFIX}-${CACHE_VERSION}`;
 const OFFLINE_DOCUMENT = './index.html';
 const TOOLS_PATH = new URL('./tools/', self.location).pathname;
@@ -119,6 +119,7 @@ const MINIMUM_SHELL = [
     './world-ore-generation.js',
     './tools/cavernas-preview.html',
     './tools/estalactites-preview.html',
+    './tools/pedra-textura-preview.html',
     './tools/rachaduras-preview.html',
     './world-terrain.js',
     './world-save-codec.js',
@@ -141,12 +142,13 @@ const MINIMUM_SHELL = [
 
 // Imagens que o jogo carrega já dentro do mundo (não aparecem no index.html).
 // Ficam guardadas na URL sem versão, como rede de segurança: se a versão do
-// arquivo mudar e o jogador estiver sem rede, ainda desenha o capim de ontem.
-// Um teste confere que a lista bate com os PNGs de `world-tall-grass.js`.
+// arquivo mudar e o jogador estiver sem rede, ainda desenha a textura anterior.
+// O teste confere todos os PNGs do capim e a folha STONE nesta lista.
 const IMAGES = [
     './assets/tall-grass-short-v2.png',
     './assets/tall-grass-medium-v2.png',
     './assets/tall-grass-tall-v2.png',
+    './assets/stone-atlas-v1.png',
 ];
 
 self.addEventListener('install', (event) => {

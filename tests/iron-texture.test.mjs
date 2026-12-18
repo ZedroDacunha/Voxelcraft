@@ -117,11 +117,11 @@ test('o ferro é pêssego: claro, quente e diferente do cinza da pedra', () => {
     const media = mediaDoVeio(TILE.IRON_ORE, MASCARA);
     assert.ok(media[0] > media[1] && media[1] > media[2], `ferro esverdeado? ${media.map(v => v.toFixed(0)).join('/')}`);
     assert.ok(media[0] - media[2] > 40, `pouco quente: R−B = ${(media[0] - media[2]).toFixed(0)}`);
-    // A pedra atrás é cinza (R ≈ G ≈ B). O ferro tem brilho parecido com o dela —
+    // A pedra atrás é neutra-fria. O ferro tem brilho parecido com o dela —
     // quem separa os dois é a cor, não a claridade.
     const pedra = stonePixel(0, 0, 0);
     const saturacao = c => Math.max(...c) - Math.min(...c);
-    assert.ok(saturacao(pedra) < 10, 'a pedra é cinza');
+    assert.ok(saturacao(pedra) <= 24, 'a pedra mantém a paleta mineral neutra-fria');
     assert.ok(saturacao(media) > 40, `o veio é colorido (${saturacao(media).toFixed(0)})`);
 });
 
