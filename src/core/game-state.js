@@ -29,6 +29,7 @@ import { bedRespawnPoint } from '../../world-sleep.js';
 import { openDatabase as dbOpen, storeRequest as dbRun } from '../../world-storage.js';
 import { createSwordModel } from '../../world-sword-model.js';
 import { createTallGrassGeometry } from '../../world-tall-grass.js';
+import { createDesertFeatureGeometry } from '../world/world-desert-render.js';
 import { canHarvest } from '../../world-tool-rules.js';
 import { findFreeTouchRect, overlappingTouchPieces } from '../../world-touch-collision.js';
 import { isTouchDevice } from '../../world-touch-controls.js';
@@ -332,9 +333,11 @@ function getItemGeometry(itemId) {
     const block = item.block != null ? BLOCKS[item.block] : null;
     const geo = itemRenderMode(item) === 'sprite'
         ? buildSpriteGeo(spritePixels(item.sprite.kind, item.sprite.mat), ITEM_SIZE * 1.6 / 16, ITEM_SIZE * 0.25)
-        : block?.render === 'instanced'
-            ? createTallGrassGeometry({ THREE }).scale(0.4, 0.4, 0.4)
-            : buildCubeGeo(block.tiles, ITEM_SIZE);
+        : block?.desertFeature
+            ? createDesertFeatureGeometry({ THREE, feature: block.desertFeature, height: 3 }).scale(0.4, 0.4, 0.4)
+            : block?.render === 'instanced'
+                ? createTallGrassGeometry({ THREE }).scale(0.4, 0.4, 0.4)
+                : buildCubeGeo(block.tiles, ITEM_SIZE);
     itemGeometryCache[itemId] = geo;
     return geo;
 }
@@ -363,9 +366,10 @@ function spawnItemEntity(id, count, pos, vel, delay = 0.5, damage = 0, opts = {}
     } else {
         const block = ITEMS[id].block != null ? BLOCKS[ITEMS[id].block] : null;
         const mat = itemRenderMode(ITEMS[id]) === 'sprite' ? spriteMaterial :
-            (block?.render === 'instanced' ? tallGrassMaterial :
-                (block?.render === 'cutout' ? world.itemCutoutMaterial :
-                    (block?.render === 'liquid' ? world.water.material : world.material)));
+            (block?.desertFeature ? (world.desertFeatureAssets?.materials?.vegetation ?? world.material) :
+                (block?.render === 'instanced' ? tallGrassMaterial :
+                    (block?.render === 'cutout' ? world.itemCutoutMaterial :
+                        (block?.render === 'liquid' ? world.water.material : world.material))));
         mesh = new THREE.Mesh(getItemGeometry(id), mat);
     }
     mesh.position.copy(pos);
@@ -548,13 +552,16 @@ function refreshHeldItem() {
         const key = 'blk' + id;
         const block = BLOCKS[item.block];
         if (!heldGeoCache[key]) {
-            heldGeoCache[key] = block?.render === 'instanced'
-                ? createTallGrassGeometry({ THREE }).scale(0.4, 0.4, 0.4)
-                : buildCubeGeo(block.tiles, 0.3);
+            heldGeoCache[key] = block?.desertFeature
+                ? createDesertFeatureGeometry({ THREE, feature: block.desertFeature, height: 3 }).scale(0.4, 0.4, 0.4)
+                : block?.render === 'instanced'
+                    ? createTallGrassGeometry({ THREE }).scale(0.4, 0.4, 0.4)
+                    : buildCubeGeo(block.tiles, 0.3);
         }
-        const mat = block?.render === 'instanced' ? tallGrassMaterial :
-            (block?.render === 'cutout' ? world.itemCutoutMaterial :
-                (block?.render === 'liquid' ? world.water.material : world.material));
+        const mat = block?.desertFeature ? (world.desertFeatureAssets?.materials?.vegetation ?? world.material) :
+            (block?.render === 'instanced' ? tallGrassMaterial :
+                (block?.render === 'cutout' ? world.itemCutoutMaterial :
+                    (block?.render === 'liquid' ? world.water.material : world.material)));
         heldMesh = new THREE.Mesh(heldGeoCache[key], mat);
         heldMesh.position.set(...HELD_BLOCK_POS);
         heldAnchor.rotation.set(...HELD_BLOCK_ROT);

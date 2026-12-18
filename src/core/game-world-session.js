@@ -32,6 +32,8 @@ import { collidesInWorld, movePlayerAxis, unstickInWorld } from '../player/playe
 import { createSwimState } from '../player/player-swim-animation.js';
 import { BLOCKS, CAVE_MUSHROOM_LIGHT, ID, isGravityBlock } from '../world/world-catalog.js';
 import { attachSpeleothemDaylight, createCaveFeatureAssets, updateSpeleothemLighting } from '../world/world-cave-features-render.js';
+import { createDesertFeatureAssets, createDesertFeatureGeometry } from '../world/world-desert-render.js';
+import { advanceCactusContact, isDesertFeatureBlock, supportsCactus } from '../world/world-desert.js';
 import { glowMushroomPlacement, glowMushroomVariantOfBlock, isCaveFeatureBlock, isGlowMushroom, supportsGlowMushroom } from '../world/world-cave-features.js';
 import { averageSpeleothemLight, isSpeleothemExtension, packInstanceLight, speleothemBatchKey, speleothemCellWeights, speleothemGrowthDirection, speleothemPartnerCell, speleothemRollFromRun, speleothemRunBounds } from '../world/world-cave-speleothems.js';
 import { ACTIVE_FURNACE_LIGHT, BLOCK_LIGHT_GAIN, BLOCK_LIGHT_MAX, CROUCH_SPEED, EYE_CROUCH, EYE_STAND, FRAME_BUDGET_MS, GRAVITY, H_CROUCH, H_STAND, JUMP_SPEED, PLAYER_RADIUS, SPRINT_MIN_HUNGER, SPRINT_SPEED, WALK_SPEED } from '../world/world-constants.js';
@@ -73,6 +75,9 @@ class Chunk {
         // de cada reconstrução de luz.
         this.blockLightRgb = new Uint16Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
         this.maxY = 0;
+        this.tallGrassCount = 0;
+        this.caveFeatureCount = 0;
+        this.desertFeatureCount = 0;
         this.revision = 0;
         this.meshVersion = 0;
         this.meshPriority = 0;
@@ -159,6 +164,7 @@ class World {
         this.caveFeatureAssets = createCaveFeatureAssets(THREE, atlas, {
             mushroomLight: CAVE_MUSHROOM_LIGHT,
         });
+        this.desertFeatureAssets = createDesertFeatureAssets(THREE, atlas);
         // As variações de comprimento/cor são sortidas da seed das cavernas: é a
         // mesma que o gerador usou para reservar o vão livre, então o que se vê
         // tem exatamente a altura que foi descontada do pé-direito.
@@ -726,7 +732,9 @@ class World {
             // Decoração de caverna: o contador deixa `refreshChunkDecorations`
             // pular a varredura inteira quando o chunk não tem nenhuma.
             if (isCaveFeatureBlock(type, ID)) chunk.caveFeatureCount = (chunk.caveFeatureCount ?? 0) + 1;
-            else if (isCaveFeatureBlock(oldType, ID)) chunk.caveFeatureCount = (chunk.caveFeatureCount ?? 0) - 1;
+            if (isCaveFeatureBlock(oldType, ID)) chunk.caveFeatureCount = (chunk.caveFeatureCount ?? 0) - 1;
+            if (isDesertFeatureBlock(type, ID)) chunk.desertFeatureCount = (chunk.desertFeatureCount ?? 0) + 1;
+            if (isDesertFeatureBlock(oldType, ID)) chunk.desertFeatureCount = (chunk.desertFeatureCount ?? 0) - 1;
         }
         // Blocos com frente **e** a cama guardam a direção: a cama não tem face
         // frontal, mas gira inteira — sem isto as duas metades voltavam para o
@@ -906,10 +914,12 @@ class World {
         // contadores existem para a varredura de instâncias ser pulada à toa.
         chunk.tallGrassCount = 0;
         chunk.caveFeatureCount = 0;
+        chunk.desertFeatureCount = 0;
         for (let i = 0; i < chunk.data.length; i++) {
             const counted = chunk.data[i];
             if (counted === ID.TALL_GRASS) chunk.tallGrassCount++;
             else if (isCaveFeatureBlock(counted, ID)) chunk.caveFeatureCount++;
+            if (isDesertFeatureBlock(counted, ID)) chunk.desertFeatureCount++;
         }
         this.blockedDirtySize = -1;
         this.chunks.set(key, chunk);
@@ -1009,7 +1019,8 @@ class World {
         const key = chunkKey(chunk.cx, chunk.cz);
         const previous = this.decorationsByChunk.get(key);
         const caveFeatures = chunk.caveFeatureCount ?? 0;
-        if (chunk.tallGrassCount === 0 && caveFeatures === 0 && !previous?.length) return;
+        const desertFeatures = chunk.desertFeatureCount ?? 0;
+        if (chunk.tallGrassCount === 0 && caveFeatures === 0 && desertFeatures === 0 && !previous?.length) return;
         for (const { type, id } of previous ?? []) {
             this.decorations.removeInstance(type, id);
         }
@@ -1017,11 +1028,70 @@ class World {
         const instanceIds = [];
         const batchX = floorDiv(chunk.cx, 4), batchZ = floorDiv(chunk.cz, 4);
         const ox = chunk.cx * CHUNK_SIZE, oz = chunk.cz * CHUNK_SIZE;
-        const scanTop = chunk.tallGrassCount === 0 && caveFeatures === 0 ? -1 : chunk.maxY;
+        const scanTop = chunk.tallGrassCount === 0 && caveFeatures === 0 && desertFeatures === 0 ? -1 : chunk.maxY;
         for (let y = 0; y <= scanTop; y++) {
             for (let lz = 0; lz < CHUNK_SIZE; lz++) {
                 for (let lx = 0; lx < CHUNK_SIZE; lx++) {
                     const cellType = chunk.data[idx(lx, y, lz)];
+                    const wx = ox + lx, wz = oz + lz;
+                    if (cellType === ID.CACTUS) {
+                        const support = y > 0 ? chunk.data[idx(lx, y - 1, lz)] : 0;
+                        if (!supportsCactus(support, ID)) {
+                            this.setBlock(wx, y, wz, 0);
+                            continue;
+                        }
+                        // Uma coluna inteira vira uma malha só; as células de cima
+                        // continuam no save/colisão, mas não duplicam o modelo.
+                        if (support !== ID.CACTUS) {
+                            let height = 1;
+                            while (y + height < WORLD_HEIGHT
+                                && chunk.data[idx(lx, y + height, lz)] === ID.CACTUS) height++;
+                            const geometryHeight = Math.min(32, height);
+                            const geometry = this.desertFeatureAssets.geometries.cactus.get(geometryHeight)
+                                ?? createDesertFeatureGeometry({ THREE, feature: 'cactus', height: geometryHeight });
+                            const batch = `desert-cactus-${height}@${batchX},${batchZ}`;
+                            if (!this.decorations.hasType(batch)) {
+                                this.decorations.registerType(batch, geometry,
+                                    this.desertFeatureAssets.materials.vegetation, { maxCapacity: 256 });
+                            }
+                            const lightCells = [];
+                            let sky = 0, block = 0;
+                            for (let dy = 0; dy < height; dy++) {
+                                const cell = idx(lx, y + dy, lz);
+                                lightCells.push(cell);
+                                sky = Math.max(sky, chunk.skyLight?.[cell] ?? 0);
+                                block = Math.max(block, chunk.blockLight?.[cell] ?? 0);
+                            }
+                            const light = packInstanceLight(sky, block, this.decorationLightScratch ??= [0, 0, 1]);
+                            const rotation = hash2(wx, wz, this.seed + 27221) * Math.PI * 2;
+                            const scale = height > geometryHeight ? [1, height / geometryHeight, 1] : 1;
+                            const id = this.decorations.addInstance(batch, [wx + 0.5, y, wz + 0.5],
+                                [0, rotation, 0], scale, light);
+                            instanceIds.push({ type: batch, id, lightCells });
+                        }
+                        continue;
+                    }
+                    if (cellType === ID.DRY_BUSH) {
+                        const support = y > 0 ? chunk.data[idx(lx, y - 1, lz)] : 0;
+                        if (support !== ID.SAND && support !== ID.SANDSTONE) {
+                            this.setBlock(wx, y, wz, 0);
+                            continue;
+                        }
+                        const batch = `desert-dry-bush@${batchX},${batchZ}`;
+                        if (!this.decorations.hasType(batch)) {
+                            this.decorations.registerType(batch, this.desertFeatureAssets.geometries.dryBush,
+                                this.desertFeatureAssets.materials.vegetation, { maxCapacity: 256 });
+                        }
+                        const cell = idx(lx, y, lz);
+                        const rotation = hash2(wz, wx, this.seed + 27223) * Math.PI * 2;
+                        const scale = 0.78 + hash2(wx, wz, this.seed + 27227) * 0.32;
+                        const light = packInstanceLight(chunk.skyLight?.[cell] ?? 0,
+                            chunk.blockLight?.[cell] ?? 0, this.decorationLightScratch ??= [0, 0, 1]);
+                        const id = this.decorations.addInstance(batch, [wx + 0.5, y, wz + 0.5],
+                            [0, rotation, 0], scale, light);
+                        instanceIds.push({ type: batch, id, lightCells: [cell] });
+                        continue;
+                    }
                     // Estalactite, estalagmite e cogumelo vão para o lote
                     // instanciado; o capim mantém o caminho dele logo abaixo.
                     if (isCaveFeatureBlock(cellType, ID)) {
@@ -1040,7 +1110,6 @@ class World {
                         continue;
                     }
                     if (cellType !== ID.TALL_GRASS) continue;
-                    const wx = ox + lx, wz = oz + lz;
                     let supportY = y - 1;
                     const hasSolidSupport = level => {
                         const type = level >= 0 ? chunk.data[idx(lx, level, lz)] : 0;
@@ -1493,6 +1562,8 @@ function moveAxis(axis, amount, keepOnGround = false) {
     return movePlayerAxis(world, player.pos, axis, amount, player.height, PLAYER_RADIUS, moveAxisOptions);
 }
 
+const cactusContactState = { remaining: 0, separation: 0, touching: false };
+
 function updatePhysics(dt) {
     const p = player.pos;
 
@@ -1623,6 +1694,11 @@ function updatePhysics(dt) {
         }
         player.vel.y = 0;
     }
+
+    const cactusDamage = advanceCactusContact(cactusContactState, world, p, player.height, dt, {
+        cactusId: ID.CACTUS, radius: PLAYER_RADIUS,
+    });
+    if (cactusDamage) takeDamage(cactusDamage, 'cactus');
 
     // Com o apoio do quadro já resolvido, a janela do pulo tardio é recarregada
     // (no chão), fechada (pulou / nadando) ou escorrida (no ar).

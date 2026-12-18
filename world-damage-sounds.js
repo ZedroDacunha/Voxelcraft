@@ -16,9 +16,10 @@ export function hurtGain(damage = 1) {
 }
 
 // Som do dano, ou null quando não há dano a anunciar.
-export function damageSoundFor({ damage = 0, dead = false } = {}) {
+export function damageSoundFor({ damage = 0, dead = false, source = 'generic' } = {}) {
     if (dead) return { name: 'death', gainScale: 1 };
     if (!(damage > 0)) return null;
+    if (source === 'cactus') return { name: 'hurt-cactus', gainScale: 0.9 };
     return { name: 'hurt', gainScale: hurtGain(damage) };
 }
 

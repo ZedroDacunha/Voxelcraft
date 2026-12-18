@@ -66,9 +66,9 @@ function decodeOpaquePng(buffer) {
     return { width, height, rgba };
 }
 
-test('atlas mantém 10 linhas e conecta topo, laterais e base da pedra', () => {
+test('atlas mantém 11 linhas e conecta topo, laterais e base da pedra', () => {
     assert.equal(TILE_PX, 32);
-    assert.equal(ATLAS_ROWS, 10);
+    assert.equal(ATLAS_ROWS, 11);
     assert.deepEqual(BLOCKS[ID.STONE].tiles, {
         top: TILE.STONE_TOP,
         side: TILE.STONE,

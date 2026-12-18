@@ -22,7 +22,7 @@ const leafTiles = [
 
 test('o atlas usa o novo tronco de carvalho e as novas folhas 32×32', () => {
     assert.equal(TILE_PX, 32);
-    assert.equal(ATLAS_ROWS, 10);
+    assert.equal(ATLAS_ROWS, 11);
     assert.deepEqual(BLOCKS[ID.LEAVES].tiles, {
         top: TILE.LEAVES_TOP,
         side: TILE.LEAVES,

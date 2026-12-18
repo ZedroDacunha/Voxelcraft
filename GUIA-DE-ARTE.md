@@ -461,3 +461,40 @@ do som e do braço. Interromper a mineração zera tudo no mesmo quadro.
 lado e a simulação animada sobre pedra, madeira, minério de diamante e terra,
 com velocidade de ferramenta e luz dia/caverna; a mudança inteira está em
 [[MELHORIA-20261209-animacao-rachaduras-quebra]].
+
+## 17. O deserto: estratos quentes, espinhos e vida rara
+
+**A areia não é um plano liso.** As dunas usam cristas largas, ondulações
+secundárias e amostragem em coordenadas absolutas: a silhueta continua nas
+bordas dos chunks. A areia clara fica na superfície; o arenito aparece em
+camadas rasas abaixo dela. Sua lateral tem estratos quebrados, quartzo e grãos
+ocres; o topo usa ondulação própria. As duas faces são tiles procedurais
+32×32, não uma imagem importada.
+
+**O verde é uma exceção legível.** Oásis nascem de células determinísticas de
+64 blocos e ocupam uma bacia circular: água no centro, areia na margem e uma
+faixa externa verde, com capim e árvores esparsas. A duna natural mistura-se à
+bacia em vez de terminar numa parede. As mesmas funções puras calculam altura,
+água e flora na thread principal e no Web Worker.
+
+**Cacto é bloco e perigo; arbusto é passagem.** O cacto tem corpo estriado,
+topo radial e espinhos claros; as colunas de 2–4 blocos viram uma instância só,
+mas cada segmento continua no save, na mira e na colisão. Areia e arenito o
+sustentam. Encostar causa 1 ponto de dano no primeiro toque e novamente a cada
+0,9 s; sair do contato limpa a cadência. O arbusto seco usa galhos palha e
+marrom, fica apoiado em areia/arenito e não bloqueia o jogador. Cactos e
+arbustos são flora determinística, esparsa e ausente da área verde do oásis.
+
+**Textura, geometria e cache têm a mesma fonte.** Os pixels ficam em
+`src/textures/block-textures.js`, entram no atlas em `world-textures.js` e são
+ampliados sem suavização no inventário. As formas instanciadas ficam em
+`src/world/world-desert-render.js`; as regras de terreno, suporte e contato,
+em `src/world/world-desert.js`. Os IDs novos (155–157) preservam os IDs antigos
+e cabem no byte do chunk. O service worker pré-carrega os dois módulos de
+integração offline e troca a versão do cache quando a casca muda.
+
+**Quem confere.** `tools/deserto-preview.html` mostra um trecho isométrico com o
+terreno real, oásis, flora e as amostras 3×3 do atlas; o controle aceita outra
+semente. `tools/preview-current.txt` aponta para essa página. Os testes de
+`world-desert`, `terrain-worker`, `caves`, chat, áudio e PWA guardam geração,
+paridade, contato, comando e cache.

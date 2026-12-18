@@ -372,6 +372,20 @@ test('/tp recusa coordenada ilegível, argumento faltando e destino impossível'
     assert.match(result.messages[0], /Não dá para ir/);
 });
 
+test('/bioma mostra o nome localizado do bioma atual e não aceita argumentos', () => {
+    const { ctx } = makeContext();
+    ctx.getBiome = () => 'Deserto';
+    const result = runChatCommand('/bioma', ctx, CATALOG);
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.messages, ['Bioma atual: Deserto.']);
+    assert.equal(runChatCommand('/bioma agora', ctx, CATALOG).ok, false);
+    assert.equal(runChatCommand('/bioma', {}, CATALOG).ok, false, 'sem mundo responde sem lançar erro');
+
+    const core = readCoreSource();
+    assert.match(core, /getBiome\(\)\s*\{[\s\S]*?world\?\.generator\?\.biomeAt\(Math\.floor\(player\.pos\.x\), Math\.floor\(player\.pos\.z\)\)/);
+    assert.match(core, /\[BIOME\.DESERT\]: 'Deserto'/);
+});
+
 test('/kill mata e /seed conta a semente', () => {
     const { ctx, calls } = makeContext({ seed: 987654 });
     assert.equal(runChatCommand('/kill', ctx, CATALOG).ok, true);

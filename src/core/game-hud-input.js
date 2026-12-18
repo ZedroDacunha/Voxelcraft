@@ -40,7 +40,7 @@ import { stackHtml, updateSlotElement } from '../inventory/inventory-view.js';
 import { eatBitePitch, sampleEatAnimation } from '../player/player-eat-animation.js';
 import { advanceSuffocation, getSuffocatingBlockId } from '../player/player-physics.js';
 import { BLOCKS, FUEL, ID, ITEMS, matchRecipe, RECIPES, SMELT } from '../world/world-catalog.js';
-import { DAY_LENGTH, INVULN_TIME, WATER_LEVEL } from '../world/world-constants.js';
+import { BIOME, DAY_LENGTH, INVULN_TIME, WATER_LEVEL } from '../world/world-constants.js';
 import { createSuffocationFeedback } from './game-suffocation-feedback.js';
 import { applyTouchPositions, armorSlots, breath, breathTimer, cancelEating, chat, chests, clearTouchAim, craftInv, currentHit, cursorHeld, dead, eat, exhaustion, fingerAimEnabled, furnaces, gfx, haptic, haptics, health, heldFlameMesh, heldId, heldMesh, hintTouchPortrait, hunger, inventory, inventoryOpen, isCrouching, isSprinting, itemEntities, mining, pendingAppleCrumbBites, perf, player, playerLighting, playing, publishLocalContainer, readObjectLight, refreshHeldItem, requestLock, resetInputFlags, resolutionMode, respawnOrigin, saturation, saveGame, saveManager, selectedSlot, setChestOpen, showToast, showTouchCollisionStatus, spawnItemEntity, startPlay, stopSleep, syncPauseMenu, syncTouchUi, tmpDir, touchActive, touchAim, touchAimMode, touchEditing, touchImmersive, touchMode, touchPositions, touchSafeBounds, touchStandalone, updateFurnaceBars, updateSky, updateTouchHotbar, viewportSize, visibleTouchPieces, waitForWorldRegion, worldClock, worldSaveReady, setInventoryOpen, setTouchPositions, setTouchEditingState, setTouchAimMode, setExhaustion, setHealth, setHunger, setSaturation, setBreath, setBreathTimer, setDead, setTouchActive, GAME_SETTINGS, HELD_TOOL_KINDS, SEED, camera, isCreative, online, onlineGuest, playerArmor, renderer, setFurnaceDirty, setGameMode, setStation, worldSky, EAT_TIME, world, audio, creativeFlight, station, worldClouds, THREE , setRefreshHotbarAfterDamage, controls} from './game-state.js';
 import { readRainCeiling } from '../world/world-rain.js';
@@ -409,6 +409,15 @@ function closeChat({ relock = true } = {}) {
 function chatCommandContext() {
     return {
         getPosition: () => ({ x: player.pos.x, y: player.pos.y, z: player.pos.z }),
+        getBiome() {
+            const id = world?.generator?.biomeAt(Math.floor(player.pos.x), Math.floor(player.pos.z));
+            return ({
+                [BIOME.PLAINS]: 'Planície',
+                [BIOME.FOREST]: 'Floresta',
+                [BIOME.DESERT]: 'Deserto',
+                [BIOME.ROCKY]: 'Terras rochosas',
+            })[id] ?? null;
+        },
         teleport(x, y, z) {
             if (![x, y, z].every(value => Number.isFinite(value))) return false;
             if (y < 0 || y > WORLD_HEIGHT - 2) return false;
@@ -1416,6 +1425,7 @@ const soundEngine = createSoundEngine({
     getCurrentHit: () => currentHit,
     ID,
     getDay: () => worldSky.day,
+    isDesert: () => world?.generator?.biomeAt(Math.floor(player.pos.x), Math.floor(player.pos.z)) === BIOME.DESERT,
     WATER_LEVEL,
     playing: (...a) => playing(...a),
     isDead: () => dead,
@@ -1607,7 +1617,7 @@ function takeDamage(amount, source = 'generic') {
     updateSurvivalUI();
     // Som único para ferimento, queda, fome e afogamento; a morte tem o seu.
     // Dano bloqueado por invulnerabilidade sai antes, sem som.
-    const sound = damageSoundFor({ damage: amount, dead: health <= 0 });
+    const sound = damageSoundFor({ damage: amount, dead: health <= 0, source });
     if(source==='suffocation'){
         const id=getSuffocatingBlockId(world,player.pos.x,player.pos.y+player.eye,player.pos.z);
         suffocationFeedback.tick(sound,stepPitch(),id,GAME_SETTINGS,reducedMotion.matches);

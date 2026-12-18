@@ -123,7 +123,7 @@ export function carveCavesForChunk(chunk, terrain, heights = null, waterTops = n
             const maxY = Math.min(WORLD_HEIGHT - 1, surface - (entrance ? CAVE_ENTRANCE_ROOF_DEPTH : CAVE_ROOF_DEPTH));
             for (let y = 3; y <= maxY; y++) {
                 const i = lx + lz * CHUNK_SIZE + y * CHUNK_SIZE * CHUNK_SIZE;
-                if (chunk.data[i] !== ID.STONE) continue;
+                if (chunk.data[i] !== ID.STONE && chunk.data[i] !== ID.SANDSTONE) continue;
                 const above = y + 1 < WORLD_HEIGHT
                     ? chunk.data[i + CHUNK_SIZE * CHUNK_SIZE] : 0;
                 // Uma camada de pedra permanece imediatamente sob areia/cascalho.
@@ -176,7 +176,7 @@ export function pruneUnsupportedCaveOres(chunk, config) {
  * nunca ancora: não é suporte estrutural.
  */
 export function isCavePruneRock(type, ID) {
-    return type === ID.STONE || type === ID.COAL_ORE || type === ID.COPPER_ORE
+    return type === ID.STONE || type === ID.SANDSTONE || type === ID.COAL_ORE || type === ID.COPPER_ORE
         || type === ID.IRON_ORE || type === ID.GOLD_ORE || type === ID.DIAMOND_ORE;
 }
 
@@ -393,7 +393,7 @@ export function pruneFloatingCaveRocks(chunk, terrain) {
                 const ez = lz + HALO;
                 for (let lx = 0; lx < CHUNK_SIZE; lx++) {
                     const start = lx + lz * CHUNK_SIZE + y * plane;
-                    if (data[start] !== ID.STONE) continue;
+                    if (data[start] !== ID.STONE && data[start] !== ID.SANDSTONE) continue;
                     const below = data[start - plane];
                     // Piso onde o jogador pisa (sólido logo abaixo) permanece.
                     if (below !== 0 && !isCavePruneWater(below, ID)) continue;

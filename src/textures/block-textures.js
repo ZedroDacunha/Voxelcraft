@@ -37,6 +37,70 @@ export function sandPixel(x, y) {
     return SAND_PALETTE[1];
 }
 
+const SANDSTONE_PALETTE = [[151, 103, 63], [183, 128, 79], [205, 151, 96], [224, 174, 116]];
+
+/** Arenito com estratos sedimentares quebrados e grãos de quartzo, tileável. */
+export function sandstonePixel(x, y, top = false) {
+    const u = ((x % TILE_PX) + TILE_PX) % TILE_PX;
+    const v = ((y % TILE_PX) + TILE_PX) % TILE_PX;
+    const grain = hash2(u, v, top ? 77113 : 77111);
+    const phase = Math.sin((u / TILE_PX) * Math.PI * 2) * 1.3
+        + Math.sin((u * 2 + v) / TILE_PX * Math.PI * 2) * 0.65;
+    const band = ((v + Math.floor(phase) + TILE_PX) % 8);
+    const seams = band === 0 || (band === 1 && grain > 0.28);
+    let tone = seams ? 0 : grain > 0.985 ? 3 : grain > 0.73 ? 2 : 1;
+    if (top) {
+        const ripple = Math.sin((u + Math.sin(v * 0.2) * 2) * Math.PI * 2 / 16);
+        tone = grain > 0.99 ? 3 : ripple > 0.66 ? 2 : ripple < -0.7 ? 0 : 1;
+    }
+    const color = SANDSTONE_PALETTE[tone];
+    const fleck = grain > 0.95 ? 8 : grain < 0.08 ? -7 : 0;
+    return color.map(channel => Math.max(0, Math.min(255, channel + fleck)));
+}
+
+const CACTUS_PALETTE = [[48, 91, 48], [63, 119, 58], [82, 143, 68], [115, 165, 82]];
+
+/** Laterais verdes estriadas com areolas claras, em repetição vertical contínua. */
+export function cactusPixel(x, y) {
+    const u = ((x % TILE_PX) + TILE_PX) % TILE_PX;
+    const v = ((y % TILE_PX) + TILE_PX) % TILE_PX;
+    const groove = ((u + Math.floor(Math.sin(v * 0.24) * 1.4)) % 8 + 8) % 8;
+    const grain = hash2(u, v, 77131);
+    const rib = groove <= 1 ? 1 : groove === 2 || groove === 7 ? 2 : 3;
+    const color = CACTUS_PALETTE[rib];
+    if (groove === 2 && v % 6 === 1 && grain > 0.18) return [177, 190, 132];
+    return color.map(channel => Math.max(0, Math.min(255,
+        Math.round(channel + (grain > 0.92 ? 8 : grain < 0.08 ? -7 : 0)))));
+}
+
+/** Topo circular do cacto: cutícula mais escura, centro com fibras claras. */
+export function cactusTopPixel(x, y) {
+    const u = ((x % TILE_PX) + TILE_PX) % TILE_PX;
+    const v = ((y % TILE_PX) + TILE_PX) % TILE_PX;
+    const distance = Math.hypot(u + 0.5 - TILE_PX / 2, v + 0.5 - TILE_PX / 2);
+    const grain = hash2(u, v, 77137);
+    if (distance > 14) return [43, 78, 42];
+    if (distance > 11) return [74, 125, 60];
+    if (distance < 4 || grain > 0.92) return [145, 170, 105];
+    return distance > 7 ? [89, 145, 69] : [113, 158, 81];
+}
+
+/** Arbusto ressequido em palha, ramos retorcidos em pixel art. */
+export function dryBushPixel(x, y) {
+    const u = ((x % TILE_PX) + TILE_PX) % TILE_PX;
+    const v = ((y % TILE_PX) + TILE_PX) % TILE_PX;
+    const grain = hash2(u, v, 77141);
+    const drift = Math.sin(v * 0.18) * 1.6;
+    const branchA = Math.abs(v - (u * 0.55 + 5 + drift));
+    const branchB = Math.abs(v - (-u * 0.62 + 26 - drift));
+    const branchC = Math.abs(u - (15 + Math.sin(v * 0.22) * 3));
+    const twig = Math.min(branchA, branchB, branchC);
+    if (twig < 1.55) return grain > 0.65 ? [174, 126, 68] : [130, 88, 48];
+    const base = [108, 80, 53];
+    const dust = grain > 0.88 ? 15 : grain < 0.12 ? -10 : 0;
+    return base.map(channel => Math.max(0, Math.min(255, channel + dust)));
+}
+
 // Conexão da areia: bits N,S,E,W,NE,NW,SE,SW em coordenadas de mundo.
 export { SAND_EDGE_BITS } from '../world/world-sand-bits.js';
 export const SAND_MASK_COLUMNS = 16;

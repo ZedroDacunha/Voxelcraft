@@ -46,6 +46,7 @@ export function createSoundEngine(ctx) {
     const {
         getAudio, getPlayer, getWorld, getCurrentHit, ID, getDay, WATER_LEVEL,
         playing, isDead, isHidden, isSprinting, isCrouching, haptic,
+        isDesert = () => false,
         // Opcionais: o caveFactor e a dureza do material. Sem eles o eco fica
         // desligado, então os testes antigos e qualquer chamador parcial seguem
         // funcionando sem passar nada.
@@ -74,13 +75,19 @@ export function createSoundEngine(ctx) {
     // grilos, às vezes os dois). Quem decide a fase é world-ambient-sounds.js;
     // aqui só se descobre o que existe no lugar/hora e se aplica o resultado.
     const ambientState = createAmbientState();
-    let ambientApplied = { wind: 0, crickets: 0 };
+    let ambientApplied = { wind: 0, crickets: 0, desert: 0 };
 
     function applyAmbientLevels(levels) {
         // evita reescrever o grafo de áudio a cada quadro: só quando muda de verdade
-        if (Math.abs(levels.wind - ambientApplied.wind) < 0.01
-            && Math.abs(levels.crickets - ambientApplied.crickets) < 0.01) return;
-        ambientApplied = { wind: levels.wind, crickets: levels.crickets };
+        const next = {
+            wind: Number(levels.wind) || 0,
+            crickets: Number(levels.crickets) || 0,
+            desert: Number(levels.desert) || 0,
+        };
+        if (Math.abs(next.wind - ambientApplied.wind) < 0.01
+            && Math.abs(next.crickets - ambientApplied.crickets) < 0.01
+            && Math.abs(next.desert - ambientApplied.desert) < 0.01) return;
+        ambientApplied = next;
         getAudio().setAmbientLevels(ambientApplied);
     }
 
@@ -89,7 +96,7 @@ export function createSoundEngine(ctx) {
         // não recomeça o sorteio do zero. O loop passa o estado efetivo do mundo
         // para que inventários abertos não confundam pointer lock com pausa.
         if (!worldRunning || isDead() || isHidden()) {
-            applyAmbientLevels({ wind: 0, crickets: 0 });
+            applyAmbientLevels({ wind: 0, crickets: 0, desert: 0 });
             return;
         }
         const availability = ambientAvailability({
@@ -97,7 +104,11 @@ export function createSoundEngine(ctx) {
             night: getDay() < 0.35,
             seaLevel: WATER_LEVEL,
         });
-        applyAmbientLevels(stepAmbient(ambientState, dt, { availability }));
+        const levels = stepAmbient(ambientState, dt, { availability });
+        // O assobio de areia só entra no deserto; o vento geral continua ligado
+        // aos ciclos de silêncio/rajada, e as duas camadas saem com fade.
+        levels.desert = isDesert() ? 0.62 : 0;
+        applyAmbientLevels(levels);
     }
 
     // Batida de cada golpe enquanto o bloco não cai. A cadência vem da fase do

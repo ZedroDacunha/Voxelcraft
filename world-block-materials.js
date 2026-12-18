@@ -14,9 +14,10 @@ const assign = (material, ids) => {
 // Cogumelo é macio e orgânico como a folhagem: passo abafado e quebra suave.
 // As duas cores de cogumelo têm o mesmo som; o 150 legado não é um bloco
 // colocado no mundo (o save o migra), então não entra na tabela.
-assign('grass', [ID.GRASS, ID.TALL_GRASS, ID.LEAVES, ID.RED_GLOW_MUSHROOM, ID.BLUE_GLOW_MUSHROOM]);
+assign('grass', [ID.GRASS, ID.TALL_GRASS, ID.DRY_BUSH, ID.LEAVES, ID.RED_GLOW_MUSHROOM, ID.BLUE_GLOW_MUSHROOM]);
+assign('sand', [ID.CACTUS]);
 assign('dirt', [ID.DIRT]);
-assign('stone', [ID.STONE, ID.COBBLE, ID.FURNACE, ID.MOFIM_LANTERN,
+assign('stone', [ID.STONE, ID.SANDSTONE, ID.COBBLE, ID.FURNACE, ID.MOFIM_LANTERN,
     ID.COAL_ORE, ID.IRON_ORE, ID.GOLD_ORE, ID.DIAMOND_ORE, ID.COPPER_ORE,
     // Estalactite e estalagmite são a mesma rocha da caverna, afilada: quebram
     // com o baque seco e mineral da pedra (e as partículas saem da pedra).

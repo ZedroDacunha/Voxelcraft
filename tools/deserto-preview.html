@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Deserto · Preview do Voxelcraft</title>
+  <style>
+    * { box-sizing: border-box }
+    :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif }
+    body { margin: 0 auto; max-width: 1280px; padding: 24px; background: #191d1b; color: #edf0e8 }
+    h1 { margin: 0; font-size: clamp(1.8rem, 4vw, 2.7rem) }
+    h2 { margin: 0 0 10px; font-size: 1.15rem; color: #ead9b7 }
+    p { color: #c2c7bc }
+    code { color: #f1d79f }
+    .intro { max-width: 78ch; margin: 6px 0 18px }
+    .controls { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin: 16px 0 }
+    label { display: grid; gap: 4px; color: #cbd0c4 }
+    input, button { min-height: 40px; border: 1px solid #665b45; border-radius: 6px; padding: 7px 12px; background: #282a25; color: inherit; font: inherit }
+    button { cursor: pointer; background: #685338; border-color: #ae8a52; font-weight: 700 }
+    button:hover { background: #806746 }
+    #status { color: #d5c7a7; min-height: 24px; align-self: center }
+    .grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(270px, 1fr); gap: 16px; align-items: start }
+    article { min-width: 0; border: 1px solid #45483d; border-radius: 9px; padding: 14px; background: #222521 }
+    canvas { display: block; max-width: 100%; height: auto; image-rendering: pixelated; background: #252b29; border-radius: 5px }
+    #terrain { width: 100%; border: 1px solid #4f4d3f }
+    #stats { margin: 10px 0 0; font-size: .9rem; color: #d4cbb6 }
+    .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin: 12px 0 0 }
+    .legend span { display: flex; align-items: center; gap: 8px; color: #ccd0c4; font-size: .9rem }
+    .swatch { width: 14px; height: 14px; flex: none; border: 1px solid #ffffff55; border-radius: 3px }
+    .sand { background: #d5b27b }.water { background: #397e88 }.grass { background: #81a85b }
+    .cactus { background: #47884f }.bush { background: #a47c4d }.tree { background: #698f50 }
+    #textures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
+    figure { min-width: 0; margin: 0; padding: 8px; border-radius: 6px; background: #2a2d27 }
+    figure canvas { width: 100%; border: 1px solid #555347 }
+    figcaption { margin-top: 5px; font-size: .82rem; color: #d8d1c0 }
+    .note { margin: 10px 0 0; font-size: .84rem }
+    @media (max-width: 820px) { .grid { grid-template-columns: 1fr } }
+    @media (max-width: 520px) { body { padding: 13px } #textures { grid-template-columns: 1fr 1fr } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Deserto</h1>
+    <p class="intro">Prévia isométrica amostrada pelo <code>TerrainGenerator</code> real: dunas, bacia de oásis, água, gramado, cactos, arbustos secos e árvores determinísticas. As amostras ao lado vêm dos mesmos pixels procedurais do atlas.</p>
+    <div class="controls">
+      <label for="seed">Semente do mundo
+        <input id="seed" type="number" step="1" value="12345">
+      </label>
+      <button id="generate" type="button">Gerar deserto</button>
+      <span id="status" role="status" aria-live="polite"></span>
+    </div>
+    <div class="grid">
+      <article>
+        <h2>Região 32 × 32 · relevo e flora</h2>
+        <canvas id="terrain" width="900" height="500" aria-label="Mapa isométrico de dunas e oásis"></canvas>
+        <p id="stats">Preparando a região…</p>
+        <div class="legend" aria-label="Legenda">
+          <span><i class="swatch sand"></i>Areia e dunas</span>
+          <span><i class="swatch water"></i>Água do oásis</span>
+          <span><i class="swatch grass"></i>Faixa verde</span>
+          <span><i class="swatch cactus"></i>Cacto com espinhos</span>
+          <span><i class="swatch bush"></i>Arbusto seco</span>
+          <span><i class="swatch tree"></i>Árvore do oásis</span>
+        </div>
+      </article>
+      <article>
+        <h2>Texturas do atlas · 32 px</h2>
+        <div id="textures"></div>
+        <p class="note">Os mosaicos usam nearest-neighbor e repetem os tiles do jogo. O relevo 2D é só uma leitura rápida; o mundo usa as geometrias instanciadas do jogo.</p>
+      </article>
+    </div>
+  </main>
+<script type="module">
+import { ID, TILE, TILE_PX } from '../world-catalog.js';
+import { CHUNK_SIZE, WORLD_HEIGHT } from '../world-save-settings.js';
+import { BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS, WATER_LEVEL } from '../src/world/world-constants.js';
+import { TerrainGenerator } from '../world-terrain.js';
+import { desertCactusHeightAt, desertDryBushAt, desertOasisAt, desertOasisCandidate, desertOasisHasWater, desertOasisIsGreen } from '../src/world/world-desert.js';
+import { hash2 } from '../world-math.js';
+import { createTilePixelSource } from '../world-textures.js';
+
+const CONFIG = Object.freeze({ CHUNK_SIZE, WORLD_HEIGHT, WATER_LEVEL, ID, BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS });
+const MAP_SIZE = 32;
+const TILE_W = 17;
+const TILE_H = 8.5;
+const HEIGHT_STEP = 5.4;
+const BASE_Y = 270;
+const canvas = document.getElementById('terrain');
+const context = canvas.getContext('2d');
+const status = document.getElementById('status');
+const stats = document.getElementById('stats');
+const pixel = createTilePixelSource();
+const patternByTile = new Map();
+
+function tileCanvas(tile) {
+  const sample = document.createElement('canvas');
+  sample.width = sample.height = TILE_PX;
+  const ctx = sample.getContext('2d');
+  const image = ctx.createImageData(TILE_PX, TILE_PX);
+  for (let y = 0; y < TILE_PX; y++) for (let x = 0; x < TILE_PX; x++) {
+    const color = pixel(tile, x, y) ?? [0, 0, 0, 0];
+    const at = (y * TILE_PX + x) * 4;
+    image.data[at] = color[0] ?? 0;
+    image.data[at + 1] = color[1] ?? 0;
+    image.data[at + 2] = color[2] ?? 0;
+    image.data[at + 3] = color[3] ?? 255;
+  }
+  ctx.putImageData(image, 0, 0);
+  return sample;
+}
+
+function pattern(tile) {
+  if (!patternByTile.has(tile)) patternByTile.set(tile, context.createPattern(tileCanvas(tile), 'repeat'));
+  return patternByTile.get(tile);
+}
+
+function addTextureSamples() {
+  const figures = [
+    ['Arenito · face estratificada', TILE.SANDSTONE],
+    ['Arenito · topo', TILE.SANDSTONE_TOP],
+    ['Cacto · laterais', TILE.CACTUS],
+    ['Cacto · topo', TILE.CACTUS_TOP],
+    ['Arbusto seco', TILE.DRY_BUSH],
+  ];
+  const target = document.getElementById('textures');
+  for (const [label, tile] of figures) {
+    const figure = document.createElement('figure');
+    const sample = tileCanvas(tile);
+    sample.style.width = '100%';
+    sample.style.imageRendering = 'pixelated';
+    const mosaic = document.createElement('canvas');
+    mosaic.width = mosaic.height = TILE_PX * 3;
+    mosaic.style.width = '100%';
+    const mosaicContext = mosaic.getContext('2d');
+    mosaicContext.imageSmoothingEnabled = false;
+    for (let z = 0; z < 3; z++) for (let x = 0; x < 3; x++) {
+      mosaicContext.drawImage(sample, x * TILE_PX, z * TILE_PX);
+    }
+    const caption = document.createElement('figcaption');
+    caption.textContent = label;
+    figure.append(mosaic, caption);
+    target.append(figure);
+  }
+}
+
+function findOasis(generator) {
+  // Busca por anéis de células para manter a resposta rápida em qualquer seed.
+  for (let radius = 0; radius <= 24; radius++) {
+    for (let cellX = -radius; cellX <= radius; cellX++) {
+      for (let cellZ = -radius; cellZ <= radius; cellZ++) {
+        if (Math.max(Math.abs(cellX), Math.abs(cellZ)) !== radius) continue;
+        const candidate = desertOasisCandidate(cellX, cellZ, generator, WATER_LEVEL, BIOME.DESERT);
+        if (candidate) return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+function findDesert(generator) {
+  for (let radius = 0; radius <= 512; radius += 16) {
+    for (let x = -radius; x <= radius; x += 16) for (const z of [-radius, radius]) {
+      if (generator.biomeAt(x, z) === BIOME.DESERT) return { x, z };
+    }
+    for (let z = -radius + 16; z < radius; z += 16) for (const x of [-radius, radius]) {
+      if (generator.biomeAt(x, z) === BIOME.DESERT) return { x, z };
+    }
+  }
+  return { x: 0, z: 0 };
+}
+
+function topDiamond(cx, cy) {
+  const shape = new Path2D();
+  shape.moveTo(cx, cy - TILE_H / 2);
+  shape.lineTo(cx + TILE_W / 2, cy);
+  shape.lineTo(cx, cy + TILE_H / 2);
+  shape.lineTo(cx - TILE_W / 2, cy);
+  shape.closePath();
+  return shape;
+}
+
+function fillPattern(shape, tile, shade = 0) {
+  context.save();
+  context.fillStyle = pattern(tile);
+  context.fill(shape);
+  if (shade) {
+    context.fillStyle = `rgba(30, 23, 16, ${shade})`;
+    context.fill(shape);
+  }
+  context.restore();
+}
+
+function drawSide(a, b, dropBlocks, upperTile, lowerTile) {
+  if (dropBlocks <= 0) return;
+  const split = Math.min(3, dropBlocks);
+  const segment = (topA, topB, depth, tile, shade) => {
+    if (depth <= 0) return;
+    const down = depth * HEIGHT_STEP;
+    const shape = new Path2D();
+    shape.moveTo(topA.x, topA.y);
+    shape.lineTo(topB.x, topB.y);
+    shape.lineTo(topB.x, topB.y + down);
+    shape.lineTo(topA.x, topA.y + down);
+    shape.closePath();
+    fillPattern(shape, tile, shade);
+  };
+  segment(a, b, split, upperTile, 0.18);
+  if (dropBlocks > split) {
+    const down = split * HEIGHT_STEP;
+    segment({ x: a.x, y: a.y + down }, { x: b.x, y: b.y + down }, dropBlocks - split, lowerTile, 0.28);
+  }
+}
+
+function drawCactus(x, y, height) {
+  const unit = Math.max(5, HEIGHT_STEP * 0.88);
+  const width = 6;
+  context.fillStyle = '#285a38';
+  context.fillRect(x - width / 2, y - height * unit, width, height * unit);
+  context.fillStyle = '#5f9a60';
+  context.fillRect(x - 1, y - height * unit, 2, height * unit);
+  context.fillStyle = '#397849';
+  if (height >= 3) {
+    const armY = y - height * unit * 0.66;
+    context.fillRect(x + 2, armY, 7, 4);
+    context.fillRect(x + 6, armY - 7, 4, 10);
+  }
+  if (height >= 4) {
+    const armY = y - height * unit * 0.43;
+    context.fillRect(x - 9, armY, 7, 4);
+    context.fillRect(x - 10, armY - 7, 4, 10);
+  }
+  context.fillStyle = '#d0d2a0';
+  for (let row = 1; row < height * 2; row++) context.fillRect(x + (row % 2 ? -2 : 2), y - row * unit / 2, 1, 1);
+}
+
+function drawBush(x, y) {
+  context.strokeStyle = '#8f6439';
+  context.lineWidth = 2;
+  context.beginPath();
+  context.moveTo(x, y); context.lineTo(x - 7, y - 11);
+  context.moveTo(x, y - 2); context.lineTo(x + 8, y - 10);
+  context.moveTo(x - 1, y - 5); context.lineTo(x + 1, y - 15);
+  context.moveTo(x - 3, y - 7); context.lineTo(x + 4, y - 6);
+  context.stroke();
+  context.fillStyle = '#c3a06b';
+  for (const [dx, dy] of [[-7,-11],[8,-10],[1,-15],[-3,-7],[4,-6]]) context.fillRect(x + dx, y + dy, 2, 2);
+}
+
+function drawTree(x, y, height) {
+  const trunkHeight = Math.max(20, Math.min(40, height * HEIGHT_STEP));
+  context.fillStyle = '#705032';
+  context.fillRect(x - 3, y - trunkHeight, 6, trunkHeight);
+  context.fillStyle = '#63884b';
+  context.beginPath();
+  context.ellipse(x, y - trunkHeight - 10, 18, 15, 0, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = '#83a65a';
+  context.fillRect(x - 5, y - trunkHeight - 21, 10, 4);
+}
+
+function render(seed) {
+  const generator = new TerrainGenerator(seed, CONFIG);
+  const oasis = findOasis(generator);
+  const focus = oasis ? { x: oasis.x, z: oasis.z } : findDesert(generator);
+  const originX = Math.floor(focus.x) - MAP_SIZE / 2;
+  const originZ = Math.floor(focus.z) - MAP_SIZE / 2;
+  const columns = [];
+  const features = [];
+  let desertColumns = 0, greenColumns = 0, waterColumns = 0;
+
+  for (let iz = 0; iz < MAP_SIZE; iz++) {
+    for (let ix = 0; ix < MAP_SIZE; ix++) {
+      const wx = originX + ix, wz = originZ + iz;
+      const biome = generator.biomeAt(wx, wz);
+      const oasisAtColumn = biome === BIOME.DESERT
+        ? desertOasisAt(wx, wz, generator, WATER_LEVEL, BIOME.DESERT) : null;
+      const height = generator.heightAt(wx, wz);
+      const water = Boolean(oasisAtColumn && desertOasisHasWater(oasisAtColumn)
+        && height < oasisAtColumn.waterTop);
+      const green = Boolean(biome === BIOME.DESERT && desertOasisIsGreen(oasisAtColumn));
+      if (biome === BIOME.DESERT) desertColumns++;
+      if (green) greenColumns++;
+      if (water) waterColumns++;
+      const renderedHeight = water ? oasisAtColumn.waterTop : height;
+      const tile = water ? TILE.WATER : green ? TILE.GRASS_TOP
+        : biome === BIOME.ROCKY ? TILE.STONE : TILE.SAND;
+      const column = { ix, iz, wx, wz, biome, height, renderedHeight, tile, oasis: oasisAtColumn, green, water };
+      columns.push(column);
+
+      if (biome !== BIOME.DESERT || oasisAtColumn || height <= WATER_LEVEL + 1) continue;
+      const cactusHeight = desertCactusHeightAt(wx, wz, seed);
+      if (cactusHeight > 0 && height + 1 + cactusHeight < WORLD_HEIGHT) {
+        features.push({ kind: 'cactus', ix, iz, height: cactusHeight });
+      } else if (desertDryBushAt(wx, wz, seed)) {
+        features.push({ kind: 'bush', ix, iz });
+      }
+    }
+  }
+
+  const trees = [];
+  const treeChance = TREE_CHANCE_FOREST * 0.45;
+  for (const column of columns) {
+    if (!column.green || column.height <= WATER_LEVEL + 1) continue;
+    if (hash2(column.wx, column.wz, seed + 329) > treeChance) continue;
+    const shape = generator.treeShapes.at(column.wx, column.wz, seed, true);
+    if (column.height + shape.height >= WORLD_HEIGHT) continue;
+    trees.push({ ix: column.ix, iz: column.iz, height: shape.height });
+  }
+
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = '#a7c1c0';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  // Bruma dourada no horizonte, sem cobrir a textura do primeiro plano.
+  const haze = context.createLinearGradient(0, 0, 0, canvas.height);
+  haze.addColorStop(0, '#c5d0bd'); haze.addColorStop(0.5, '#c6b997'); haze.addColorStop(1, '#9f997f');
+  context.fillStyle = haze;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+
+  const centerX = canvas.width / 2;
+  const project = (ix, iz, height) => ({
+    x: centerX + (ix - iz) * TILE_W / 2,
+    y: BASE_Y + (ix + iz) * TILE_H / 2 - height * HEIGHT_STEP,
+  });
+  const drawOrder = [...columns].sort((a, b) => (a.ix + a.iz) - (b.ix + b.iz));
+  const byCell = new Map(columns.map(column => [`${column.ix},${column.iz}`, column]));
+
+  for (const column of drawOrder) {
+    const { ix, iz, renderedHeight, tile } = column;
+    const center = project(ix, iz, renderedHeight);
+    const east = { x: center.x + TILE_W / 2, y: center.y };
+    const south = { x: center.x, y: center.y + TILE_H / 2 };
+    const west = { x: center.x - TILE_W / 2, y: center.y };
+    const nextX = byCell.get(`${ix + 1},${iz}`);
+    const nextZ = byCell.get(`${ix},${iz + 1}`);
+    if (nextX) drawSide(east, south, renderedHeight - nextX.renderedHeight,
+      tile, renderedHeight - nextX.renderedHeight > 3 ? TILE.SANDSTONE : tile);
+    if (nextZ) drawSide(west, south, renderedHeight - nextZ.renderedHeight,
+      tile, renderedHeight - nextZ.renderedHeight > 3 ? TILE.SANDSTONE : tile);
+    fillPattern(topDiamond(center.x, center.y), tile, column.water ? 0.05 : 0);
+  }
+
+  for (const tree of trees) {
+    const ground = byCell.get(`${tree.ix},${tree.iz}`);
+    if (!ground) continue;
+    const point = project(tree.ix, tree.iz, ground.height);
+    drawTree(point.x, point.y, tree.height);
+  }
+  for (const feature of features) {
+    const ground = byCell.get(`${feature.ix},${feature.iz}`);
+    if (!ground) continue;
+    const point = project(feature.ix, feature.iz, ground.height);
+    if (feature.kind === 'cactus') drawCactus(point.x, point.y, feature.height);
+    else drawBush(point.x, point.y);
+  }
+
+  const title = oasis
+    ? `oásis em (${Math.floor(oasis.x)}, ${Math.floor(oasis.z)})`
+    : `deserto em (${originX + 16}, ${originZ + 16}) · nenhum oásis próximo nesta seed`;
+  status.textContent = `Seed ${seed} · ${title}`;
+  stats.textContent = `${desertColumns}/1.024 colunas de deserto · ${waterColumns} de água · ${greenColumns} verdes · ${trees.length} árvores candidatas · ${features.filter(item => item.kind === 'cactus').length} cactos · ${features.filter(item => item.kind === 'bush').length} arbustos secos.`;
+}
+
+addTextureSamples();
+const input = document.getElementById('seed');
+const query = new URLSearchParams(location.search);
+if (query.has('seed')) {
+  const querySeed = Number(query.get('seed'));
+  if (Number.isSafeInteger(querySeed)) input.value = String(querySeed);
+}
+
+document.getElementById('generate').addEventListener('click', () => {
+  const seed = Number(input.value);
+  if (!Number.isSafeInteger(seed)) {
+    status.textContent = 'Digite uma semente inteira válida.';
+    return;
+  }
+  status.textContent = 'Calculando o relevo…';
+  requestAnimationFrame(() => render(seed));
+});
+render(Number(input.value));
+</script>
+</body>
+</html>

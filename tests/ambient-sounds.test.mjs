@@ -264,10 +264,12 @@ test('o motor cala o ambiente fora do jogo e não reescreve o áudio à toa', ()
 
     assert.match(fn, /function updateAmbient\(dt, worldRunning = playing\(\)\)/);
     assert.match(body, /!worldRunning \|\| isDead\(\) \|\| isHidden\(\)/, 'silêncio quando o loop está pausado');
-    assert.match(body, /applyAmbientLevels\(\{ wind: 0, crickets: 0 \}\)/);
+    assert.match(body, /applyAmbientLevels\(\{ wind: 0, crickets: 0, desert: 0 \}\)/);
     assert.match(body, /ambientAvailability\(\{/);
     assert.match(body, /night: getDay\(\) < 0\.35/);
     assert.match(body, /stepAmbient\(ambientState, dt, \{ availability \}\)/);
+    assert.match(body, /levels\.desert = isDesert\(\) \? 0\.62 : 0/);
+    assert.match(source, /isDesert: \(\) => world\?\.generator\?\.biomeAt/);
 
     const apply = motor.slice(motor.indexOf('function applyAmbientLevels('));
     assert.match(apply.slice(0, 400), /< 0\.01/, 'só aplica quando o nível muda de verdade');

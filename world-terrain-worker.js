@@ -45,6 +45,12 @@ import {
     speleothemTemplatesFor,
 } from './src/world/world-cave-speleothems.js';
 import { COAL_VEIN_CONFIG, OreGenerator } from './world-ore-generation.js';
+import {
+    DESERT_CACTUS_CHANCE, DESERT_DRY_BUSH_CHANCE,
+    DESERT_OASIS_CELL_SIZE, DESERT_OASIS_CHANCE,
+    desertCactusHeightAt, desertDryBushAt, desertOasisAt, desertOasisCandidate,
+    desertOasisHasWater, desertOasisHeight, desertOasisIsGreen,
+} from './src/world/world-desert.js';
 import { TerrainGenerator } from './world-terrain.js';
 
 // Monta o código do Web Worker. O worker não recebe imports: cada peça usada
@@ -58,6 +64,10 @@ export function createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CO
         `const WORLD_HEIGHT = ${WORLD_HEIGHT};`,
         `const TERRAIN_CONFIG = ${JSON.stringify(TERRAIN_CONFIG)};`,
         `const COAL_VEIN_CONFIG = ${JSON.stringify(COAL_VEIN_CONFIG)};`,
+        `const DESERT_OASIS_CELL_SIZE = ${DESERT_OASIS_CELL_SIZE};`,
+        `const DESERT_OASIS_CHANCE = ${DESERT_OASIS_CHANCE};`,
+        `const DESERT_CACTUS_CHANCE = ${DESERT_CACTUS_CHANCE};`,
+        `const DESERT_DRY_BUSH_CHANCE = ${DESERT_DRY_BUSH_CHANCE};`,
         `const CHAMBER_CELL_XZ = ${CHAMBER_CELL_XZ};`,
         `const CHAMBER_CELL_Y = ${CHAMBER_CELL_Y};`,
         `const CAVE_ROOF_DEPTH = ${CAVE_ROOF_DEPTH};`,
@@ -80,6 +90,13 @@ export function createTerrainWorkerSource({ CHUNK_SIZE, WORLD_HEIGHT, TERRAIN_CO
         `const smoothstep = ${smoothstep.toString()};`,
         mulberry32.toString(),
         hash2.toString(),
+        desertOasisCandidate.toString(),
+        desertOasisAt.toString(),
+        desertOasisHeight.toString(),
+        desertOasisHasWater.toString(),
+        desertOasisIsGreen.toString(),
+        desertCactusHeightAt.toString(),
+        desertDryBushAt.toString(),
         Noise2D.toString(),
         hash3.toString(),
         Noise3D.toString(),

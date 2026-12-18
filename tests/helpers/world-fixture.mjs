@@ -15,6 +15,9 @@ import { averageSpeleothemLight, isSpeleothemExtension, packInstanceLight, spele
 import { voxelOcclusionWeight, readRgbLightCell, syncChunkRgbLighting, getBlockLightEmission } from '../../src/world/world-lighting.js';
 import { BLOCKS, ID } from '../../src/world/world-catalog.js';
 import { updateSpeleothemLighting } from '../../src/world/world-cave-speleothems-render.js';
+import { createDesertFeatureAssets, createDesertFeatureGeometry } from '../../src/world/world-desert-render.js';
+import { advanceCactusContact, isDesertFeatureBlock, supportsCactus } from '../../src/world/world-desert.js';
+import { hash2 } from '../../world-math.js';
 import { updateChunkGeometry } from '../../world-mesh-buffers.js';
 import { buildLightRegions, propagateBlockLightSpectrum, rebuildLocalBlockLight } from '../../world-light-region.js';
 import { blockLightSource } from '../../world-light-spectrum.js';
@@ -67,7 +70,7 @@ export function worldClassSource() {
 }
 
 export function worldFixture(bindings = {}, declarations = '') {
-    const scope = { chunkKey, floorDiv, idx, CHUNK_SIZE, WORLD_HEIGHT, RENDER_DISTANCE: 2, extractChunkMeshSnapshot,buildChunkMeshBuffers,markChunkDirty,compareMeshPriority,createDirtyMeshSelector,createMeshFrameBudget,MAX_MESH_UPLOADS_PER_FRAME,MESH_UPLOAD_BUDGET_MS,updateChunkGeometry,rebuildLocalBlockLight,buildLightRegions,propagateBlockLightSpectrum,blockLightSource,canPlantGlowMushroom,glowMushroomPlacement,glowMushroomVariantAt,glowMushroomVariantOfBlock,isCaveFeatureBlock,isGlowMushroom,supportsGlowMushroom,isSpeleothemExtension,packInstanceLight,speleothemBatchKey,speleothemGrowthDirection,speleothemPartnerCell,speleothemRollFromRun,speleothemRunBounds,averageSpeleothemLight,speleothemCellWeights,voxelOcclusionWeight,readRgbLightCell,syncChunkRgbLighting,getBlockLightEmission,BLOCKS,ID,updateSpeleothemLighting,...bindings };
+    const scope = { chunkKey, floorDiv, idx, CHUNK_SIZE, WORLD_HEIGHT, RENDER_DISTANCE: 2, extractChunkMeshSnapshot,buildChunkMeshBuffers,markChunkDirty,compareMeshPriority,createDirtyMeshSelector,createMeshFrameBudget,MAX_MESH_UPLOADS_PER_FRAME,MESH_UPLOAD_BUDGET_MS,updateChunkGeometry,rebuildLocalBlockLight,buildLightRegions,propagateBlockLightSpectrum,blockLightSource,canPlantGlowMushroom,glowMushroomPlacement,glowMushroomVariantAt,glowMushroomVariantOfBlock,isCaveFeatureBlock,isGlowMushroom,supportsGlowMushroom,isSpeleothemExtension,packInstanceLight,speleothemBatchKey,speleothemGrowthDirection,speleothemPartnerCell,speleothemRollFromRun,speleothemRunBounds,averageSpeleothemLight,speleothemCellWeights,voxelOcclusionWeight,readRgbLightCell,syncChunkRgbLighting,getBlockLightEmission,createDesertFeatureAssets,createDesertFeatureGeometry,advanceCactusContact,isDesertFeatureBlock,supportsCactus,hash2,BLOCKS,ID,updateSpeleothemLighting,...bindings };
     const World = new Function(...Object.keys(scope), `"use strict";\n${declarations}\nreturn ${worldClassSource()}`)(...Object.values(scope));
     return Object.assign(Object.create(World.prototype), {
         sightRevision: 0, chunks: new Map(), dirty: new Set(), lightDirty: new Set(), localLightDirty: new Map(), lightSourceChunks: new Set(),

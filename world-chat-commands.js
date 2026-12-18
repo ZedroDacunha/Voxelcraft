@@ -234,6 +234,17 @@ export const CHAT_COMMANDS = Object.freeze([
         },
     },
     {
+        name: 'bioma',
+        usage: '/bioma',
+        summary: 'mostra o bioma da sua posição',
+        run(ctx, args) {
+            if (args.length) return usageOf(this);
+            const biome = ctx.getBiome?.();
+            if (!biome) return fail('Bioma indisponível nesta partida.');
+            return succeed(`Bioma atual: ${biome}.`);
+        },
+    },
+    {
         name: 'gamemode',
         usage: '/gamemode <creative|survival>',
         summary: 'altera o modo de jogo',
