@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pedregulho · Texturas do Voxelcraft</title>
+<style>
+  * { box-sizing: border-box }
+  :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif }
+  body { margin: 0 auto; padding: 24px; max-width: 1320px; background: #171c20; color: #e8edf0 }
+  h1 { margin: 0 0 6px; font-size: clamp(1.8rem, 4vw, 2.6rem) }
+  h2 { margin: 30px 0 12px; font-size: 1.2rem; color: #d4e1e6 }
+  p { max-width: 80ch; color: #b9c4c9 }
+  code { color: #c8d8de }
+  section { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-items: start }
+  section.faces { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)) }
+  figure { min-width: 0; margin: 0; padding: 12px; border: 1px solid #3a484f; border-radius: 8px; background: #222a2f }
+  figure.wide { grid-column: 1 / -1 }
+  canvas { display: block; max-width: 100%; height: auto; image-rendering: pixelated; background: #11171b; border: 1px solid #46545b }
+  figcaption { margin-top: 8px; color: #d6dfe2; font-weight: 600 }
+  figcaption small { display: block; margin-top: 3px; color: #aab8be; font-weight: 400 }
+  .note { padding: 12px 14px; border-left: 3px solid #8ea7b2; background: #20292e }
+  @media (max-width: 620px) { body { padding: 14px } figure.wide { grid-column: auto } }
+</style>
+<main>
+  <h1>Pedregulho · COBBLE</h1>
+  <p>A imagem enviada permanece intacta em <code>assets/cobble-atlas-v1.png</code> (1248×832). Para o atlas do jogo, cada uma das seis regiões quadradas de 416×416 é amostrada em 32×32 por nearest-neighbor; não há retoque nem recompactação da fonte.</p>
+
+  <h2>Imagem original · recortes lógicos 3×2</h2>
+  <section id="sheet"></section>
+
+  <h2>Faces direcionais ampliadas</h2>
+  <section class="faces" id="faces"></section>
+
+  <h2>Mosaicos repetidos · 6×6 por face</h2>
+  <section id="mosaics"></section>
+
+  <h2>Blocos vizinhos com variação da fonte</h2>
+  <section id="variants"></section>
+
+  <h2>Ícone 3D e comparação de materiais</h2>
+  <section id="materials"></section>
+  <p class="note">Os seis recortes continuam sendo os pixels da imagem enviada. O offset cíclico por bloco escolhe qual deles aparece em cada direção, mantendo as seis faces distintas e reduzindo a repetição óbvia em paredes extensas.</p>
+</main>
+<script type="module">
+import { BLOCKS, ID, TILE, TILE_PX } from '../world-catalog.js';
+import { createTilePixelSource, createTextureTools } from '../world-textures.js';
+import { cobbleAtlasPixel, cobbleAtlasAssetUrl, cobbleFacePixel, COBBLE_ATLAS_FACE_CELLS, loadCobbleAtlasImage } from '../world-cobble-textures.js';
+import { variantTile } from '../src/world/world-geometry.js';
+
+const pixel = createTilePixelSource();
+const faces = Object.freeze({
+  '+Z': 'Frente · +Z', '+X': 'Direita · +X', '+Y': 'Topo · +Y',
+  '-Z': 'Fundo · -Z', '-X': 'Esquerda · -X', '-Y': 'Base · -Y',
+});
+
+function frame(parent, title, detail, width, height, displayWidth, draw) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width; canvas.height = height;
+  canvas.style.width = `${displayWidth}px`;
+  const context = canvas.getContext('2d');
+  context.imageSmoothingEnabled = false;
+  draw(context, canvas);
+  const figure = document.createElement('figure');
+  const caption = document.createElement('figcaption');
+  caption.textContent = title;
+  if (detail) {
+    const small = document.createElement('small');
+    small.textContent = detail;
+    caption.append(small);
+  }
+  figure.append(canvas, caption);
+  document.getElementById(parent).append(figure);
+  return { canvas, context };
+}
+
+function paintPixels(context, width, height, read) {
+  const image = context.createImageData(width, height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const color = read(x, y) ?? [0, 0, 0, 0];
+    const at = (y * width + x) * 4;
+    image.data[at] = color[0]; image.data[at + 1] = color[1]; image.data[at + 2] = color[2];
+    image.data[at + 3] = color[3] ?? 255;
+  }
+  context.putImageData(image, 0, 0);
+}
+
+const sheet = frame('sheet', 'PNG fonte · 1248×832', 'grade lógica em seis regiões de 416×416', 96, 64, 576, () => {});
+const image = await loadCobbleAtlasImage();
+if (image) {
+  sheet.context.drawImage(image, 0, 0, 96, 64);
+  sheet.context.save();
+  sheet.context.strokeStyle = 'rgba(225, 243, 248, .82)';
+  sheet.context.lineWidth = 0.35;
+  for (let column = 0; column <= 3; column++) {
+    sheet.context.beginPath(); sheet.context.moveTo(column * 32, 0); sheet.context.lineTo(column * 32, 64); sheet.context.stroke();
+  }
+  for (let row = 0; row <= 2; row++) {
+    sheet.context.beginPath(); sheet.context.moveTo(0, row * 32); sheet.context.lineTo(96, row * 32); sheet.context.stroke();
+  }
+  sheet.context.restore();
+} else {
+  paintPixels(sheet.context, 96, 64, (x, y) => cobbleAtlasPixel(x, y));
+  sheet.canvas.dataset.fallback = 'true';
+}
+sheet.canvas.dataset.url = cobbleAtlasAssetUrl();
+
+for (const cell of COBBLE_ATLAS_FACE_CELLS) {
+  const title = `${faces[cell.face]} · ${cell.face}`;
+  const detail = `recorte ${cell.sourceCell}×${cell.sourceCell} · tile ${cell.tile} · coluna ${cell.column + 1}, linha ${cell.row + 1}`;
+  frame('faces', title, detail, TILE_PX, TILE_PX, 192,
+    context => paintPixels(context, TILE_PX, TILE_PX, (x, y) => cobbleFacePixel(cell.face, x, y)));
+  frame('mosaics', `Mosaico ${cell.face}`, '6×6 · repetição literal do recorte enviado', TILE_PX * 6, TILE_PX * 6, 288,
+    context => paintPixels(context, TILE_PX * 6, TILE_PX * 6,
+      (x, y) => cobbleFacePixel(cell.face, x % TILE_PX, y % TILE_PX)));
+}
+
+frame('variants', 'Parede COBBLE · recortes por coordenada', '6×6 blocos · escolha cíclica determinística', TILE_PX * 6, TILE_PX * 6, 384,
+  context => paintPixels(context, TILE_PX * 6, TILE_PX * 6, (x, y) => {
+    const blockX = Math.floor(x / TILE_PX), blockZ = Math.floor(y / TILE_PX);
+    const tile = variantTile(TILE.COBBLE, blockX, 0, blockZ);
+    return pixel(tile, x % TILE_PX, y % TILE_PX);
+  }));
+
+const tools = createTextureTools({});
+const blockIcon = tools.spritePixels('block', String(ID.COBBLE));
+frame('materials', 'Ícone 3D do Pedregulho', 'topo e duas laterais do catálogo', TILE_PX, TILE_PX, 192,
+  context => paintPixels(context, TILE_PX, TILE_PX, (x, y) => blockIcon[y][x]));
+for (const [label, tile, detail] of [
+  ['Pedra · STONE', TILE.STONE, 'rocha monolítica'],
+  ['Pedregulho · COBBLE', TILE.COBBLE, 'folha enviada · frente +Z'],
+  ['Cascalho · GRAVEL', TILE.GRAVEL, 'granulado mineral'],
+  ['Terra · DIRT', TILE.DIRT, 'solo do terreno'],
+  ['Areia · SAND', TILE.SAND, 'sedimento claro'],
+]) {
+  frame('materials', label, detail, TILE_PX, TILE_PX, 160,
+    context => paintPixels(context, TILE_PX, TILE_PX, (x, y) => pixel(tile, x, y)));
+}
+</script>
+</html>

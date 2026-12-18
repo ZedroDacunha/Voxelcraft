@@ -1,7 +1,7 @@
 import { atlasUV, BLOCKS, ID, TILE_PX } from './world-catalog.js';
 import { createTilePixelSource } from './src/textures/block-textures.js';
 import { DEFAULT_BLOCK_FACING, tileForBlockFace } from './world-block-orientation.js';
-import { stoneTileForFace } from './src/world/world-geometry.js';
+import { stoneTileForFace, cobbleTileForFace } from './src/world/world-geometry.js';
 import {
     brightestExposedLight, lightLevelOrZero, particleLightInto, sceneAmbientInto,
     PARTICLE_LIGHT_TUNING,
@@ -64,7 +64,8 @@ export function chipPaletteFor(type, faceKind = 'side', faceDirection = null) {
     const tile = tiles
         ? type === ID.STONE
             ? stoneTileForFace(direction)
-            : tileForBlockFace(tiles, faceKind, direction, DEFAULT_BLOCK_FACING)
+            : type === ID.COBBLE ? cobbleTileForFace(direction)
+                : tileForBlockFace(tiles, faceKind, direction, DEFAULT_BLOCK_FACING)
         : null;
     const key = `${type}|${faceKind}|${tile ?? 'none'}`;
     const cached = chipPalettes.get(key);

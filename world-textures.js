@@ -8,6 +8,10 @@ import {
     stonePixel as stoneSidePixel, stoneTopPixel, stoneBottomPixel,
     stoneSideXPixel, stoneSideNegativeZPixel,
 } from './world-stone-textures.js';
+import {
+    COBBLE_ATLAS_FACE_CELLS, COBBLE_ATLAS_SOURCE_SIZE, COBBLE_TILE_TO_FACE,
+    loadCobbleAtlasImage, cobbleFacePixel,
+} from './world-cobble-textures.js';
 import { hash2, mulberry32 } from './world-math.js';
 import { copperArmorSprite } from './world-copper-armor-icons.js';
 import { ironArmorSprite } from './world-iron-armor-icons.js';
@@ -128,36 +132,6 @@ export function speleothemPixel(role, x, y) {
  */
 export function stonePixel(x, y, alt = 0) {
     return stoneSidePixel(x, y, alt);
-}
-
-function cobblePixel(x, y, variant) {
-    let closest = Infinity, second = Infinity, nearestSite = null;
-    const cellX = Math.floor(x / 8), cellY = Math.floor(y / 8);
-    for (let gy = cellY - 1; gy <= cellY + 1; gy++) for (let gx = cellX - 1; gx <= cellX + 1; gx++) {
-        const wrappedX = ((gx % 4) + 4) % 4, wrappedY = ((gy % 4) + 4) % 4;
-        const seed = 3701 + wrappedX * 67 + wrappedY * 131 + variant * 977;
-        const siteX = gx * 8 + 4 + (hash2(wrappedX, wrappedY, seed) - 0.5) * 3;
-        const siteY = gy * 8 + 4 + (hash2(wrappedY, wrappedX, seed + 1) - 0.5) * 3;
-        const distance = (x - siteX) ** 2 + (y - siteY) ** 2;
-        if (distance < closest) {
-            second = closest;
-            closest = distance;
-            nearestSite = { x: siteX, y: siteY, seed, wrappedX, wrappedY };
-        } else if (distance < second) second = distance;
-    }
-
-    const { x: siteX, y: siteY, seed, wrappedX, wrappedY } = nearestSite;
-    const edgeNoise = hash2(Math.floor((x - siteX + 12) / 2), Math.floor((y - siteY + 12) / 2), seed + 3);
-    if (Math.sqrt(second) - Math.sqrt(closest) < 0.8 + edgeNoise * 1.9) {
-        const seam = 48 + hash2(Math.floor(x / 2), Math.floor(y / 2), seed + 5) * 28;
-        return [seam, seam + 2, seam + 3];
-    }
-
-    const patch = hash2(Math.floor((x - siteX) / 2), Math.floor((y - siteY) / 2), seed + 7);
-    const grain = hash2(Math.floor((x - siteX) / 2), Math.floor((y - siteY) / 2), seed + 11);
-    const blockShade = 106 + Math.floor(hash2(wrappedX, wrappedY, seed + 13) * 5) * 4;
-    const shade = blockShade + (patch < 0.14 ? -15 : patch > 0.86 ? 17 : 0) + (grain - 0.5) * 11;
-    return [shade, shade + 1, shade + 2];
 }
 
 /**
@@ -1223,6 +1197,8 @@ export function createTilePixelSource() {
             noiseSample++;
             return (value * 2 - 1) * radius;
         };
+        const cobbleFace = COBBLE_TILE_TO_FACE[tile];
+        if (cobbleFace) return cobbleFacePixel(cobbleFace, x, y);
         if (isMineralOreTile(tile)) return createMineralOrePixel(tile, x, y, stonePixel);
         switch (tile) {
             case TILE.GRASS_TOP:
@@ -1243,9 +1219,6 @@ export function createTilePixelSource() {
                 return stoneSideXPixel(x, y);
             case TILE.STONE_SIDE_Z_NEG:
                 return stoneSideNegativeZPixel(x, y);
-            case TILE.COBBLE: {
-                return cobblePixel(x, y, alt);
-            }
             case TILE.WOOD:
                 return trunkBarkPixel(x, y);
             case TILE.WOOD_END:
@@ -1985,7 +1958,10 @@ export function createTextureTools(THREE) {
         canvas.height = ATLAS_ROWS * TILE_PX;
         const ctx = canvas.getContext('2d', { alpha: true });
         ctx.imageSmoothingEnabled = false;
-        const exactStoneTiles = new Set(STONE_ATLAS_FACE_CELLS.map(cell => cell.tile));
+        const exactSourceTiles = new Set([
+            ...STONE_ATLAS_FACE_CELLS.map(cell => cell.tile),
+            ...COBBLE_ATLAS_FACE_CELLS.map(cell => cell.tile),
+        ]);
         const pixel = createTilePixelSource();
         for (const tile of Object.values(TILE)) {
             const { x: originX, y: originY } = atlasTileRect(tile);
@@ -1993,7 +1969,7 @@ export function createTextureTools(THREE) {
                 const raw = pixel(tile, x, y);
                 if (raw[3] === 0) continue;
                 const c = raw.slice(0, 3).map(v => {
-                    const color = exactStoneTiles.has(tile) ? Math.round(v) : Math.round(v / 8) * 8;
+                    const color = exactSourceTiles.has(tile) ? Math.round(v) : Math.round(v / 8) * 8;
                     return Math.max(0, Math.min(255, color));
                 });
                 ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
@@ -2023,9 +1999,9 @@ export function createTextureTools(THREE) {
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
         // The deterministic pixel source above is the synchronous Node/headless
-        // fallback. In browsers the original 3×2, 1248×832 PNG is canonical:
-        // each 416×416 crop is reduced to its 32×32 atlas slot with nearest-neighbor.
-        // The same source samples feed icons, mineral underlays and break particles.
+        // fallback. In browsers each untouched 1248×832 source is canonical: its
+        // six 416×416 regions are reduced into 32×32 atlas slots, nearest-neighbor.
+        // The same source samples feed block icons and, for STONE, mineral/chip art.
         void loadStoneAtlasImage().then(image => {
             if (!image || typeof canvas.getContext !== 'function') return;
             const atlasContext = canvas.getContext('2d');
@@ -2035,6 +2011,19 @@ export function createTextureTools(THREE) {
                 const rect = atlasTileRect(cell.tile);
                 atlasContext.drawImage(image,
                     cell.sourceX, cell.sourceY, STONE_ATLAS_SOURCE_SIZE.cell, STONE_ATLAS_SOURCE_SIZE.cell,
+                    rect.x, rect.y, TILE_PX, TILE_PX);
+            }
+            tex.needsUpdate = true;
+        }).catch(() => {});
+        void loadCobbleAtlasImage().then(image => {
+            if (!image || typeof canvas.getContext !== 'function') return;
+            const atlasContext = canvas.getContext('2d');
+            if (!atlasContext) return;
+            atlasContext.imageSmoothingEnabled = false;
+            for (const cell of COBBLE_ATLAS_FACE_CELLS) {
+                const rect = atlasTileRect(cell.tile);
+                atlasContext.drawImage(image,
+                    cell.sourceX, cell.sourceY, COBBLE_ATLAS_SOURCE_SIZE.cell, COBBLE_ATLAS_SOURCE_SIZE.cell,
                     rect.x, rect.y, TILE_PX, TILE_PX);
             }
             tex.needsUpdate = true;

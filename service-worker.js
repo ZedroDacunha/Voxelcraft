@@ -120,6 +120,7 @@ const MINIMUM_SHELL = [
     './tools/cavernas-preview.html',
     './tools/estalactites-preview.html',
     './tools/pedra-textura-preview.html',
+    './tools/pedregulho-textura-preview.html',
     './tools/rachaduras-preview.html',
     './world-terrain.js',
     './world-save-codec.js',
@@ -143,12 +144,13 @@ const MINIMUM_SHELL = [
 // Imagens que o jogo carrega já dentro do mundo (não aparecem no index.html).
 // Ficam guardadas na URL sem versão, como rede de segurança: se a versão do
 // arquivo mudar e o jogador estiver sem rede, ainda desenha a textura anterior.
-// O teste confere todos os PNGs do capim e a folha STONE nesta lista.
+// O teste confere todos os PNGs do capim e as folhas STONE/COBBLE nesta lista.
 const IMAGES = [
     './assets/tall-grass-short-v2.png',
     './assets/tall-grass-medium-v2.png',
     './assets/tall-grass-tall-v2.png',
     './assets/stone-atlas-v1.png',
+    './assets/cobble-atlas-v1.png',
 ];
 
 self.addEventListener('install', (event) => {

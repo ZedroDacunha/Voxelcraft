@@ -23,7 +23,20 @@ export function isFrontFace(faceDirection, facing = DEFAULT_BLOCK_FACING) {
     return faceDirection[0] === vector[0] && faceDirection[2] === vector[2] && faceDirection[1] === 0;
 }
 
+function cardinalFaceKey(direction) {
+    const x = Number(direction?.[0]) || 0;
+    const y = Number(direction?.[1]) || 0;
+    const z = Number(direction?.[2]) || 0;
+    if (Math.abs(y) >= Math.abs(x) && Math.abs(y) >= Math.abs(z) && y !== 0) return y > 0 ? '+Y' : '-Y';
+    if (Math.abs(x) >= Math.abs(z) && x !== 0) return x > 0 ? '+X' : '-X';
+    if (z !== 0) return z > 0 ? '+Z' : '-Z';
+    return null;
+}
+
 export function tileForBlockFace(tiles, faceKind, faceDirection, facing = DEFAULT_BLOCK_FACING) {
+    const directionKey = cardinalFaceKey(faceDirection);
+    const directionalTile = directionKey ? tiles.directional?.[directionKey] : undefined;
+    if (directionalTile !== undefined) return directionalTile;
     if (tiles.front !== undefined && isFrontFace(faceDirection, facing)) return tiles.front;
     return tiles[faceKind];
 }

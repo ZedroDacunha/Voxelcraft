@@ -97,7 +97,7 @@ test('o worker monta a lista do que guardar a partir do index.html', () => {
     assert.match(worker, /catch \(error\) \{\n\s+\/\/ Sem a página/, 'página ilegível não derruba a instalação');
 });
 
-test('as imagens do jogo (capim e folha STONE) estão na lista offline do worker', () => {
+test('as imagens do jogo (capim e folhas STONE/COBBLE) estão na lista offline do worker', () => {
     const start = worker.indexOf('const IMAGES = [');
     const end = worker.indexOf('];', start);
     assert.ok(start > 0 && end > start, 'service worker declara IMAGES');
@@ -110,6 +110,10 @@ test('as imagens do jogo (capim e folha STONE) estão na lista offline do worker
     const stone = read('world-stone-textures.js');
     assert.match(stone, /STONE_ATLAS_ASSET\s*=\s*['"]\.\/assets\/stone-atlas-v1\.png['"]/);
     assert.ok(listedSet.has('./assets/stone-atlas-v1.png'), 'a folha STONE entra no cache offline');
+    const cobble = read('world-cobble-textures.js');
+    assert.match(cobble, /COBBLE_ATLAS_ASSET\s*=\s*['"]\.\/assets\/cobble-atlas-v1\.png['"]/);
+    assert.ok(listedSet.has('./assets/cobble-atlas-v1.png'), 'a folha COBBLE entra no cache offline');
+    assert.ok(worker.includes("'./tools/pedregulho-textura-preview.html'"), 'o preview COBBLE entra no shell offline');
     for (const url of listed) assert.ok(exists(url.replace(/^\.\//, '')), `${url} existe no repositório`);
 });
 
