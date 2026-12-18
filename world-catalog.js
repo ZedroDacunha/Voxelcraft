@@ -73,11 +73,13 @@ export const TILE = { GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, WOOD: 4, C
                GLOW_MUSHROOM_CAP_RED: 47, GLOW_MUSHROOM_CAP_BLUE: 48, GLOW_MUSHROOM_STEM: 49,
                GLOW_MUSHROOM_CAP_RED_TOP: 50, GLOW_MUSHROOM_CAP_BLUE_TOP: 51,
                GLOW_MUSHROOM_GILLS: 52, GLOW_MUSHROOM_GILLS_SIDE: 53,
-               // Materiais novos do deserto. O arenito usa seis tiles da folha 3×2;
-               // os quatro extras ocupam slots livres sem renumerar os existentes.
+               // Materiais novos do deserto. O arenito e o cacto usam folhas 3×2;
+               // os tiles extras ocupam slots livres sem renumerar os existentes.
                SANDSTONE: 71, SANDSTONE_TOP: 72, CACTUS: 73, CACTUS_TOP: 74, DRY_BUSH: 75,
                SANDSTONE_SIDE_X_POS: 76, SANDSTONE_SIDE_Z_NEG: 77,
-               SANDSTONE_SIDE_X_NEG: 78, SANDSTONE_BOTTOM: 79 };
+               SANDSTONE_SIDE_X_NEG: 78, SANDSTONE_BOTTOM: 79,
+               CACTUS_SIDE_X_POS: 80, CACTUS_SIDE_Z_NEG: 81,
+               CACTUS_SIDE_X_NEG: 82, CACTUS_BOTTOM: 83 };
 /** Nomes legados dos tiles do cogumelo (a Etapa 2 trocou turquesa/âmbar por rubi/cobalto). */
 export const LEGACY_TILE_ALIASES = Object.freeze({
     GLOW_MUSHROOM_CAP: 47, GLOW_MUSHROOM_CAP_AMBER: 48,
@@ -267,9 +269,18 @@ export const BLOCKS = {
     },
     // Cacto: o volume vivo é instanciado (haste + braços), mas segue sólido na
     // colisão; as células verticais continuam sendo voxels normais no save.
-    [ID.CACTUS]: { name: 'Cacto', hardness: 0.4, drop: ID.CACTUS, tool: null,
+    [ID.CACTUS]: {
+        name: 'Cacto', hardness: 0.4, drop: ID.CACTUS, tool: null,
         render: 'instanced', desertFeature: 'cactus', solid: true, opaque: false,
-        tiles: { top: TILE.CACTUS_TOP, side: TILE.CACTUS, bottom: TILE.CACTUS_TOP } },
+        tiles: {
+            top: TILE.CACTUS_TOP, side: TILE.CACTUS, iconRight: TILE.CACTUS_SIDE_X_POS,
+            bottom: TILE.CACTUS_BOTTOM,
+            directional: {
+                '+Z': TILE.CACTUS, '+X': TILE.CACTUS_SIDE_X_POS, '+Y': TILE.CACTUS_TOP,
+                '-Z': TILE.CACTUS_SIDE_Z_NEG, '-X': TILE.CACTUS_SIDE_X_NEG, '-Y': TILE.CACTUS_BOTTOM,
+            },
+        },
+    },
     // Arbusto seco: planta pequena e não sólida, sempre apoiada em areia/arenito.
     [ID.DRY_BUSH]: { name: 'Arbusto seco', hardness: 0, drop: ID.STICK, dropChance: 0.45,
         collectible: false, tool: null, render: 'instanced', desertFeature: 'dry-bush',

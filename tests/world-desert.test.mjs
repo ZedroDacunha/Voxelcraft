@@ -24,6 +24,7 @@ import {
     supportsCactus,
 } from '../src/world/world-desert.js';
 import {
+    cactusBottomPixel,
     cactusPixel,
     cactusTopPixel,
     dryBushPixel,
@@ -199,7 +200,7 @@ test('findSpawn evita o deserto', () => {
 });
 
 test('as texturas do deserto variam e repetem sem costura', () => {
-    const pixels = [sandstonePixel, cactusPixel, cactusTopPixel, dryBushPixel];
+    const pixels = [sandstonePixel, cactusPixel, cactusTopPixel, cactusBottomPixel, dryBushPixel];
     for (const pixel of pixels) {
         for (let coordinate = 0; coordinate < 32; coordinate++) {
             assert.deepEqual(pixel(coordinate, 0), pixel(coordinate, 32));
@@ -215,7 +216,11 @@ test('as texturas do deserto variam e repetem sem costura', () => {
         assert.ok(colors.size > 4, 'a textura não é um preenchimento plano');
     }
     const tiles = createTilePixelSource();
-    for (const tile of [TILE.SANDSTONE, TILE.SANDSTONE_TOP, TILE.CACTUS, TILE.CACTUS_TOP, TILE.DRY_BUSH]) {
+    for (const tile of [
+        TILE.SANDSTONE, TILE.SANDSTONE_TOP, TILE.CACTUS, TILE.CACTUS_SIDE_X_POS,
+        TILE.CACTUS_TOP, TILE.CACTUS_SIDE_Z_NEG, TILE.CACTUS_SIDE_X_NEG,
+        TILE.CACTUS_BOTTOM, TILE.DRY_BUSH,
+    ]) {
         const color = tiles(tile, 8, 12);
         assert.ok(Array.isArray(color) && color.length >= 3, `tile ${tile} está ligado ao atlas`);
     }

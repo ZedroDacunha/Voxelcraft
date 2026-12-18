@@ -1,4 +1,4 @@
-import { cactusPixel, cactusTopPixel, dryBushPixel, gravelPixel, sandPixel } from './src/textures/block-textures.js';
+import { dryBushPixel, gravelPixel, sandPixel } from './src/textures/block-textures.js';
 import { woolPixel } from './src/textures/wool-textures.js';
 import { soilPixel, grassTopPixel, grassSidePixel } from './world-ground-textures.js';
 import { trunkBarkPixel, trunkEndPixel } from './world-trunk-textures.js';
@@ -16,6 +16,10 @@ import {
     SANDSTONE_ATLAS_FACE_CELLS, SANDSTONE_ATLAS_SOURCE_SIZE, SANDSTONE_TILE_TO_FACE,
     loadSandstoneAtlasImage, sandstoneFacePixel,
 } from './world-sandstone-textures.js';
+import {
+    CACTUS_ATLAS_FACE_CELLS, CACTUS_ATLAS_SOURCE_SIZE, CACTUS_TILE_TO_FACE,
+    loadCactusAtlasImage, cactusFacePixel,
+} from './world-cactus-textures.js';
 import { hash2, mulberry32 } from './world-math.js';
 import { copperArmorSprite } from './world-copper-armor-icons.js';
 import { ironArmorSprite } from './world-iron-armor-icons.js';
@@ -1397,9 +1401,12 @@ export function createTilePixelSource() {
             case TILE.SANDSTONE_BOTTOM:
                 return sandstoneFacePixel(SANDSTONE_TILE_TO_FACE[tile], x, y);
             case TILE.CACTUS:
-                return cactusPixel(x, y);
             case TILE.CACTUS_TOP:
-                return cactusTopPixel(x, y);
+            case TILE.CACTUS_SIDE_X_POS:
+            case TILE.CACTUS_SIDE_Z_NEG:
+            case TILE.CACTUS_SIDE_X_NEG:
+            case TILE.CACTUS_BOTTOM:
+                return cactusFacePixel(CACTUS_TILE_TO_FACE[tile], x, y);
             case TILE.DRY_BUSH:
                 return dryBushPixel(x, y);
             case TILE.TORCH_FLAME: {
@@ -1979,6 +1986,7 @@ export function createTextureTools(THREE) {
             ...STONE_ATLAS_FACE_CELLS.map(cell => cell.tile),
             ...COBBLE_ATLAS_FACE_CELLS.map(cell => cell.tile),
             ...SANDSTONE_ATLAS_FACE_CELLS.map(cell => cell.tile),
+            ...CACTUS_ATLAS_FACE_CELLS.map(cell => cell.tile),
         ]);
         const pixel = createTilePixelSource();
         for (const tile of Object.values(TILE)) {
@@ -2055,6 +2063,19 @@ export function createTextureTools(THREE) {
                 const rect = atlasTileRect(cell.tile);
                 atlasContext.drawImage(image,
                     cell.sourceX, cell.sourceY, SANDSTONE_ATLAS_SOURCE_SIZE.cell, SANDSTONE_ATLAS_SOURCE_SIZE.cell,
+                    rect.x, rect.y, TILE_PX, TILE_PX);
+            }
+            tex.needsUpdate = true;
+        }).catch(() => {});
+        void loadCactusAtlasImage().then(image => {
+            if (!image || typeof canvas.getContext !== 'function') return;
+            const atlasContext = canvas.getContext('2d');
+            if (!atlasContext) return;
+            atlasContext.imageSmoothingEnabled = false;
+            for (const cell of CACTUS_ATLAS_FACE_CELLS) {
+                const rect = atlasTileRect(cell.tile);
+                atlasContext.drawImage(image,
+                    cell.sourceX, cell.sourceY, CACTUS_ATLAS_SOURCE_SIZE.cell, CACTUS_ATLAS_SOURCE_SIZE.cell,
                     rect.x, rect.y, TILE_PX, TILE_PX);
             }
             tex.needsUpdate = true;

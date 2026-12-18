@@ -41,7 +41,7 @@
 <body>
   <main>
     <h1>Deserto</h1>
-    <p class="intro">Prévia isométrica amostrada pelo <code>TerrainGenerator</code> real: dunas, bacia de oásis, água, gramado, cactos, arbustos secos e árvores determinísticas. As amostras ao lado vêm dos mesmos pixels procedurais do atlas.</p>
+    <p class="intro">Prévia isométrica amostrada pelo <code>TerrainGenerator</code> real: dunas, bacia de oásis, água, gramado, cactos, arbustos secos e árvores determinísticas. As amostras ao lado vêm dos atlas originais e das texturas do jogo.</p>
     <div class="controls">
       <label for="seed">Semente do mundo
         <input id="seed" type="number" step="1" value="12345">
@@ -118,8 +118,12 @@ function addTextureSamples() {
   const figures = [
     ['Arenito · face estratificada', TILE.SANDSTONE],
     ['Arenito · topo', TILE.SANDSTONE_TOP],
-    ['Cacto · laterais', TILE.CACTUS],
-    ['Cacto · topo', TILE.CACTUS_TOP],
+    ['Cacto · +Z', TILE.CACTUS],
+    ['Cacto · +X', TILE.CACTUS_SIDE_X_POS],
+    ['Cacto · topo +Y', TILE.CACTUS_TOP],
+    ['Cacto · -Z', TILE.CACTUS_SIDE_Z_NEG],
+    ['Cacto · -X', TILE.CACTUS_SIDE_X_NEG],
+    ['Cacto · base -Y', TILE.CACTUS_BOTTOM],
     ['Arbusto seco', TILE.DRY_BUSH],
   ];
   const target = document.getElementById('textures');

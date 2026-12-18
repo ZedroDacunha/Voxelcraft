@@ -16,6 +16,7 @@
 // `world-cave-speleothems-render.js`), para a junção com a pedra não aparecer.
 import { ATLAS_UV_PAD_PX, atlasUV, LIGHT_SPECTRA } from '../../world-catalog.js';
 import { FACES } from '../../world-faces.js';
+import { tileForBlockFace } from '../../world-block-orientation.js';
 import { WARM_LIGHT_GLSL } from '../../world-lighting-effects.js';
 import { GLOW_MUSHROOM_SHAPES, GLOW_MUSHROOM_VARIANTS, glowMushroomBoxes } from './world-cave-features.js';
 import { GLOW_MUSHROOM_CAP_TOP } from '../../world-textures.js';
@@ -117,7 +118,7 @@ export function buildCaveBoxesGeometry(THREE, boxes) {
         for (const face of FACES) {
             if (face.dir[1] === -1 && escondidaPorBaixo) continue;
             if (faceEmbutida(boxes, index, face)) continue;
-            const tile = part.tiles[face.kind] ?? part.tiles.side;
+            const tile = tileForBlockFace(part.tiles, face.kind, face.dir) ?? part.tiles.side;
             const { u0, v0, uWidth, vHeight } = atlasUV(tile, ATLAS_UV_PAD_PX);
             // Projeção planar: o tile cobre um volume do modelo inteiro (o chapéu,
             // a haste), não a caixa — assim os níveis de uma cúpula compartilham

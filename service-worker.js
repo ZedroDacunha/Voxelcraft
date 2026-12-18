@@ -149,7 +149,7 @@ const MINIMUM_SHELL = [
 // Imagens que o jogo carrega já dentro do mundo (não aparecem no index.html).
 // Ficam guardadas na URL sem versão, como rede de segurança: se a versão do
 // arquivo mudar e o jogador estiver sem rede, ainda desenha a textura anterior.
-// O teste confere todos os PNGs do capim e as folhas STONE/COBBLE/SANDSTONE nesta lista.
+// O teste confere todos os PNGs do capim e as folhas STONE/COBBLE/SANDSTONE/CACTUS nesta lista.
 const IMAGES = [
     './assets/tall-grass-short-v2.png',
     './assets/tall-grass-medium-v2.png',
@@ -157,6 +157,7 @@ const IMAGES = [
     './assets/stone-atlas-v1.png',
     './assets/cobble-atlas-v1.png',
     './assets/sandstone-atlas-v1.png',
+    './assets/cactus-atlas-v1.png',
 ];
 
 self.addEventListener('install', (event) => {
