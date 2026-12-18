@@ -7,6 +7,7 @@ import {
 import { STONE_ATLAS_FACE_CELLS, STONE_ATLAS_SOURCE_SIZE } from '../world-stone-textures.js';
 import { COBBLE_ATLAS_FACE_CELLS, COBBLE_ATLAS_SOURCE_SIZE } from '../world-cobble-textures.js';
 import { SANDSTONE_ATLAS_FACE_CELLS, SANDSTONE_ATLAS_SOURCE_SIZE } from '../world-sandstone-textures.js';
+import { CACTUS_ATLAS_FACE_CELLS, CACTUS_ATLAS_SOURCE_SIZE } from '../world-cactus-textures.js';
 
 // O atlas é desenhado em um canvas; aqui trocamos o canvas por um gravador de
 // fillRect para conferir, sem navegador, que cada tile cai na célula certa.
@@ -66,11 +67,13 @@ test('createAtlasTexture usa a grade e não desenha fora do canvas', async () =>
         assert.ok(d.y >= 0 && d.y + d.h <= canvas.height, `pixel desenhado fora da altura: ${JSON.stringify(d)}`);
     }
     assert.equal(imageDraws.length, STONE_ATLAS_FACE_CELLS.length + COBBLE_ATLAS_FACE_CELLS.length
-        + SANDSTONE_ATLAS_FACE_CELLS.length, 'as folhas STONE, COBBLE e SANDSTONE assam seis células cada');
+        + SANDSTONE_ATLAS_FACE_CELLS.length + CACTUS_ATLAS_FACE_CELLS.length,
+    'as folhas STONE, COBBLE, SANDSTONE e CACTUS assam seis células cada');
     for (const [asset, cells, sourceSize] of [
         ['stone-atlas-v1.png', STONE_ATLAS_FACE_CELLS, STONE_ATLAS_SOURCE_SIZE],
         ['cobble-atlas-v1.png', COBBLE_ATLAS_FACE_CELLS, COBBLE_ATLAS_SOURCE_SIZE],
         ['sandstone-atlas-v1.png', SANDSTONE_ATLAS_FACE_CELLS, SANDSTONE_ATLAS_SOURCE_SIZE],
+        ['cactus-atlas-v1.png', CACTUS_ATLAS_FACE_CELLS, CACTUS_ATLAS_SOURCE_SIZE],
     ]) {
         const drawsForAsset = imageDraws.filter(args => new URL(args[0].url).pathname.endsWith(`/${asset}`));
         assert.equal(drawsForAsset.length, cells.length, `${asset} assa seis regiões`);

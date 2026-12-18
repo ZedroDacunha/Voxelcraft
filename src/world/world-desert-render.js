@@ -5,7 +5,13 @@ import { buildCaveBoxesGeometry, createCaveFeatureMaterial } from './world-cave-
 
 const geometryCache = new WeakMap();
 
-const CACTUS_TILES = Object.freeze({ top: TILE.CACTUS_TOP, side: TILE.CACTUS, bottom: TILE.CACTUS_TOP });
+const CACTUS_TILES = Object.freeze({
+    top: TILE.CACTUS_TOP, side: TILE.CACTUS, bottom: TILE.CACTUS_BOTTOM,
+    directional: Object.freeze({
+        '+Z': TILE.CACTUS, '+X': TILE.CACTUS_SIDE_X_POS, '+Y': TILE.CACTUS_TOP,
+        '-Z': TILE.CACTUS_SIDE_Z_NEG, '-X': TILE.CACTUS_SIDE_X_NEG, '-Y': TILE.CACTUS_BOTTOM,
+    }),
+});
 const BUSH_TILES = Object.freeze({ top: TILE.DRY_BUSH, side: TILE.DRY_BUSH, bottom: TILE.DRY_BUSH });
 
 function cacheFor(THREE) {

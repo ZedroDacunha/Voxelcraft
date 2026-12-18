@@ -4,11 +4,13 @@
 // Re-exporta:
 //  - `world-textures.js`: fonte de pixels por tile e `stonePixel` (pedra base).
 //  - `world-sandstone-textures.js`: fallback síncrono derivado do atlas original.
+//  - `world-cactus-textures.js`: fallback síncrono derivado da folha do cacto.
 //  - `world-trunk-textures.js`: `trunkBarkPixel`, `trunkEndPixel` (tronco/árvore).
 //  - `world-tree-textures.js`: `BALANCED_TREE_TEXTURES`.
 
 export { createTilePixelSource, stonePixel } from '../../world-textures.js';
 export { sandstonePixel } from '../../world-sandstone-textures.js';
+export { cactusPixel, cactusTopPixel, cactusBottomPixel } from '../../world-cactus-textures.js';
 export { trunkBarkPixel, trunkEndPixel } from '../../world-trunk-textures.js';
 export { BALANCED_TREE_TEXTURES } from '../../world-tree-textures.js';
 
@@ -35,33 +37,6 @@ export function sandPixel(x, y) {
     if (relief < -0.39) return SAND_PALETTE[0];
     if (relief > 0.16) return SAND_PALETTE[2];
     return SAND_PALETTE[1];
-}
-
-const CACTUS_PALETTE = [[48, 91, 48], [63, 119, 58], [82, 143, 68], [115, 165, 82]];
-
-/** Laterais verdes estriadas com areolas claras, em repetição vertical contínua. */
-export function cactusPixel(x, y) {
-    const u = ((x % TILE_PX) + TILE_PX) % TILE_PX;
-    const v = ((y % TILE_PX) + TILE_PX) % TILE_PX;
-    const groove = ((u + Math.floor(Math.sin(v * 0.24) * 1.4)) % 8 + 8) % 8;
-    const grain = hash2(u, v, 77131);
-    const rib = groove <= 1 ? 1 : groove === 2 || groove === 7 ? 2 : 3;
-    const color = CACTUS_PALETTE[rib];
-    if (groove === 2 && v % 6 === 1 && grain > 0.18) return [177, 190, 132];
-    return color.map(channel => Math.max(0, Math.min(255,
-        Math.round(channel + (grain > 0.92 ? 8 : grain < 0.08 ? -7 : 0)))));
-}
-
-/** Topo circular do cacto: cutícula mais escura, centro com fibras claras. */
-export function cactusTopPixel(x, y) {
-    const u = ((x % TILE_PX) + TILE_PX) % TILE_PX;
-    const v = ((y % TILE_PX) + TILE_PX) % TILE_PX;
-    const distance = Math.hypot(u + 0.5 - TILE_PX / 2, v + 0.5 - TILE_PX / 2);
-    const grain = hash2(u, v, 77137);
-    if (distance > 14) return [43, 78, 42];
-    if (distance > 11) return [74, 125, 60];
-    if (distance < 4 || grain > 0.92) return [145, 170, 105];
-    return distance > 7 ? [89, 145, 69] : [113, 158, 81];
 }
 
 /** Arbusto ressequido em palha, ramos retorcidos em pixel art. */
