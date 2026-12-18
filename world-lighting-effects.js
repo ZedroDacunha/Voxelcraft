@@ -235,20 +235,20 @@ export function configureTorchFlicker(material, skyUniforms) {
              // vec3 e nao float: voxelWarmLight devolve a cor ambar inteira, e o
              // GLSL recusa atribuir um vec3 a float — o programa nao compilava e
              // o canvas ficava preto. O ramo neutro do ternario tambem e vec3.
-             vec3 caveWarm = voxelWarmLight(vTorchInfluence * torchFlicker);
              vec3 caveSteady = voxelWarmLight(vTorchInfluence);
              float caveHue = voxelHueStrengthOf(vLightHue);
-             vec3 caveTint = voxelTerrainEmission(caveWarm, caveSteady, vLightHue, caveHue);
-             // Anti-banda: modula a INTENSIDADE (nunca a matiz) e so no canal
-             // quente - o cogumelo continua estavel. O dither e' uma FRACAO do
-             // nivel (meio nivel de luz); dividir pelo pico converte o que era
-             // absoluto em fracao, mas o pico pode ser ZERO (uma face sem tocha
-             // nenhuma, onde so o ceu ilumina) — e divisao por zero em GLSL da
-             // Inf, que vira NaN e pinta a face de preto. A guarda preserva as
-             // faces sem luz artificial, exatamente como antes do dither.
-
              float cavePeak = max(max(caveSteady.r, caveSteady.g), caveSteady.b);
-             if (cavePeak > 0.0001) caveTint *= 1.0 + voxelLightDither(gl_FragCoord.xy) / cavePeak * (1.0 - caveHue);
+             float caveLevel = vTorchInfluence * torchFlicker;
+             // O meio-nivel de dither pertence ao nível normalizado da tocha,
+             // antes da curva quente não linear. Aplicá-lo ao emissivo e dividi-lo
+             // pelo pico fazia o nível 1/15 gerar uma contribuição negativa (ou
+             // várias vezes maior que a chama), cortando a areia em pixels pretos
+             // e claros. O clamp mantém a energia dentro de 0..1; matiz colorida
+             // continua estável e não recebe ruído.
+             if (cavePeak > 0.0001) caveLevel = clamp(caveLevel
+                 + voxelLightDither(gl_FragCoord.xy) * (1.0 - caveHue), 0.0, 1.0);
+             vec3 caveWarm = voxelWarmLight(caveLevel);
+             vec3 caveTint = voxelTerrainEmission(caveWarm, caveSteady, vLightHue, caveHue);
              totalEmissiveRadiance += voxelTorchAlbedo * (0.86 * caveTint);
              totalEmissiveRadiance += voxelTorchAlbedo * (0.48 * vFurnaceFlame * fireMask * firePulse);`);
         material.userData.torchFlickerShader = shader;

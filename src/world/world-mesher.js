@@ -7,7 +7,7 @@ import { FACES,faceNaBordaDaCelula } from '../../world-faces.js';
 import { DEFAULT_BLOCK_FACING,isFrontFace,tileForBlockFace } from '../../world-block-orientation.js';
 import { bedShapes,bedPart,bedColor } from '../../world-bed.js';
 import { NO_SHAPES,doorPartShape,stoneTileForFace,cobbleTileForFace,variantTile } from './world-geometry.js';
-import { averageCornerLight, voxelOcclusionWeight, readPackedRgbLight, createRgbLightBuffer } from './world-lighting.js';
+import { averageCornerLight, isLightTransparentDecoration, voxelOcclusionWeight, readPackedRgbLight, createRgbLightBuffer } from './world-lighting.js';
 import { createWaterSystemClass } from '../../world-water.js';
 import { acquireMeshScratch,storeMeshScratch,exactMeshBuffer } from '../../world-mesh-buffers.js';
 
@@ -34,6 +34,10 @@ export function sandConnectionEligible(type) {
     return type===ID.GRASS||type===ID.DIRT||type===ID.GRAVEL||type===ID.STONE;
 }
 function exposed(type) {return type===0||BLOCKS[type]?.opaque===false;}
+function terrainSkyDecoration(type) {
+    const block=BLOCKS[type];
+    return block?.render==='torch'||isLightTransparentDecoration(block);
+}
 /** Bloco da malha recortada — o que o shader `configureGrassWindShader` move. */
 function cutoutType(type) {return type!==0&&BLOCKS[type]?.render==='cutout';}
 /** Low byte: same level. High byte: sand one voxel above. */
@@ -261,7 +265,7 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
     const shade = scratch.shade ??= new Float32Array(4);
     // Matiz de canto do vértice: RGB 0..1 + força 0..1 (0 = quente puro).
     const hueShade = scratch.hueShade ??= new Float32Array(4);
-    const ambientOcclusionAt = (lx, y, lz, face, corner, includeAO = true) => {
+    const ambientOcclusionAt = (lx, y, lz, face, corner, includeAO = true, smoothDecorationSky = false) => {
         let axisA, axisB;
         if (face.dir[0] !== 0) { axisA = 1; axisB = 2; }
         else if (face.dir[1] !== 0) { axisA = 0; axisB = 2; }
@@ -269,6 +273,7 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
         const signA = corner.pos[axisA] === 0 ? -1 : 1;
         const signB = corner.pos[axisB] === 0 ? -1 : 1;
         const baseX = lx + face.dir[0], baseY = y + face.dir[1], baseZ = lz + face.dir[2];
+        const centerType = smoothDecorationSky ? blockAt(baseX, baseY, baseZ) : 0;
         let ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0;
         if (axisA === 0) ax = signA; else if (axisA === 1) ay = signA; else az = signA;
         if (axisB === 0) bx = signB; else if (axisB === 1) by = signB; else bz = signB;
@@ -285,10 +290,37 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
         // permanece no RGB e na força de emissão interpolada pelo rasterizador.
         const opaqueA = (includeAO?sideA:ambientOcclusionWeight(blockAt(baseX + ax, baseY + ay, baseZ + az))) === 1;
         const opaqueB = (includeAO?sideB:ambientOcclusionWeight(blockAt(baseX + bx, baseY + by, baseZ + bz))) === 1;
-        const sky = averageCornerLight(
-            skyLightAt(baseX, baseY, baseZ), skyLightAt(baseX + ax, baseY + ay, baseZ + az),
-            skyLightAt(baseX + bx, baseY + by, baseZ + bz),
-            skyLightAt(baseX + ax + bx, baseY + ay + by, baseZ + az + bz), opaqueA, opaqueB);
+        let skyCenter = skyLightAt(baseX, baseY, baseZ);
+        let skySideA = skyLightAt(baseX + ax, baseY + ay, baseZ + az);
+        let skySideB = skyLightAt(baseX + bx, baseY + by, baseZ + bz);
+        let skyCorner = skyLightAt(baseX + ax + bx, baseY + ay + by, baseZ + az + bz);
+        if (smoothDecorationSky) {
+            const decoratedCenter = terrainSkyDecoration(centerType);
+            const decoratedSideA = terrainSkyDecoration(sideAType);
+            const decoratedSideB = terrainSkyDecoration(sideBType);
+            const decoratedCorner = terrainSkyDecoration(cornerType);
+            if (decoratedCenter || decoratedSideA || decoratedSideB || decoratedCorner) {
+                // Sky light deliberately passes through sparse decorations such
+                // as cactus. Using the full value of one decorated voxel as a
+                // terrain corner paints its whole supporting SAND cell as a pale
+                // square. Estimate it from the other contributing cells around
+                // this corner; shared vertices see the same set, and block light
+                // (torch emission) remains untouched below.
+                let skySum = 0, skyCount = 0;
+                if (!decoratedCenter) { skySum += skyCenter; skyCount++; }
+                if (!decoratedSideA) { skySum += skySideA; skyCount++; }
+                if (!decoratedSideB) { skySum += skySideB; skyCount++; }
+                if (!decoratedCorner && !(opaqueA && opaqueB)) { skySum += skyCorner; skyCount++; }
+                if (skyCount) {
+                    const nearbySky = skySum / skyCount;
+                    if (decoratedCenter) skyCenter = nearbySky;
+                    if (decoratedSideA) skySideA = nearbySky;
+                    if (decoratedSideB) skySideB = nearbySky;
+                    if (decoratedCorner) skyCorner = nearbySky;
+                }
+            }
+        }
+        const sky = averageCornerLight(skyCenter, skySideA, skySideB, skyCorner, opaqueA, opaqueB);
         const local = averageCornerLight(
             blockLightAt(baseX, baseY, baseZ), blockLightAt(baseX + ax, baseY + ay, baseZ + az),
             blockLightAt(baseX + bx, baseY + by, baseZ + bz),
@@ -456,7 +488,7 @@ export function buildChunkMeshBuffers(snapshot,scratch={},borrow=false){
                             uvs[uv] = tileUV.u0 + c.uv[0] * tileUV.uWidth;
                             uvs[uv + 1] = tileUV.v0 + c.uv[1] * tileUV.vHeight;
                         }
-                        ambientOcclusionAt(lx, y, lz, f, c, renderMode !== 'liquid');
+                        ambientOcclusionAt(lx, y, lz, f, c, renderMode !== 'liquid', renderMode === 'opaque' && f.kind === 'top');
                         colors[p] = shade[0]; colors[p + 1] = shade[1]; colors[p + 2] = shade[2];
                         const torchSlot = vertex * 2;
                         torchInfluence[torchSlot] = shade[3];

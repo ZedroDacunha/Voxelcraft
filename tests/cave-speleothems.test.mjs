@@ -1159,9 +1159,11 @@ test('no breu e sob a tocha, a formação brilha como a STONE ao lado', async ()
     // duas pontas ficam pinadas: a curva quente e o caminho quente preservado.
     // `vec3` e não `float`: `voxelWarmLight` devolve a cor âmbar inteira. Com
     // `float` o programa não compila (o GLSL é estrito) e a tela fica preta.
-    // Dois vetores: um com o tremor da chama (`caveWarm`) e a base estável dele
-    // (`caveSteady`), que é o que o canal frio do cogumelo usa.
-    assert.match(efeitos, /vec3 caveWarm = voxelWarmLight\(vTorchInfluence \* torchFlicker\);/,
+    // Dois vetores: `caveWarm` usa o nível tremido/ditherizado da chama; `caveSteady`
+    // mantém a base estável que o canal frio do cogumelo usa.
+    assert.match(efeitos, /float caveLevel = vTorchInfluence \* torchFlicker;/,
+        'o nível quente do terreno perdeu o tremor da chama');
+    assert.match(efeitos, /vec3 caveWarm = voxelWarmLight\(caveLevel\);/,
         'a curva quente do terreno mudou');
     assert.match(efeitos, /vec3 caveSteady = voxelWarmLight\(vTorchInfluence\);/,
         'a base estável do canal frio sumiu');

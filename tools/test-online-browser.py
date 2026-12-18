@@ -222,6 +222,19 @@ async def main():
         for channel, (base, selected) in enumerate(zip(light["baseline"][:3], light["darkSelected"][:3])):
             assert abs(selected - (base + (dark_tint[channel] - base) * dark_fill)) <= 1, light
             assert abs(selected - base) < abs(light["selected"][channel] - base), light
+        cactus_ground = await host.evaluate("""async () => {
+            const { testCactusGroundLightingRender } = await import('/tools/test-cactus-ground-lighting-render.mjs');
+            return testCactusGroundLightingRender();
+        }""")
+        print("Areia/cactos/tocha em WebGL:", cactus_ground)
+        assert cactus_ground["faceCount"] > 100 and cactus_ground["pixelsPerCell"] == 32, cactus_ground
+        for patch in cactus_ground["skyOnly"]:
+            assert all(abs(delta) <= 5 for delta in patch["delta"]), patch
+        torch_ground = cactus_ground["torch"]
+        assert torch_ground["boost"][0] > 20 and torch_ground["boost"][0] > torch_ground["boost"][1] > torch_ground["boost"][2] > 0, cactus_ground
+        weak_torch = cactus_ground["lowTorch"]
+        assert abs(weak_torch["influence"] - (1 / 15)) < 1e-6, weak_torch
+        assert weak_torch["redDelta"]["minimum"] >= 0 and weak_torch["redDelta"]["mean"] > 0.5, weak_torch
         grass_light = await host.evaluate("""async () => {
             const { testGrassLightingRender } = await import("/tools/test-grass-lighting-render.mjs");
             return await testGrassLightingRender();
