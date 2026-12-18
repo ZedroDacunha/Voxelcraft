@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { inflateSync } from 'node:zlib';
 import {
     ATLAS_ROWS, BLOCKS, ID, TILE, TILE_PX, atlasUV,
@@ -8,8 +9,8 @@ import {
 import { createTilePixelSource, stonePixel } from '../world-textures.js';
 import { createTextureTools } from '../world-textures.js';
 import {
-    STONE_ATLAS_ASSET, STONE_ATLAS_FACE_CELLS, STONE_ATLAS_SIZE, STONE_PALETTE,
-    stoneAtlasAssetUrl, stoneAtlasPixel, stoneBottomPixel, stoneFacePixel,
+    STONE_ATLAS_ASSET, STONE_ATLAS_FACE_CELLS, STONE_ATLAS_SIZE, STONE_ATLAS_SOURCE_SIZE,
+    STONE_PALETTE, stoneAtlasAssetUrl, stoneAtlasPixel, stoneBottomPixel, stoneFacePixel,
     stoneSideNegativeZPixel, stoneSideXPixel, stoneTopPixel,
 } from '../world-stone-textures.js';
 import { stoneTileForFace } from '../src/world/world-geometry.js';
@@ -112,31 +113,41 @@ test('pedra mantém repetição 32×32, variação estratificada e compatibilida
     }
     const mean = rValues.reduce((a, b) => a + b, 0) / rValues.length;
     const std = Math.sqrt(rValues.reduce((a, b) => a + (b - mean) ** 2, 0) / rValues.length);
-    assert.ok(Math.abs(mean - 124) < 12, `média fora da faixa da pedra: ${mean.toFixed(1)}`);
+    assert.ok(mean >= 125 && mean <= 150, `média fora da faixa da pedra anexada: ${mean.toFixed(1)}`);
     assert.ok(std > 4, `desvio baixo demais: ${std.toFixed(1)}`);
     assert.ok(stonePixel(0, 0, 0)[0] > 100);
     assert.ok(sideDiff > 100 && topVsSide > 100 && topVsBot > 100);
 });
 
-test('folha STONE é PNG opaco 96×64, seis células exatas e sem preto/branco puros', () => {
+test('folha STONE preserva o PNG recebido e amostra o atlas 3×2 em 32×32', () => {
     assert.deepEqual(STONE_ATLAS_SIZE, { width: 96, height: 64, columns: 3, rows: 2, cell: TILE_PX });
+    assert.deepEqual(STONE_ATLAS_SOURCE_SIZE, {
+        width: 1248, height: 832, columns: 3, rows: 2, cell: 416, scale: 13, sampleOffset: 6,
+    });
     const png = readFileSync(new URL(`../${STONE_ATLAS_ASSET.replace(/^\.\//, '')}`, import.meta.url));
+    assert.equal(createHash('sha256').update(png).digest('hex'),
+        '37fc2c57c6aa667b885c1dec68b235b57fd59a9129dbf7abb5b0a5a2d0db4cbd',
+        'PNG fonte copiado byte a byte, sem recompactação ou retoque');
     const decoded = decodeOpaquePng(png);
-    assert.equal(decoded.width, 96);
-    assert.equal(decoded.height, 64);
+    assert.equal(decoded.width, STONE_ATLAS_SOURCE_SIZE.width);
+    assert.equal(decoded.height, STONE_ATLAS_SOURCE_SIZE.height);
     const palette = new Set(Object.values(STONE_PALETTE).map(color => color.join(',')));
+    const sampleOffset = STONE_ATLAS_SOURCE_SIZE.sampleOffset;
+    const scale = STONE_ATLAS_SOURCE_SIZE.scale;
     let min = 255, max = 0;
-    for (let y = 0; y < decoded.height; y++) for (let x = 0; x < decoded.width; x++) {
-        const at = (y * decoded.width + x) * 4;
+    for (let y = 0; y < STONE_ATLAS_SIZE.height; y++) for (let x = 0; x < STONE_ATLAS_SIZE.width; x++) {
+        const sourceX = x * scale + sampleOffset;
+        const sourceY = y * scale + sampleOffset;
+        const at = (sourceY * decoded.width + sourceX) * 4;
         const color = [...decoded.rgba.subarray(at, at + 3)];
-        assert.equal(decoded.rgba[at + 3], 255, `alpha em (${x},${y})`);
-        assert.notDeepEqual(color, [0, 0, 0], `preto puro em (${x},${y})`);
-        assert.notDeepEqual(color, [255, 255, 255], `branco puro em (${x},${y})`);
+        assert.equal(decoded.rgba[at + 3], 255, `alpha em (${sourceX},${sourceY})`);
+        assert.notDeepEqual(color, [0, 0, 0], `preto puro em (${sourceX},${sourceY})`);
+        assert.notDeepEqual(color, [255, 255, 255], `branco puro em (${sourceX},${sourceY})`);
         assert.ok(palette.has(color.join(',')), `cor fora da paleta em (${x},${y})`);
-        assert.deepEqual(color, stoneAtlasPixel(x, y), `fallback difere do PNG em (${x},${y})`);
+        assert.deepEqual(color, stoneAtlasPixel(x, y), `fallback difere da fonte em (${x},${y})`);
         for (const channel of color) { min = Math.min(min, channel); max = Math.max(max, channel); }
     }
-    assert.ok(min >= 80 && max <= 184, `faixa mineral calibrada (${min}–${max})`);
+    assert.ok(min >= 70 && max <= 190, `faixa da textura recebida (${min}–${max})`);
 });
 
 test('a paleta mantém tons minerais neutros-frios, sem ultrapassar 24 níveis de cromaticidade', () => {
@@ -146,27 +157,29 @@ test('a paleta mantém tons minerais neutros-frios, sem ultrapassar 24 níveis d
     }
 });
 
-test('seis células são edge-to-edge, cada uma seamless 32×32 e com coordenadas próprias', () => {
-    assert.deepEqual(STONE_ATLAS_FACE_CELLS.map(({ face, tile, column, row, x, y }) =>
-        ({ face, tile, column, row, x, y })), [
-        { face: '+Z', tile: TILE.STONE, column: 0, row: 0, x: 0, y: 0 },
-        { face: '+X', tile: TILE.STONE_SIDE_X_POS, column: 1, row: 0, x: 32, y: 0 },
-        { face: '+Y', tile: TILE.STONE_TOP, column: 2, row: 0, x: 64, y: 0 },
-        { face: '-Z', tile: TILE.STONE_SIDE_Z_NEG, column: 0, row: 1, x: 0, y: 32 },
-        { face: '-X', tile: TILE.STONE_ALT, column: 1, row: 1, x: 32, y: 32 },
-        { face: '-Y', tile: TILE.STONE_BOTTOM, column: 2, row: 1, x: 64, y: 32 },
+test('as seis células do PNG apontam para recortes de 416×416 e tiles lógicos próprios', () => {
+    assert.deepEqual(STONE_ATLAS_FACE_CELLS.map(({ face, tile, column, row, x, y, sourceX, sourceY, sourceCell }) =>
+        ({ face, tile, column, row, x, y, sourceX, sourceY, sourceCell })), [
+        { face: '+Z', tile: TILE.STONE, column: 0, row: 0, x: 0, y: 0, sourceX: 0, sourceY: 0, sourceCell: 416 },
+        { face: '+X', tile: TILE.STONE_SIDE_X_POS, column: 1, row: 0, x: 32, y: 0, sourceX: 416, sourceY: 0, sourceCell: 416 },
+        { face: '+Y', tile: TILE.STONE_TOP, column: 2, row: 0, x: 64, y: 0, sourceX: 832, sourceY: 0, sourceCell: 416 },
+        { face: '-Z', tile: TILE.STONE_SIDE_Z_NEG, column: 0, row: 1, x: 0, y: 32, sourceX: 0, sourceY: 416, sourceCell: 416 },
+        { face: '-X', tile: TILE.STONE_ALT, column: 1, row: 1, x: 32, y: 32, sourceX: 416, sourceY: 416, sourceCell: 416 },
+        { face: '-Y', tile: TILE.STONE_BOTTOM, column: 2, row: 1, x: 64, y: 32, sourceX: 832, sourceY: 416, sourceCell: 416 },
     ]);
     assert.equal(new Set(STONE_ATLAS_FACE_CELLS.map(cell => cell.tile)).size, 6);
     const pixel = createTilePixelSource();
     for (const cell of STONE_ATLAS_FACE_CELLS) {
         assert.equal(cell.x + TILE_PX <= STONE_ATLAS_SIZE.width, true);
         assert.equal(cell.y + TILE_PX <= STONE_ATLAS_SIZE.height, true);
+        assert.equal(cell.sourceX + cell.sourceCell <= STONE_ATLAS_SOURCE_SIZE.width, true);
+        assert.equal(cell.sourceY + cell.sourceCell <= STONE_ATLAS_SOURCE_SIZE.height, true);
         for (let y = 0; y < TILE_PX; y++) for (let x = 0; x < TILE_PX; x++) {
             assert.deepEqual(pixel(cell.tile, x, y).slice(0, 3), stoneAtlasPixel(cell.x + x, cell.y + y));
         }
         for (let i = 0; i < TILE_PX; i++) {
-            assert.deepEqual(stoneFacePixel(cell.face, 0, i), stoneFacePixel(cell.face, TILE_PX - 1, i), `${cell.face}: costura vertical ${i}`);
-            assert.deepEqual(stoneFacePixel(cell.face, i, 0), stoneFacePixel(cell.face, i, TILE_PX - 1), `${cell.face}: costura horizontal ${i}`);
+            assert.deepEqual(stoneFacePixel(cell.face, -TILE_PX, i), stoneFacePixel(cell.face, 0, i));
+            assert.deepEqual(stoneFacePixel(cell.face, i, TILE_PX), stoneFacePixel(cell.face, i, 0));
         }
         assert.deepEqual(stoneFacePixel(cell.face, -TILE_PX, TILE_PX * 2 + 3), stoneFacePixel(cell.face, 0, 3));
     }

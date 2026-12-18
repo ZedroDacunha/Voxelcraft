@@ -89,10 +89,10 @@ function paintPixels(context, width, height, read) {
   context.putImageData(image, 0, 0);
 }
 
-const sheet = frame('sheet', 'PNG versionado · folha edge-to-edge', 'assets/stone-atlas-v1.png · 96×64', 96, 64, 576, () => {});
+const sheet = frame('sheet', 'Folha original enviada · atlas 3×2', 'assets/stone-atlas-v1.png · 1248×832 → 96×64 · nearest-neighbor 13:1', 96, 64, 576, () => {});
 const image = await loadStoneAtlasImage();
 if (image) {
-  sheet.context.drawImage(image, 0, 0);
+  sheet.context.drawImage(image, 0, 0, 96, 64);
   sheet.context.save();
   sheet.context.strokeStyle = 'rgba(225, 243, 248, .78)';
   sheet.context.lineWidth = 0.35;
@@ -110,16 +110,16 @@ if (image) {
 
 for (const cell of STONE_ATLAS_FACE_CELLS) {
   const title = `${faceNames[cell.face]} · ${cell.face}`;
-  const detail = `tile ${cell.tile} · coluna ${cell.column + 1}, linha ${cell.row + 1}`;
+  const detail = `recorte 416×416 · tile ${cell.tile} · coluna ${cell.column + 1}, linha ${cell.row + 1}`;
   frame('faces', title, detail, TILE_PX, TILE_PX, 192,
     context => paintPixels(context, TILE_PX, TILE_PX, (x, y) => stoneFacePixel(cell.face, x, y)));
-  frame('mosaics', `Mosaico ${cell.face}`, '6×6 blocos · repetição seamless', TILE_PX * 6, TILE_PX * 6, 288,
+  frame('mosaics', `Mosaico ${cell.face}`, '6×6 blocos · repetição literal da face enviada', TILE_PX * 6, TILE_PX * 6, 288,
     context => paintPixels(context, TILE_PX * 6, TILE_PX * 6,
       (x, y) => stoneFacePixel(cell.face, x % TILE_PX, y % TILE_PX)));
 }
 
 const sides = ['+Z', '+X', '-Z', '-X'];
-frame('alternating', 'Quatro laterais alternadas', '6×6 · orientação alternada sem costura aparente', TILE_PX * 6, TILE_PX * 6, 384,
+frame('alternating', 'Quatro laterais alternadas', '6×6 · amostras literais, sem retoque das bordas', TILE_PX * 6, TILE_PX * 6, 384,
   context => paintPixels(context, TILE_PX * 6, TILE_PX * 6, (x, y) => {
     const cellX = Math.floor(x / TILE_PX), cellY = Math.floor(y / TILE_PX);
     const face = sides[(cellX + cellY) % sides.length];
