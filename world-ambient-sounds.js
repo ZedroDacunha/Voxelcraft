@@ -195,7 +195,7 @@ export function caveAmbienceLevel({ skyLight = 15, playerY = 0, surfaceY = 0, su
 
 /** Blocos naturais de subsolo: pedra, terra, cascalho e todo minério. */
 export const NATURAL_CAVE_IDS = Object.freeze(new Set([
-    ID.STONE, ID.DIRT, ID.GRASS, ID.GRAVEL, ID.SAND,
+    ID.STONE, ID.SANDSTONE, ID.DIRT, ID.GRASS, ID.GRAVEL, ID.SAND,
     ID.COAL_ORE, ID.COPPER_ORE, ID.IRON_ORE, ID.GOLD_ORE, ID.DIAMOND_ORE,
 ]));
 

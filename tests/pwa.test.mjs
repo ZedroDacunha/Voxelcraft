@@ -311,6 +311,14 @@ test('pool e worker do mesher entram na casca e no importmap',()=>{
     }
 });
 
+test('o módulo do deserto entra no pré-cache e no importmap do jogo', () => {
+    for (const file of ['src/world/world-desert.js', 'src/world/world-desert-render.js']) {
+        assert.ok(worker.includes(`'./${file}'`), `${file} no fallback offline`);
+        assert.ok(html.includes(`./${file}?v=`), `${file} com hash na página`);
+    }
+    assert.match(worker, /const CACHE_VERSION = 'v84'/, 'a casca offline recebe uma versão nova');
+});
+
 test('todo worker e seus imports transitivos têm pré-cache explícito sem query', () => {
     const start = worker.indexOf('const MINIMUM_SHELL = [');
     const listed = new Set([...worker.slice(start, worker.indexOf('];', start)).matchAll(/'([^']+)'/g)]

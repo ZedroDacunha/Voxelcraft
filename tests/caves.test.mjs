@@ -6,7 +6,7 @@ import { BLOCKS, ID } from '../world-catalog.js';
 import { CHUNK_SIZE, WORLD_HEIGHT } from '../world-save-settings.js';
 import { BIOME, TREE_CHANCE_FOREST, TREE_CHANCE_PLAINS, WATER_LEVEL } from '../src/world/world-constants.js';
 import { TerrainGenerator, findSpawn } from '../world-terrain.js';
-import { CAVE_ENTRANCE_ROOF_DEPTH, CAVE_ROOF_DEPTH, CaveGenerator, carveCavesForChunk, isCaveEntrance, pruneUnsupportedCaveOres, pruneFloatingCaveRocks } from '../world-caves.js';
+import { CAVE_ENTRANCE_ROOF_DEPTH, CAVE_ROOF_DEPTH, CaveGenerator, carveCavesForChunk, isCaveEntrance, isCavePruneRock, pruneUnsupportedCaveOres, pruneFloatingCaveRocks } from '../world-caves.js';
 import { caveAmbienceLevel } from '../world-ambient-sounds.js';
 import { createTerrainWorkerSource } from '../world-terrain-worker.js';
 
@@ -35,6 +35,12 @@ function runWorker(seed, cx, cz) {
     factory(self).onmessage({ data: { jobId: 1, seed, cx, cz } });
     return result;
 }
+
+test('arenito é rocha estrutural para escavação e poda de cavernas', () => {
+    assert.equal(isCavePruneRock(ID.SANDSTONE, ID), true);
+    assert.equal(isCavePruneRock(ID.STONE, ID), true);
+    assert.equal(isCavePruneRock(ID.SAND, ID), false, 'areia continua fora da poda de rocha');
+});
 
 test('mesma seed reproduz os blocos de caverna byte a byte na main thread e no worker', () => {
     for (const [seed, cx, cz] of [[18473, 0, 0], [18473, -2, 3], [991, 4, -1]]) {
@@ -256,7 +262,7 @@ test('poda em cascata remove pontas e não deixa ilha órfã de 1–2 blocos', (
 });
 
 test('grade 3×3 contínua não deixa ilhas de 1–11 blocos nas divisas (halo real)', () => {
-    const isPruneRock = type => type === ID.STONE || type === ID.COAL_ORE || type === ID.COPPER_ORE
+    const isPruneRock = type => type === ID.STONE || type === ID.SANDSTONE || type === ID.COAL_ORE || type === ID.COPPER_ORE
         || type === ID.IRON_ORE || type === ID.GOLD_ORE || type === ID.DIAMOND_ORE;
     const isWater = type => type === ID.WATER
         || (ID.WATER_FLOW_1 !== undefined && ID.WATER_FALL !== undefined

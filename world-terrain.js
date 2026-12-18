@@ -4,6 +4,10 @@ import { CaveGenerator, carveCavesForChunk } from './world-caves.js';
 import { generateCaveFeatures } from './src/world/world-cave-features.js';
 import { OreGenerator } from './world-ore-generation.js';
 import { BlockCatalog, ID } from './world-catalog.js';
+import {
+    desertCactusHeightAt, desertDryBushAt, desertOasisAt,
+    desertOasisHasWater, desertOasisHeight, desertOasisIsGreen,
+} from './src/world/world-desert.js';
 
 function validateGrid(grid) {
     const { width, height, depth } = grid;
@@ -206,6 +210,7 @@ export class TerrainGenerator {
         this.hills = new Noise2D(seed + 1013);
         this.temperature = new Noise2D(seed + 2131);
         this.moisture = new Noise2D(seed + 3769);
+        this.dunes = new Noise2D(seed + 11473);
         this.caves = new CaveGenerator(seed, config);
         this.rivers = new Noise2D(seed + 7109);
         this.oreGenerator = new OreGenerator(seed, config);
@@ -227,11 +232,21 @@ export class TerrainGenerator {
         return BIOME.PLAINS;
     }
     baseHeightAt(wx, wz) {
-        const { WORLD_HEIGHT } = this.config;
+        const { WORLD_HEIGHT, BIOME } = this.config;
         const c = this.continents.fbm(wx * 0.006, wz * 0.006, 4);
         const h = this.hills.fbm(wx * 0.03, wz * 0.03, 3);
         const plateau = smoothstep(0.1, 0.8, c) * 14;
-        return Math.max(3, Math.min(WORLD_HEIGHT - 4, 27 + c * 9 + h * 4 + plateau));
+        let height = 27 + c * 9 + h * 4 + plateau;
+        if (this.biomeAt(wx, wz) === BIOME.DESERT) {
+            // Dunas largas alinhadas com o vento e ondulações secundárias, todas
+            // amostradas em coordenadas absolutas para casar nas bordas do chunk.
+            const drift = this.dunes.noise(wx * 0.004, wz * 0.004);
+            const phase = (wx + wz * 0.38) * 0.052 + drift * 1.7;
+            const ridge = Math.sin(phase) * 2.35;
+            const rolling = this.dunes.fbm(wx * 0.014, wz * 0.014, 3) * 1.35;
+            height += ridge + rolling;
+        }
+        return Math.max(3, Math.min(WORLD_HEIGHT - 4, height));
     }
     riverStrengthAt(wx, wz) {
         const distance = Math.abs(this.rivers.noise(wx * 0.015, wz * 0.015));
@@ -263,7 +278,12 @@ export class TerrainGenerator {
         return Math.max(3, Math.min(WORLD_HEIGHT - 4, Math.floor(height)));
     }
     heightAt(wx, wz) {
-        return this.heightFrom(this.baseHeightAt(wx, wz), this.riverStrengthAt(wx, wz));
+        const { WATER_LEVEL, BIOME } = this.config;
+        const base = this.baseHeightAt(wx, wz);
+        const natural = this.heightFrom(base, this.riverStrengthAt(wx, wz));
+        if (this.biomeAt(wx, wz) !== BIOME.DESERT) return natural;
+        const oasis = desertOasisAt(wx, wz, this, WATER_LEVEL, BIOME.DESERT);
+        return desertOasisHeight(natural, oasis);
     }
     fill(chunk) {
         const { CHUNK_SIZE, WORLD_HEIGHT, WATER_LEVEL, ID, BIOME } = this.config;
@@ -277,9 +297,14 @@ export class TerrainGenerator {
                 const wx = ox + lx, wz = oz + lz;
                 const baseHeight = this.baseHeightAt(wx, wz);
                 const riverStrength = this.riverStrengthAt(wx, wz);
-                const h = this.heightFrom(baseHeight, riverStrength);
                 const column = lx + lz * CHUNK_SIZE;
                 const biome = this.biomeAt(wx, wz);
+                const oasis = biome === BIOME.DESERT
+                    ? desertOasisAt(wx, wz, this, WATER_LEVEL, BIOME.DESERT) : null;
+                const naturalHeight = this.heightFrom(baseHeight, riverStrength);
+                const h = desertOasisHeight(naturalHeight, oasis);
+                const oasisGreen = desertOasisIsGreen(oasis);
+                const oasisShore = oasis && oasis.distance <= oasis.waterRadius + 1.05;
                 heights[column] = h;
                 biomes[column] = biome;
 
@@ -287,12 +312,29 @@ export class TerrainGenerator {
                     let type;
                     if (y === 0) type = ID.STONE;
                     else if (y === h) {
-                        type = (h <= WATER_LEVEL + 1 || biome === BIOME.DESERT) ? this.shoreType(wx, wz) :
-                            (biome === BIOME.ROCKY ? ID.STONE : ID.GRASS);
+                        if (oasisGreen) type = ID.GRASS;
+                        else if (oasisShore) type = ID.SAND;
+                        else if (h <= WATER_LEVEL + 1) type = this.shoreType(wx, wz);
+                        else if (biome === BIOME.DESERT) type = ID.SAND;
+                        else type = biome === BIOME.ROCKY ? ID.STONE : ID.GRASS;
                     } else if (y >= h - 3) {
-                        if (h <= WATER_LEVEL + 1 || biome === BIOME.DESERT) type = this.shoreType(wx, wz);
+                        if (oasisGreen) type = ID.DIRT;
+                        else if (oasisShore || (h <= WATER_LEVEL + 1 && biome !== BIOME.DESERT)) type = this.shoreType(wx, wz);
+                        else if (biome === BIOME.DESERT) type = ID.SAND;
                         else if (biome === BIOME.ROCKY) type = ID.STONE;
                         else type = this.gravelPocket(wx, y, wz) ? ID.GRAVEL : ID.DIRT;
+                    } else if (biome === BIOME.DESERT) {
+                        // Dunas com areia rasa sobre rocha sedimentar: a base da
+                        // faixa varia por mosaico largo, e a textura traz os estratos.
+                        const sandstoneDepth = 5 + Math.floor(hash2(
+                            Math.floor(wx / 6), Math.floor(wz / 6), this.seed + 7701,
+                        ) * 6);
+                        if (y >= h - sandstoneDepth) type = ID.SANDSTONE;
+                        else {
+                            type = ID.STONE;
+                            const oreType = this.oreGenerator.getOreType(wx, y, wz, coalVeins[this.index(lx, y, lz)]);
+                            if (oreType !== null) type = oreType;
+                        }
                     } else {
                         type = ID.STONE;
                         const oreType = this.oreGenerator.getOreType(wx, y, wz, coalVeins[this.index(lx, y, lz)]);
@@ -302,10 +344,13 @@ export class TerrainGenerator {
                 }
 
                 const riverWaterTop = riverStrength > 0.72 ? Math.max(WATER_LEVEL, Math.floor(baseHeight) - 2) : WATER_LEVEL;
-                waterTops[column] = riverWaterTop;
-                if (h < riverWaterTop) {
-                    for (let y = h + 1; y <= riverWaterTop; y++) {
-                        const isShallowChannel = riverStrength > 0.72 && riverWaterTop > WATER_LEVEL && y === riverWaterTop;
+                const oasisWaterTop = desertOasisHasWater(oasis) ? oasis.waterTop : WATER_LEVEL - 1;
+                const waterTop = Math.max(riverWaterTop, oasisWaterTop);
+                waterTops[column] = waterTop;
+                if (h < waterTop) {
+                    for (let y = h + 1; y <= waterTop; y++) {
+                        const isShallowChannel = riverStrength > 0.72 && riverWaterTop > WATER_LEVEL
+                            && y === riverWaterTop && !desertOasisHasWater(oasis);
                         const channelLevel = 7;
                         const flowingWater = ID.WATER_FLOW_1 + Math.max(1, Math.min(7, Math.round(channelLevel))) - 1;
                         chunk.data[this.index(lx, y, lz)] = isShallowChannel ? flowingWater : ID.WATER;
@@ -313,7 +358,7 @@ export class TerrainGenerator {
                 }
 
                 if (h > chunk.maxY) chunk.maxY = h;
-                if (riverWaterTop > chunk.maxY) chunk.maxY = riverWaterTop;
+                if (waterTop > chunk.maxY) chunk.maxY = waterTop;
             }
         }
         carveCavesForChunk(chunk, this, heights, waterTops);
@@ -324,6 +369,7 @@ export class TerrainGenerator {
         generateCaveFeatures(chunk, this, heights);
         this.plantTrees(chunk, heights, biomes, waterTops, ox, oz);
         this.plantTallGrass(chunk, heights, biomes, ox, oz);
+        this.plantDesertDecorations(chunk, heights, biomes, ox, oz);
     }
     plantTallGrass(chunk, heights, biomes, ox, oz) {
         const { CHUNK_SIZE, WORLD_HEIGHT, WATER_LEVEL, ID, BIOME } = this.config;
@@ -331,12 +377,48 @@ export class TerrainGenerator {
             for (let lz = 0; lz < CHUNK_SIZE; lz++) {
                 const column = lx + lz * CHUNK_SIZE;
                 const y = heights[column];
-                if (biomes[column] === BIOME.DESERT || biomes[column] === BIOME.ROCKY || y <= WATER_LEVEL + 1) continue;
+                const wx = ox + lx, wz = oz + lz;
+                const biome = biomes[column];
+                if (biome === BIOME.ROCKY || y <= WATER_LEVEL + 1) continue;
+                const oasis = biome === BIOME.DESERT
+                    ? desertOasisAt(wx, wz, this, WATER_LEVEL, BIOME.DESERT) : null;
+                if (biome === BIOME.DESERT && !desertOasisIsGreen(oasis)) continue;
                 const plantY = y + 1;
                 if (plantY >= WORLD_HEIGHT || chunk.data[this.index(lx, plantY, lz)] !== 0) continue;
-                const wx = ox + lx, wz = oz + lz;
                 if (hash2(wx, wz, this.seed + 901) >= 0.13) continue;
                 chunk.data[this.index(lx, plantY, lz)] = ID.TALL_GRASS;
+                if (plantY > chunk.maxY) chunk.maxY = plantY;
+            }
+        }
+    }
+    plantDesertDecorations(chunk, heights, biomes, ox, oz) {
+        const { CHUNK_SIZE, WORLD_HEIGHT, WATER_LEVEL, ID, BIOME } = this.config;
+        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+            for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+                const column = lx + lz * CHUNK_SIZE;
+                if (biomes[column] !== BIOME.DESERT) continue;
+                const wx = ox + lx, wz = oz + lz;
+                const oasis = desertOasisAt(wx, wz, this, WATER_LEVEL, BIOME.DESERT);
+                if (oasis || heights[column] <= WATER_LEVEL + 1) continue;
+                const ground = chunk.data[this.index(lx, heights[column], lz)];
+                if (ground !== ID.SAND && ground !== ID.SANDSTONE) continue;
+                const plantY = heights[column] + 1;
+                if (plantY >= WORLD_HEIGHT || chunk.data[this.index(lx, plantY, lz)] !== 0) continue;
+                const cactusHeight = desertCactusHeightAt(wx, wz, this.seed);
+                if (cactusHeight > 0) {
+                    let clear = true;
+                    for (let dy = 0; dy < cactusHeight && plantY + dy < WORLD_HEIGHT; dy++) {
+                        if (chunk.data[this.index(lx, plantY + dy, lz)] !== 0) { clear = false; break; }
+                    }
+                    if (!clear || plantY + cactusHeight > WORLD_HEIGHT) continue;
+                    for (let dy = 0; dy < cactusHeight; dy++) {
+                        chunk.data[this.index(lx, plantY + dy, lz)] = ID.CACTUS;
+                    }
+                    chunk.maxY = Math.max(chunk.maxY, plantY + cactusHeight - 1);
+                    continue;
+                }
+                if (!desertDryBushAt(wx, wz, this.seed)) continue;
+                chunk.data[this.index(lx, plantY, lz)] = ID.DRY_BUSH;
                 if (plantY > chunk.maxY) chunk.maxY = plantY;
             }
         }
@@ -347,12 +429,17 @@ export class TerrainGenerator {
      * versão serve a margem, onde só existem as coordenadas.
      */
     columnSummary(wx, wz) {
-        const { WATER_LEVEL } = this.config;
+        const { WATER_LEVEL, BIOME } = this.config;
         const baseHeight = this.baseHeightAt(wx, wz);
         const riverStrength = this.riverStrengthAt(wx, wz);
-        const height = this.heightFrom(baseHeight, riverStrength);
+        const biome = this.biomeAt(wx, wz);
+        const oasis = biome === BIOME.DESERT
+            ? desertOasisAt(wx, wz, this, WATER_LEVEL, BIOME.DESERT) : null;
+        const height = desertOasisHeight(this.heightFrom(baseHeight, riverStrength), oasis);
         const riverWaterTop = riverStrength > 0.72 ? Math.max(WATER_LEVEL, Math.floor(baseHeight) - 2) : WATER_LEVEL;
-        return { height, biome: this.biomeAt(wx, wz), submerged: height < riverWaterTop };
+        const oasisWaterTop = desertOasisHasWater(oasis) ? oasis.waterTop : WATER_LEVEL - 1;
+        const waterTop = Math.max(riverWaterTop, oasisWaterTop);
+        return { height, biome, oasis, waterTop, submerged: height < waterTop };
     }
     // Cada chunk reconstrói também as árvores vizinhas que podem alcançá-lo.
     plantTrees(chunk, heights, biomes, waterTops, ox, oz) {
@@ -380,23 +467,29 @@ export class TerrainGenerator {
                 if (roll > maxChance) continue;
                 const inside = lx >= 0 && lx < CHUNK_SIZE && lz >= 0 && lz < CHUNK_SIZE;
                 const column = lx + lz * CHUNK_SIZE;
-                let h, biome, submerged;
+                let h, biome, submerged, oasis;
                 if (inside) {
                     h = heights[column];
                     biome = biomes[column];
                     submerged = h < waterTops[column];
+                    oasis = biome === BIOME.DESERT
+                        ? desertOasisAt(wx, wz, this, WATER_LEVEL, BIOME.DESERT) : null;
                 } else {
                     const summary = this.columnSummary(wx, wz);
                     h = summary.height;
                     biome = summary.biome;
                     submerged = summary.submerged;
+                    oasis = summary.oasis;
                 }
-                if (biome === BIOME.DESERT || biome === BIOME.ROCKY) continue;
-                const treeChance = biome === BIOME.FOREST ? TREE_CHANCE_FOREST : TREE_CHANCE_PLAINS;
+                const oasisGrove = biome === BIOME.DESERT && desertOasisIsGreen(oasis);
+                if ((biome === BIOME.DESERT && !oasisGrove) || biome === BIOME.ROCKY) continue;
+                const treeChance = biome === BIOME.DESERT ? TREE_CHANCE_FOREST * 0.45
+                    : biome === BIOME.FOREST ? TREE_CHANCE_FOREST : TREE_CHANCE_PLAINS;
                 if (roll > treeChance) continue;
                 if (h <= WATER_LEVEL + 1) continue;
                 if (submerged) continue;
-                const shape = this.treeShapes.at(wx, wz, this.seed, biome === BIOME.FOREST);
+                const shape = this.treeShapes.at(wx, wz, this.seed,
+                    biome === BIOME.FOREST || oasisGrove);
                 if (h + shape.height >= WORLD_HEIGHT) continue;
                 for (const [dx, dy, dz, type] of shape.cells) {
                     const x = lx + dx, z = lz + dz;
@@ -411,7 +504,7 @@ export class TerrainGenerator {
 }
 
 export function findSpawn(generator, config) {
-    const { WATER_LEVEL, TREE_CHANCE_FOREST } = config;
+    const { WATER_LEVEL, TREE_CHANCE_FOREST, BIOME } = config;
     const step = 4, maxRadius = 512;
     const minHeight = WATER_LEVEL + 2;
     const noTreeNear = (x, z, height) => {
@@ -436,6 +529,7 @@ export function findSpawn(generator, config) {
         for (let dx = -radius; dx <= radius; dx += step) {
             for (let dz = -radius; dz <= radius; dz += step) {
                 if (Math.max(Math.abs(dx), Math.abs(dz)) !== radius) continue;
+                if (generator.biomeAt(dx, dz) === BIOME.DESERT) continue;
                 const height = generator.heightAt(dx, dz);
                 if (height >= minHeight && noTreeNear(dx, dz, height)) return { x: dx + 0.5, y: height + 1, z: dz + 0.5 };
             }

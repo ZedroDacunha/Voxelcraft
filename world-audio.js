@@ -162,6 +162,11 @@ export const SOUND_RECIPES = Object.freeze({
         kind: 'noise', cut: 900, cutTo: 300, q: 1.4, attack: 0.003, duration: 0.18, gain: 0.15,
         thump: Object.freeze({ from: 220, to: 110, duration: 0.16, gain: 0.14 }),
     }),
+    // Contato com espinhos: um estalo curto de folhas secas sob a dor normal.
+    'hurt-cactus': Object.freeze({
+        kind: 'noise', cut: 2600, cutTo: 900, q: 0.8, attack: 0.001, duration: 0.11, gain: 0.12,
+        thump: Object.freeze({ from: 310, to: 170, duration: 0.075, gain: 0.07 }),
+    }),
     'death': Object.freeze({
         kind: 'noise', cut: 700, cutTo: 180, q: 1.2, attack: 0.01, duration: 0.6, gain: 0.18,
         thump: Object.freeze({ from: 180, to: 55, duration: 0.55, gain: 0.16 }),
@@ -266,14 +271,16 @@ export const SOUND_ASSET_EXTENSIONS = Object.freeze(['ogg', 'wav']);
 export const SOUND_ASSET_DIR = 'assets/sounds';
 export const DEFAULT_SOUND_VOLUME = 0.7;
 
-// Ambiente: as duas camadas contínuas do jogo. São laços de ruído gerados na
-// hora (um por camada, para a página inteira) — nunca um som por quadro.
-export const AMBIENT_LAYERS = Object.freeze(['wind', 'crickets']);
+// Ambiente: vento e grilos gerais, mais a camada seca que só entra no deserto.
+// São laços de ruído gerados na hora (um por camada, por página), nunca som por quadro.
+export const AMBIENT_LAYERS = Object.freeze(['wind', 'crickets', 'desert']);
 export const AMBIENT_RECIPES = Object.freeze({
     // vento: ruído grave filtrado, com corpo
     wind: Object.freeze({ gain: 0.055, cut: 480, q: 0.7, loopSeconds: 3 }),
     // grilos: chiado fino e estreito, quase no limite do audível
     crickets: Object.freeze({ gain: 0.042, cut: 4200, q: 8, loopSeconds: 4 }),
+    // Deserto: grãos secos e rajadas médias, bem abaixo do vento principal.
+    desert: Object.freeze({ gain: 0.036, cut: 1900, q: 0.9, loopSeconds: 5 }),
 });
 // Fade das camadas: entrar e sair de fase nunca é um degrau (o degrau estala).
 export const AMBIENT_FADE_SECONDS = 0.9;
@@ -655,6 +662,27 @@ export function createAudioSystem({
                     value += Math.sin(twoPi * (610 - age * 260) * age) * envelope * 0.085;
                 }
                 data[i] = value;
+            }
+        } else if (name === 'desert') {
+            // Sopro de dunas: um corpo filtrado grave, uma faixa média de grãos
+            // e rajadas largas que voltam suavemente ao início do buffer.
+            let low = 0, grit = 0;
+            const fade = Math.max(1, Math.floor(sampleRate * 0.12));
+            const scratch = new Float32Array(length + fade);
+            for (let i = 0; i < scratch.length; i++) {
+                const t = (i % length) / length;
+                const white = Math.random() * 2 - 1;
+                low += 0.012 * (white - low);
+                grit += 0.16 * (white - grit);
+                const gust = 0.56 + 0.44 * Math.sin(twoPi * t * 1.6 + 0.3) * Math.sin(twoPi * t * 0.7);
+                const grains = Math.sin(twoPi * (t * 23 + Math.sin(t * 6.28) * 0.2));
+                scratch[i] = (low * 1.25 + grit * 0.34 + grains * 0.035) * (0.35 + gust * 0.9);
+            }
+            for (let i = 0; i < length; i++) {
+                const t = i / fade;
+                data[i] = i < fade
+                    ? scratch[i] * t + scratch[length + i] * (1 - t)
+                    : scratch[i];
             }
         } else if (name === 'crickets') {
             // sequência fixa de pulsos: curto, agudo, com silêncio entre eles.

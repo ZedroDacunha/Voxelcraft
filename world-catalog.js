@@ -38,9 +38,8 @@ export const TILE = { GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, WOOD: 4, C
                FURNACE_FRONT_WOOD: 57,
                FURNACE_FRONT_ON_WOOD: 58,
                // Faces próprias da copa de carvalho (topo em rosetas ao sol e
-               // face inferior sombreada com galho bifurcado), usando o slot
-               // livre 59 e o slot 61 (logo após CRAFT_BOTTOM: 60) dentro das
-               // mesmas 10 linhas do atlas.
+               // face inferior sombreada com galho bifurcado), usando os slots
+               // livres 59 e 61 (logo após CRAFT_BOTTOM: 60), sem renumerar os tiles.
                LEAVES_TOP: 59,
                LEAVES_BOTTOM: 61,
                // Topo e base da folha mineral 3×2 usam os slots 62–63.
@@ -73,7 +72,10 @@ export const TILE = { GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, WOOD: 4, C
                // (estrias radiais) e 53 as lamelas de perfil.
                GLOW_MUSHROOM_CAP_RED: 47, GLOW_MUSHROOM_CAP_BLUE: 48, GLOW_MUSHROOM_STEM: 49,
                GLOW_MUSHROOM_CAP_RED_TOP: 50, GLOW_MUSHROOM_CAP_BLUE_TOP: 51,
-               GLOW_MUSHROOM_GILLS: 52, GLOW_MUSHROOM_GILLS_SIDE: 53 };
+               GLOW_MUSHROOM_GILLS: 52, GLOW_MUSHROOM_GILLS_SIDE: 53,
+               // Materiais novos de deserto nos slots livres após a arte da pedra:
+               // arenito em camadas, cacto (topo/lateral) e arbusto seco.
+               SANDSTONE: 71, SANDSTONE_TOP: 72, CACTUS: 73, CACTUS_TOP: 74, DRY_BUSH: 75 };
 /** Nomes legados dos tiles do cogumelo (a Etapa 2 trocou turquesa/âmbar por rubi/cobalto). */
 export const LEGACY_TILE_ALIASES = Object.freeze({
     GLOW_MUSHROOM_CAP: 47, GLOW_MUSHROOM_CAP_AMBER: 48,
@@ -174,6 +176,9 @@ export const ID = { GRASS: 1, STONE: 2, LOG: 3, DIRT: 4, COBBLE: 5, PLANKS: 6, L
              // como alias legado (`GLOW_MUSHROOM`) — saves antigos e o código
              // que ainda o cita continuam válidos.
              RED_GLOW_MUSHROOM: 153, BLUE_GLOW_MUSHROOM: 154,
+             // Bioma de deserto: arenito em camadas, cacto espinhoso e arbusto seco.
+             // IDs novos no fim da faixa persistida: dados de chunk seguem Uint8Array.
+             SANDSTONE: 155, CACTUS: 156, DRY_BUSH: 157,
              ...MEAT_IDS };
 
 /**
@@ -247,6 +252,17 @@ export const BLOCKS = {
     // Cascalho: granulado mineral. Mais duro que a areia, mas ainda cavável
     // com a pá e quebrável à mão (como a areia e a terra) — não pede ferramenta.
     [ID.GRAVEL]: { hasGravity: true, name: 'Cascalho', hardness: 0.6, drop: ID.GRAVEL, tool: 'shovel', tiles: allFaces(TILE.GRAVEL) },
+    [ID.SANDSTONE]: { name: 'Arenito', hardness: 0.8, drop: ID.SANDSTONE, tool: 'pickaxe',
+        tiles: { top: TILE.SANDSTONE_TOP, side: TILE.SANDSTONE, bottom: TILE.SANDSTONE_TOP } },
+    // Cacto: o volume vivo é instanciado (haste + braços), mas segue sólido na
+    // colisão; as células verticais continuam sendo voxels normais no save.
+    [ID.CACTUS]: { name: 'Cacto', hardness: 0.4, drop: ID.CACTUS, tool: null,
+        render: 'instanced', desertFeature: 'cactus', solid: true, opaque: false,
+        tiles: { top: TILE.CACTUS_TOP, side: TILE.CACTUS, bottom: TILE.CACTUS_TOP } },
+    // Arbusto seco: planta pequena e não sólida, sempre apoiada em areia/arenito.
+    [ID.DRY_BUSH]: { name: 'Arbusto seco', hardness: 0, drop: ID.STICK, dropChance: 0.45,
+        collectible: false, tool: null, render: 'instanced', desertFeature: 'dry-bush',
+        solid: false, opaque: false, tiles: allFaces(TILE.DRY_BUSH) },
     [ID.TALL_GRASS]: { name: 'Grama alta', hardness: 0, drop: null, collectible: false, tool: null,
         render: 'instanced', solid: false, opaque: false, tiles: allFaces(TILE.GRASS_TOP) },
     // Formações de pedra das cavernas. Quebram com picareta (rápido) ou à mão
@@ -538,8 +554,8 @@ ITEMS[ID.DIAMOND_BOOTS] = { name: 'Botas de diamante', maxStack: 1, maxDurabilit
 ITEMS[ID.TORCH].sprite = { kind: 'torch', mat: 'wood' };
 
 // O atlas é uma grade fixa, não uma fileira única: com 16 colunas a largura
-// fica em 512 px e a altura cresce em linhas de 32 px (os 158 slots atuais usam
-// 10 linhas = 320 px). Assim a textura nunca chega perto do limite garantido de
+// fica em 512 px e a altura cresce em linhas de 32 px (os 165 slots atuais usam
+// 11 linhas = 352 px). Assim a textura nunca chega perto do limite garantido de
 // 2048 px em WebGL e novos tiles só ocupam a próxima célula livre.
 export const ATLAS_COLUMNS = 16;
 const ATLAS_TILE_COUNT = [
@@ -614,6 +630,7 @@ function defShapeless(ingredients, result, count = 1) {
 }
 
 defShapeless([ID.LOG], ID.PLANKS, 4);
+defRecipe([[ID.SAND, ID.SAND], [ID.SAND, ID.SAND]], ID.SANDSTONE);
 defRecipe([[ID.COAL], [ID.STICK]], ID.TORCH, 4);
 defRecipe([[ID.CHARCOAL], [ID.STICK]], ID.TORCH, 4);
 defRecipe([[ID.PLANKS], [ID.PLANKS]], ID.STICK, 4);

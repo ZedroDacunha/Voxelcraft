@@ -60,7 +60,7 @@ test('o dano toca em takeDamage, depois do dano aplicado e só uma vez', () => {
     const earlyReturns = [...body.matchAll(/return;/g)].map(match => match.index);
     for (const index of earlyReturns) assert.ok(index < playAt, 'recusa não pode soar');
 
-    assert.match(body, /damageSoundFor\(\{ damage: amount, dead: health <= 0 \}\)/);
+    assert.match(body, /damageSoundFor\(\{ damage: amount, dead: health <= 0, source \}\)/);
     assert.match(body, /if \(health <= 0\) die\(source\);/);
     assert.ok(body.indexOf('damageSoundFor') < body.indexOf('die(source)'),
         'a morte ainda toca o som dela antes de trocar de tela');
