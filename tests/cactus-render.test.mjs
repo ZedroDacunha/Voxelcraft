@@ -8,6 +8,7 @@ import { CHUNK_SIZE, WORLD_HEIGHT } from '../world-save-settings.js';
 import { tileForBlockFace } from '../world-block-orientation.js';
 import { CACTUS_TILE_TO_FACE, cactusFacePixel } from '../world-cactus-textures.js';
 import { createDesertFeatureDisplayGeometry, createDesertFeatureGeometry } from '../src/world/world-desert-render.js';
+import { CACTUS_CONTACT_SHADOW_SIZE, CONTACT_SHADOW_OFFSET } from '../world-contact-shadows.js';
 import { createPlayerHeldItem } from '../src/player/player-held-item.js';
 import { worldFixture } from './helpers/world-fixture.mjs';
 
@@ -67,6 +68,13 @@ test('o cacto colocado repete a textura por segmento e acrescenta espinhos em vo
     assert.equal(stemSides.length, 12, 'quatro laterais completas em cada voxel do tronco');
     assert.deepEqual([...new Set(stemSides.map(quad => quad.minY))].sort(), [0, 1, 2],
         'a haste é dividida em segmentos inteiros, não esticada por três voxels');
+    const stemTops = quads.filter(quad => quad.normal[1] === 1
+        && close(quad.maxX - quad.minX, 0.42, 1e-5)
+        && close(quad.maxZ - quad.minZ, 0.42, 1e-5));
+    assert.equal(stemTops.length, 1, 'a coluna só desenha a tampa no topo verdadeiro');
+    assert.equal(stemTops[0].minY, 3);
+    assert.ok([...cactus.attributes.caveOwnLight.array].every(value => value === 0),
+        'tronco e espinhos herdam a mesma luz de instância, sem brilho próprio');
     for (const quad of stemSides) {
         const tile = tileForBlockFace(BLOCKS[ID.CACTUS].tiles, 'side', quad.normal);
         const rect = atlasUV(tile, ATLAS_UV_PAD_PX);
@@ -183,6 +191,7 @@ test('o cacto colocado amostra luz externa e se atualiza quando a fonte cruza a 
         desertFeatureAssets: {
             geometries: { cactus: new Map([[height, {}]]) },
             materials: { vegetation: {} },
+            contactShadow: { geometry: {}, material: {} },
         },
         decorations: {
             hasType: type => types.has(type),
@@ -207,21 +216,33 @@ test('o cacto colocado amostra luz externa e se atualiza quando a fonte cruza a 
     });
 
     world.refreshChunkDecorations(placed);
-    const [entry] = world.decorationsByChunk.get(chunkKey(0, 0));
+    const entries = world.decorationsByChunk.get(chunkKey(0, 0));
+    const entry = entries.find(candidate => candidate.cactusLight);
     assert.ok(entry?.cactusLight, 'a coluna guardou os dados para o relight');
     assert.ok(entry.lightProbeChunks.has(chunkKey(1, 0)), 'a sonda registrou o chunk da face externa');
     const instance = instances.get(entry.id);
     assert.deepEqual(instance.color, [0, 12 / 15, 1],
         'a luz do vizinho ilumina o cacto, apesar das células sólidas zeradas');
+    const shadowId = entry.cactusShadowId;
+    assert.ok(Number.isInteger(shadowId), 'a coluna tem sombra de contato');
+    assert.equal(entries.filter(candidate => candidate.type.startsWith('desert-cactus-contact-shadow')).length, 1,
+        'uma coluna empilhada cria uma sombra só, na base real');
+    const shadow = instances.get(shadowId);
+    assert.deepEqual(shadow.position, [x + 0.5, y + CONTACT_SHADOW_OFFSET, z + 0.5]);
+    assert.deepEqual(shadow.scale, [CACTUS_CONTACT_SHADOW_SIZE, CACTUS_CONTACT_SHADOW_SIZE, 1]);
+    assert.deepEqual(shadow.color, [12 / 15, 12 / 15, 12 / 15],
+        'a sombra responde à luz local da base');
 
     lightChunk.blockLight.fill(0);
     assert.equal(world.refreshDecorationLight(lightChunk), 1,
         'o chunk da fonte reilumina o cacto do outro lado da divisa');
     assert.deepEqual(instance.color, [0, 0, 1], 'a luz removida não deixa brilho residual');
+    assert.deepEqual(shadow.color, [0, 0, 0], 'no breu total a sombra some sem deixar mancha preta');
 
     placed.skyLight[at(x, y + height, z)] = 9;
     assert.equal(world.refreshDecorationLight(placed), 1);
-    assert.ok(close(instance.color[0], 3 / 15), 'o topo exposto não contribui com luz do céu');
+    assert.ok(close(instance.color[0], 9 / 15), 'a luz do topo verdadeiro não é diluída pela altura da coluna');
+    assert.deepEqual(shadow.color, [0, 0, 0], 'a sombra só mede luz junto à base, não a luz do topo');
     placed.skyLight[at(x, y + height, z)] = 0;
     world.refreshDecorationLight(placed);
     assert.deepEqual(instance.color, [0, 0, 1]);
@@ -229,6 +250,7 @@ test('o cacto colocado amostra luz externa e se atualiza quando a fonte cruza a 
     for (let dy = 0; dy < height; dy++) lightChunk.blockLight[at(0, y + dy, z)] = 12;
     world.refreshDecorationLight(lightChunk);
     assert.deepEqual(instance.color, [0, 12 / 15, 1]);
+    assert.deepEqual(shadow.color, [12 / 15, 12 / 15, 12 / 15]);
     world.markChunkDirty = () => {};
     world.unloadFar(-4, 0); // mantém o dono em cx=0 e descarrega a sonda em cx=1.
     assert.equal(world.getChunk(1, 0), undefined);

@@ -12,15 +12,16 @@ import { canPlantGlowMushroom, glowMushroomPlacement, glowMushroomVariantAt, glo
 // formação com estas funções, e `refreshDecorationLight` reempacota a luz.
 import { averageSpeleothemLight, isSpeleothemExtension, packInstanceLight, speleothemBatchKey, speleothemCellWeights, speleothemGrowthDirection, speleothemPartnerCell, speleothemRollFromRun, speleothemRunBounds } from '../../src/world/world-cave-speleothems.js';
 // A amostragem de luz da formação usa o mesmo peso de oclusão do mesher.
-import { voxelOcclusionWeight, readRgbLightCell, syncChunkRgbLighting, getBlockLightEmission } from '../../src/world/world-lighting.js';
+import { isLightTransparentDecoration, voxelOcclusionWeight, readRgbLightCell, syncChunkRgbLighting, getBlockLightEmission } from '../../src/world/world-lighting.js';
 import { BLOCKS, ID } from '../../src/world/world-catalog.js';
 import { updateSpeleothemLighting } from '../../src/world/world-cave-speleothems-render.js';
 import { createDesertFeatureAssets, createDesertFeatureGeometry } from '../../src/world/world-desert-render.js';
-import { advanceCactusContact, isDesertFeatureBlock, supportsCactus } from '../../src/world/world-desert.js';
+import { advanceCactusContact, isDesertFeatureBlock, supportsCactus, supportsCactusContactShadow } from '../../src/world/world-desert.js';
 import { hash2 } from '../../world-math.js';
 import { updateChunkGeometry } from '../../world-mesh-buffers.js';
 import { buildLightRegions, propagateBlockLightSpectrum, rebuildLocalBlockLight } from '../../world-light-region.js';
 import { blockLightSource } from '../../world-light-spectrum.js';
+import { CACTUS_CONTACT_SHADOW_SIZE, CONTACT_SHADOW_OFFSET } from '../../world-contact-shadows.js';
 
 // A modularização de 2026-12-11 levou `class World` para game-world-session.js.
 // O fixture compila o mesmo código, só que lido do módulo onde ele vive agora.
@@ -70,7 +71,7 @@ export function worldClassSource() {
 }
 
 export function worldFixture(bindings = {}, declarations = '') {
-    const scope = { chunkKey, floorDiv, idx, CHUNK_SIZE, WORLD_HEIGHT, RENDER_DISTANCE: 2, extractChunkMeshSnapshot,buildChunkMeshBuffers,markChunkDirty,compareMeshPriority,createDirtyMeshSelector,createMeshFrameBudget,MAX_MESH_UPLOADS_PER_FRAME,MESH_UPLOAD_BUDGET_MS,updateChunkGeometry,rebuildLocalBlockLight,buildLightRegions,propagateBlockLightSpectrum,blockLightSource,canPlantGlowMushroom,glowMushroomPlacement,glowMushroomVariantAt,glowMushroomVariantOfBlock,isCaveFeatureBlock,isGlowMushroom,supportsGlowMushroom,isSpeleothemExtension,packInstanceLight,speleothemBatchKey,speleothemGrowthDirection,speleothemPartnerCell,speleothemRollFromRun,speleothemRunBounds,averageSpeleothemLight,speleothemCellWeights,voxelOcclusionWeight,readRgbLightCell,syncChunkRgbLighting,getBlockLightEmission,createDesertFeatureAssets,createDesertFeatureGeometry,advanceCactusContact,isDesertFeatureBlock,supportsCactus,hash2,BLOCKS,ID,updateSpeleothemLighting,...bindings };
+    const scope = { chunkKey, floorDiv, idx, CHUNK_SIZE, WORLD_HEIGHT, CACTUS_CONTACT_SHADOW_SIZE, CONTACT_SHADOW_OFFSET, RENDER_DISTANCE: 2, extractChunkMeshSnapshot,buildChunkMeshBuffers,markChunkDirty,compareMeshPriority,createDirtyMeshSelector,createMeshFrameBudget,MAX_MESH_UPLOADS_PER_FRAME,MESH_UPLOAD_BUDGET_MS,updateChunkGeometry,rebuildLocalBlockLight,buildLightRegions,propagateBlockLightSpectrum,blockLightSource,canPlantGlowMushroom,glowMushroomPlacement,glowMushroomVariantAt,glowMushroomVariantOfBlock,isCaveFeatureBlock,isGlowMushroom,supportsGlowMushroom,isSpeleothemExtension,packInstanceLight,speleothemBatchKey,speleothemGrowthDirection,speleothemPartnerCell,speleothemRollFromRun,speleothemRunBounds,averageSpeleothemLight,speleothemCellWeights,isLightTransparentDecoration,voxelOcclusionWeight,readRgbLightCell,syncChunkRgbLighting,getBlockLightEmission,createDesertFeatureAssets,createDesertFeatureGeometry,advanceCactusContact,isDesertFeatureBlock,supportsCactus,supportsCactusContactShadow,hash2,BLOCKS,ID,updateSpeleothemLighting,...bindings };
     const World = new Function(...Object.keys(scope), `"use strict";\n${declarations}\nreturn ${worldClassSource()}`)(...Object.values(scope));
     return Object.assign(Object.create(World.prototype), {
         sightRevision: 0, chunks: new Map(), dirty: new Set(), lightDirty: new Set(), localLightDirty: new Map(), lightSourceChunks: new Set(),

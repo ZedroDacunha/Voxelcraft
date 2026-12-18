@@ -15,6 +15,7 @@ import { advanceGait, createGait, gaitPose } from '../../world-gait.js';
 import { chunkKey, floorDiv, idx } from '../../world-grid.js';
 import { buildLightRegions, propagateBlockLightSpectrum, rebuildLocalBlockLight } from '../../world-light-region.js';
 import { configureTorchFlicker, updateWorldLightingEffects } from '../../world-lighting-effects.js';
+import { CACTUS_CONTACT_SHADOW_SIZE, CONTACT_SHADOW_OFFSET } from '../../world-contact-shadows.js';
 import { hash2 } from '../../world-math.js';
 import { updateChunkGeometry } from '../../world-mesh-buffers.js';
 import { createWorldSaveLoader } from '../../world-save-loader.js';
@@ -33,12 +34,12 @@ import { createSwimState } from '../player/player-swim-animation.js';
 import { BLOCKS, CAVE_MUSHROOM_LIGHT, ID, isGravityBlock } from '../world/world-catalog.js';
 import { attachSpeleothemDaylight, createCaveFeatureAssets, updateSpeleothemLighting } from '../world/world-cave-features-render.js';
 import { createDesertFeatureAssets, createDesertFeatureGeometry } from '../world/world-desert-render.js';
-import { advanceCactusContact, isDesertFeatureBlock, supportsCactus } from '../world/world-desert.js';
+import { advanceCactusContact, isDesertFeatureBlock, supportsCactus, supportsCactusContactShadow } from '../world/world-desert.js';
 import { glowMushroomPlacement, glowMushroomVariantOfBlock, isCaveFeatureBlock, isGlowMushroom, supportsGlowMushroom } from '../world/world-cave-features.js';
 import { averageSpeleothemLight, isSpeleothemExtension, packInstanceLight, speleothemBatchKey, speleothemCellWeights, speleothemGrowthDirection, speleothemPartnerCell, speleothemRollFromRun, speleothemRunBounds } from '../world/world-cave-speleothems.js';
 import { ACTIVE_FURNACE_LIGHT, BLOCK_LIGHT_GAIN, BLOCK_LIGHT_MAX, CROUCH_SPEED, EYE_CROUCH, EYE_STAND, FRAME_BUDGET_MS, GRAVITY, H_CROUCH, H_STAND, JUMP_SPEED, PLAYER_RADIUS, SPRINT_MIN_HUNGER, SPRINT_SPEED, WALK_SPEED } from '../world/world-constants.js';
 import { createFallingBlocksSystem, LANDING_CLEAR, LANDING_STEP, resolveFallingBlockEntityOverlap } from '../world/world-falling-blocks.js';
-import { getBlockLightEmission, readRgbLightCell, rebuildSkyLightColumn, syncChunkRgbLighting, voxelOcclusionWeight } from '../world/world-lighting.js';
+import { getBlockLightEmission, isLightTransparentDecoration, readRgbLightCell, rebuildSkyLightColumn, syncChunkRgbLighting, voxelOcclusionWeight } from '../world/world-lighting.js';
 import { getWorkerCoordinator } from './worker-coordinator.js';
 import { createMesherPool } from '../world/world-mesher-pool.js';
 import { configureGrassWindShader, configureSandConnection, configureWaterShader } from '../world/world-mesher-render.js';
@@ -425,7 +426,7 @@ class World {
                 ? (furnaces.get(`${bx},${by},${bz}`)?.burn>0?ACTIVE_FURNACE_LIGHT:0)
                 : (BLOCKS[type]?.light??0),
             attenuation:type=>type===ID.LEAVES||WaterSystem.isBlock(type)?2:
-                (type===0||BLOCKS[type]?.solid===false?1:0),
+                (type===0||BLOCKS[type]?.solid===false||isLightTransparentDecoration(BLOCKS[type])?1:0),
             write:(bx,by,bz,value)=>{
                 const c=locate(bx,by,bz);if(!c)return;
                 c.blockLight[cellIndex(c,bx,by,bz)]=value;
@@ -545,7 +546,8 @@ class World {
             if (targetChunkIndex === undefined) return;
             const targetIndex = idx(nx, y, nz);
             const type = target.data[targetIndex], block = BLOCKS[type];
-            if (type !== 0 && block?.solid !== false && type !== ID.LEAVES && !WaterSystem.isBlock(type)) return;
+            if (type !== 0 && block?.solid !== false && type !== ID.LEAVES && !WaterSystem.isBlock(type)
+                && !isLightTransparentDecoration(block)) return;
             const attenuation = type === ID.LEAVES ? 2 : WaterSystem.isBlock(type) ? 2 : 1;
             const candidate = sourceLevel - attenuation, targetLight = target[channel];
             if (candidate <= targetLight[targetIndex]) return;
@@ -1054,18 +1056,36 @@ class World {
                                 this.decorations.registerType(batch, geometry,
                                     this.desertFeatureAssets.materials.vegetation, { maxCapacity: 256 });
                             }
-                            // O cacto é sólido: suas próprias células não recebem
-                            // a luz que incide nas faces. Guarde a coluna e leia as
-                            // quatro células de ar ao redor de cada segmento.
+                            // A geometria é sólida para física, mas a luz vem das
+                            // faces expostas: laterais médias mais o topo verdadeiro.
                             const cactusLight = { x: wx, y, z: wz, height };
                             const lightProbeChunks = new Set();
+                            const contactLight = this.cactusContactLightScratch ??= [0, 0];
                             const light = this.cactusSurfaceLight(chunk, cactusLight, lightProbeChunks,
-                                this.decorationLightScratch ??= [0, 0, 1]);
+                                this.decorationLightScratch ??= [0, 0, 1], contactLight);
                             const rotation = hash2(wx, wz, this.seed + 27221) * Math.PI * 2;
                             const scale = height > geometryHeight ? [1, height / geometryHeight, 1] : 1;
                             const id = this.decorations.addInstance(batch, [wx + 0.5, y, wz + 0.5],
                                 [0, rotation, 0], scale, light);
-                            instanceIds.push({ type: batch, id, cactusLight, lightProbeChunks });
+                            const cactusEntry = { type: batch, id, cactusLight, lightProbeChunks };
+                            const shadowAssets = this.desertFeatureAssets.contactShadow;
+                            if (shadowAssets && supportsCactusContactShadow(support, BLOCKS, ID)) {
+                                const shadowBatch = `desert-cactus-contact-shadow@${batchX},${batchZ}`;
+                                if (!this.decorations.hasType(shadowBatch)) {
+                                    this.decorations.registerType(shadowBatch, shadowAssets.geometry,
+                                        shadowAssets.material, { maxCapacity: 256 });
+                                }
+                                const strength = Math.max(contactLight[0], contactLight[1]) / 15;
+                                const shadowColor = this.cactusShadowColorScratch ??= [0, 0, 0];
+                                shadowColor[0] = shadowColor[1] = shadowColor[2] = strength;
+                                const shadowId = this.decorations.addInstance(shadowBatch,
+                                    [wx + 0.5, y + CONTACT_SHADOW_OFFSET, wz + 0.5], null,
+                                    [CACTUS_CONTACT_SHADOW_SIZE, CACTUS_CONTACT_SHADOW_SIZE, 1], shadowColor);
+                                cactusEntry.cactusShadowType = shadowBatch;
+                                cactusEntry.cactusShadowId = shadowId;
+                                instanceIds.push({ type: shadowBatch, id: shadowId });
+                            }
+                            instanceIds.push(cactusEntry);
                         }
                         continue;
                     }
@@ -1293,18 +1313,20 @@ class World {
 
     /**
      * Luz do cacto pelas células expostas, nunca pelas células sólidas que ele
-     * ocupa. Cada nível usa o máximo das quatro faces laterais; a face de cima
-     * entra no segmento superior. A média vertical evita que uma fonte num único
-     * nível ilumine por igual uma coluna inteira.
+     * ocupa. Laterais são promediadas por altura; a amostra do topo verdadeiro
+     * é mantida separada para não diluí-la pela coluna. `contactOut`, quando
+     * pedido, recebe a luz lateral da base para modular a sombra de contato.
      *
      * `dependencies` guarda chunks vizinhos consultados. Se a luz na outra face
      * da divisa mudar, `refreshDecorationLight` encontra e atualiza esta instância.
      */
-    cactusSurfaceLight(chunk, cactus, dependencies, out = this.decorationLightScratch ??= [0, 0, 1]) {
+    cactusSurfaceLight(chunk, cactus, dependencies, out = this.decorationLightScratch ??= [0, 0, 1], contactOut = null) {
         dependencies?.clear();
+        if (contactOut) contactOut[0] = contactOut[1] = 0;
         const directions = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
         const height = Math.max(1, Math.floor(Number(cactus.height) || 1));
-        let skySum = 0, blockSum = 0, layerSky = 0, layerBlock = 0;
+        let sideSkySum = 0, sideBlockSum = 0, topSky = 0, topBlock = 0;
+        let layerSky = 0, layerBlock = 0;
         const sample = (x, y, z) => {
             if (y < 0 || y >= WORLD_HEIGHT) return;
             const cx = floorDiv(x, CHUNK_SIZE), cz = floorDiv(z, CHUNK_SIZE);
@@ -1321,11 +1343,27 @@ class World {
             for (const [dx, dz] of directions) {
                 sample(cactus.x + dx, cactus.y + dy, cactus.z + dz);
             }
-            if (dy === height - 1) sample(cactus.x, cactus.y + height, cactus.z);
-            skySum += layerSky;
-            blockSum += layerBlock;
+            if (dy === 0 && contactOut) {
+                contactOut[0] = layerSky;
+                contactOut[1] = layerBlock;
+            }
+            sideSkySum += layerSky;
+            sideBlockSum += layerBlock;
+            if (dy === height - 1) {
+                // A face superior recebe a célula acima, sem fazê-la votar como
+                // mais um segmento lateral nem dividir seu nível pela altura.
+                layerSky = 0;
+                layerBlock = 0;
+                sample(cactus.x, cactus.y + height, cactus.z);
+                topSky = layerSky;
+                topBlock = layerBlock;
+            }
         }
-        return packInstanceLight(skySum / height, blockSum / height, out);
+        return packInstanceLight(
+            Math.max(sideSkySum / height, topSky),
+            Math.max(sideBlockSum / height, topBlock),
+            out,
+        );
     }
 
     /**
@@ -1342,10 +1380,13 @@ class World {
         const key = chunkKey(chunk.cx, chunk.cz);
         const entries = this.decorationsByChunk.get(key);
         const scratch = this.decorationLightScratch ??= [0, 0, 1];
+        const contactLight = this.cactusContactLightScratch ??= [0, 0];
+        const contactColor = this.cactusShadowColorScratch ??= [0, 0, 0];
         let updated = 0;
         const refreshEntry = (owner, entry) => {
             if (entry.cactusLight) {
-                this.cactusSurfaceLight(owner, entry.cactusLight, entry.lightProbeChunks, scratch);
+                this.cactusSurfaceLight(owner, entry.cactusLight, entry.lightProbeChunks, scratch,
+                    entry.cactusShadowId === undefined ? null : contactLight);
             } else if (entry.lightLevels?.length) {
                 this.speleothemLightFor(owner, entry.wx, entry.wz,
                     entry.lightLevels, entry.lightWeights, scratch);
@@ -1362,6 +1403,11 @@ class World {
                 packInstanceLight(sky, block, scratch);
             }
             if (this.decorations.updateInstanceColor(entry.type, entry.id, scratch)) updated++;
+            if (entry.cactusShadowId !== undefined) {
+                const strength = Math.max(contactLight[0], contactLight[1]) / 15;
+                contactColor[0] = contactColor[1] = contactColor[2] = strength;
+                this.decorations.updateInstanceColor(entry.cactusShadowType, entry.cactusShadowId, contactColor);
+            }
         };
         for (const entry of entries ?? []) refreshEntry(chunk, entry);
 
