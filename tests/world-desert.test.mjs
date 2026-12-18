@@ -198,7 +198,7 @@ test('findSpawn evita o deserto', () => {
     assert.equal(spawn.y, generator.heightAt(Math.floor(spawn.x), Math.floor(spawn.z)) + 1);
 });
 
-test('os tiles procedurais de deserto variam e repetem sem costura', () => {
+test('as texturas do deserto variam e repetem sem costura', () => {
     const pixels = [sandstonePixel, cactusPixel, cactusTopPixel, dryBushPixel];
     for (const pixel of pixels) {
         for (let coordinate = 0; coordinate < 32; coordinate++) {

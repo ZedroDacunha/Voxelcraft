@@ -1,4 +1,4 @@
-import { cactusPixel, cactusTopPixel, dryBushPixel, gravelPixel, sandPixel, sandstonePixel } from './src/textures/block-textures.js';
+import { cactusPixel, cactusTopPixel, dryBushPixel, gravelPixel, sandPixel } from './src/textures/block-textures.js';
 import { woolPixel } from './src/textures/wool-textures.js';
 import { soilPixel, grassTopPixel, grassSidePixel } from './world-ground-textures.js';
 import { trunkBarkPixel, trunkEndPixel } from './world-trunk-textures.js';
@@ -12,6 +12,10 @@ import {
     COBBLE_ATLAS_FACE_CELLS, COBBLE_ATLAS_SOURCE_SIZE, COBBLE_TILE_TO_FACE,
     loadCobbleAtlasImage, cobbleFacePixel,
 } from './world-cobble-textures.js';
+import {
+    SANDSTONE_ATLAS_FACE_CELLS, SANDSTONE_ATLAS_SOURCE_SIZE, SANDSTONE_TILE_TO_FACE,
+    loadSandstoneAtlasImage, sandstoneFacePixel,
+} from './world-sandstone-textures.js';
 import { hash2, mulberry32 } from './world-math.js';
 import { copperArmorSprite } from './world-copper-armor-icons.js';
 import { ironArmorSprite } from './world-iron-armor-icons.js';
@@ -1386,9 +1390,12 @@ export function createTilePixelSource() {
             case TILE.GRAVEL:
                 return gravelPixel(x, y);
             case TILE.SANDSTONE:
-                return sandstonePixel(x, y);
             case TILE.SANDSTONE_TOP:
-                return sandstonePixel(x, y, true);
+            case TILE.SANDSTONE_SIDE_X_POS:
+            case TILE.SANDSTONE_SIDE_Z_NEG:
+            case TILE.SANDSTONE_SIDE_X_NEG:
+            case TILE.SANDSTONE_BOTTOM:
+                return sandstoneFacePixel(SANDSTONE_TILE_TO_FACE[tile], x, y);
             case TILE.CACTUS:
                 return cactusPixel(x, y);
             case TILE.CACTUS_TOP:
@@ -1971,6 +1978,7 @@ export function createTextureTools(THREE) {
         const exactSourceTiles = new Set([
             ...STONE_ATLAS_FACE_CELLS.map(cell => cell.tile),
             ...COBBLE_ATLAS_FACE_CELLS.map(cell => cell.tile),
+            ...SANDSTONE_ATLAS_FACE_CELLS.map(cell => cell.tile),
         ]);
         const pixel = createTilePixelSource();
         for (const tile of Object.values(TILE)) {
@@ -2008,10 +2016,10 @@ export function createTextureTools(THREE) {
         tex.generateMipmaps = false;
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-        // The deterministic pixel source above is the synchronous Node/headless
+        // The deterministic pixel sources above are the synchronous Node/headless
         // fallback. In browsers each untouched 1248×832 source is canonical: its
         // six 416×416 regions are reduced into 32×32 atlas slots, nearest-neighbor.
-        // The same source samples feed block icons and, for STONE, mineral/chip art.
+        // The same source samples feed block icons and the matching chip palettes.
         void loadStoneAtlasImage().then(image => {
             if (!image || typeof canvas.getContext !== 'function') return;
             const atlasContext = canvas.getContext('2d');
@@ -2034,6 +2042,19 @@ export function createTextureTools(THREE) {
                 const rect = atlasTileRect(cell.tile);
                 atlasContext.drawImage(image,
                     cell.sourceX, cell.sourceY, COBBLE_ATLAS_SOURCE_SIZE.cell, COBBLE_ATLAS_SOURCE_SIZE.cell,
+                    rect.x, rect.y, TILE_PX, TILE_PX);
+            }
+            tex.needsUpdate = true;
+        }).catch(() => {});
+        void loadSandstoneAtlasImage().then(image => {
+            if (!image || typeof canvas.getContext !== 'function') return;
+            const atlasContext = canvas.getContext('2d');
+            if (!atlasContext) return;
+            atlasContext.imageSmoothingEnabled = false;
+            for (const cell of SANDSTONE_ATLAS_FACE_CELLS) {
+                const rect = atlasTileRect(cell.tile);
+                atlasContext.drawImage(image,
+                    cell.sourceX, cell.sourceY, SANDSTONE_ATLAS_SOURCE_SIZE.cell, SANDSTONE_ATLAS_SOURCE_SIZE.cell,
                     rect.x, rect.y, TILE_PX, TILE_PX);
             }
             tex.needsUpdate = true;

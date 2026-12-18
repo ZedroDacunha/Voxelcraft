@@ -2,13 +2,13 @@
 // portas. A areia e o cascalho são desenhados aqui; os outros materiais vêm das fontes abaixo.
 //
 // Re-exporta:
-//  - `world-textures.js`: `createTilePixelSource` (fonte de pixels por tile —
-//    grama, solo, pedra, cobble, madeira, folhas, portas, etc.) e
-//    `stonePixel` (pedra base).
+//  - `world-textures.js`: fonte de pixels por tile e `stonePixel` (pedra base).
+//  - `world-sandstone-textures.js`: fallback síncrono derivado do atlas original.
 //  - `world-trunk-textures.js`: `trunkBarkPixel`, `trunkEndPixel` (tronco/árvore).
 //  - `world-tree-textures.js`: `BALANCED_TREE_TEXTURES`.
 
 export { createTilePixelSource, stonePixel } from '../../world-textures.js';
+export { sandstonePixel } from '../../world-sandstone-textures.js';
 export { trunkBarkPixel, trunkEndPixel } from '../../world-trunk-textures.js';
 export { BALANCED_TREE_TEXTURES } from '../../world-tree-textures.js';
 
@@ -35,27 +35,6 @@ export function sandPixel(x, y) {
     if (relief < -0.39) return SAND_PALETTE[0];
     if (relief > 0.16) return SAND_PALETTE[2];
     return SAND_PALETTE[1];
-}
-
-const SANDSTONE_PALETTE = [[151, 103, 63], [183, 128, 79], [205, 151, 96], [224, 174, 116]];
-
-/** Arenito com estratos sedimentares quebrados e grãos de quartzo, tileável. */
-export function sandstonePixel(x, y, top = false) {
-    const u = ((x % TILE_PX) + TILE_PX) % TILE_PX;
-    const v = ((y % TILE_PX) + TILE_PX) % TILE_PX;
-    const grain = hash2(u, v, top ? 77113 : 77111);
-    const phase = Math.sin((u / TILE_PX) * Math.PI * 2) * 1.3
-        + Math.sin((u * 2 + v) / TILE_PX * Math.PI * 2) * 0.65;
-    const band = ((v + Math.floor(phase) + TILE_PX) % 8);
-    const seams = band === 0 || (band === 1 && grain > 0.28);
-    let tone = seams ? 0 : grain > 0.985 ? 3 : grain > 0.73 ? 2 : 1;
-    if (top) {
-        const ripple = Math.sin((u + Math.sin(v * 0.2) * 2) * Math.PI * 2 / 16);
-        tone = grain > 0.99 ? 3 : ripple > 0.66 ? 2 : ripple < -0.7 ? 0 : 1;
-    }
-    const color = SANDSTONE_PALETTE[tone];
-    const fleck = grain > 0.95 ? 8 : grain < 0.08 ? -7 : 0;
-    return color.map(channel => Math.max(0, Math.min(255, channel + fleck)));
 }
 
 const CACTUS_PALETTE = [[48, 91, 48], [63, 119, 58], [82, 143, 68], [115, 165, 82]];
