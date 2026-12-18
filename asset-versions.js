@@ -5,6 +5,7 @@
 // nem o service worker conseguem devolver a arte antiga.
 export const ASSET_VERSIONS = {
     'assets/cobble-atlas-v1.png': '090c09c6e3',
+    'assets/sandstone-atlas-v1.png': '2d46afdf09',
     'assets/stone-atlas-v1.png': '37fc2c57c6',
     'assets/tall-grass-medium-v2.png': '545b32e5e8',
     'assets/tall-grass-short-v2.png': '3e91d73175',

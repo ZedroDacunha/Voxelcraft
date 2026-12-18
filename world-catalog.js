@@ -73,9 +73,11 @@ export const TILE = { GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, WOOD: 4, C
                GLOW_MUSHROOM_CAP_RED: 47, GLOW_MUSHROOM_CAP_BLUE: 48, GLOW_MUSHROOM_STEM: 49,
                GLOW_MUSHROOM_CAP_RED_TOP: 50, GLOW_MUSHROOM_CAP_BLUE_TOP: 51,
                GLOW_MUSHROOM_GILLS: 52, GLOW_MUSHROOM_GILLS_SIDE: 53,
-               // Materiais novos de deserto nos slots livres após a arte da pedra:
-               // arenito em camadas, cacto (topo/lateral) e arbusto seco.
-               SANDSTONE: 71, SANDSTONE_TOP: 72, CACTUS: 73, CACTUS_TOP: 74, DRY_BUSH: 75 };
+               // Materiais novos do deserto. O arenito usa seis tiles da folha 3×2;
+               // os quatro extras ocupam slots livres sem renumerar os existentes.
+               SANDSTONE: 71, SANDSTONE_TOP: 72, CACTUS: 73, CACTUS_TOP: 74, DRY_BUSH: 75,
+               SANDSTONE_SIDE_X_POS: 76, SANDSTONE_SIDE_Z_NEG: 77,
+               SANDSTONE_SIDE_X_NEG: 78, SANDSTONE_BOTTOM: 79 };
 /** Nomes legados dos tiles do cogumelo (a Etapa 2 trocou turquesa/âmbar por rubi/cobalto). */
 export const LEGACY_TILE_ALIASES = Object.freeze({
     GLOW_MUSHROOM_CAP: 47, GLOW_MUSHROOM_CAP_AMBER: 48,
@@ -252,8 +254,17 @@ export const BLOCKS = {
     // Cascalho: granulado mineral. Mais duro que a areia, mas ainda cavável
     // com a pá e quebrável à mão (como a areia e a terra) — não pede ferramenta.
     [ID.GRAVEL]: { hasGravity: true, name: 'Cascalho', hardness: 0.6, drop: ID.GRAVEL, tool: 'shovel', tiles: allFaces(TILE.GRAVEL) },
-    [ID.SANDSTONE]: { name: 'Arenito', hardness: 0.8, drop: ID.SANDSTONE, tool: 'pickaxe',
-        tiles: { top: TILE.SANDSTONE_TOP, side: TILE.SANDSTONE, bottom: TILE.SANDSTONE_TOP } },
+    [ID.SANDSTONE]: {
+        name: 'Arenito', hardness: 0.8, drop: ID.SANDSTONE, tool: 'pickaxe',
+        tiles: {
+            top: TILE.SANDSTONE_TOP, side: TILE.SANDSTONE, iconRight: TILE.SANDSTONE_SIDE_X_POS,
+            bottom: TILE.SANDSTONE_BOTTOM,
+            directional: {
+                '+Z': TILE.SANDSTONE, '+X': TILE.SANDSTONE_SIDE_X_POS, '+Y': TILE.SANDSTONE_TOP,
+                '-Z': TILE.SANDSTONE_SIDE_Z_NEG, '-X': TILE.SANDSTONE_SIDE_X_NEG, '-Y': TILE.SANDSTONE_BOTTOM,
+            },
+        },
+    },
     // Cacto: o volume vivo é instanciado (haste + braços), mas segue sólido na
     // colisão; as células verticais continuam sendo voxels normais no save.
     [ID.CACTUS]: { name: 'Cacto', hardness: 0.4, drop: ID.CACTUS, tool: null,
