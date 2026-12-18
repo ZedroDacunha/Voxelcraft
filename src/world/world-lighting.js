@@ -144,7 +144,8 @@ export function rebuildSkyLightColumn(chunk, lx, lz, deps) {
         const i = idx(lx, y, lz);
         const type = chunk.data[i];
         let value = 0;
-        if (type === 0 || BLOCKS[type]?.render === 'torch' || isAirLikeVegetation(BLOCKS[type])) value = light;
+        if (type === 0 || BLOCKS[type]?.render === 'torch' || isAirLikeVegetation(BLOCKS[type])
+            || isLightTransparentDecoration(BLOCKS[type])) value = light;
         else if (type === ID.LEAVES || WaterSystem.isBlock(type)) {
             value = light;
             light = Math.max(0, light - 1);
@@ -272,9 +273,19 @@ export function isAirLikeVegetation(block) {
     return block?.render === 'instanced' && block.solid === false;
 }
 
+/**
+ * Decoração instanciada não opaca deixa a luz e o AO atravessarem, mesmo que
+ * continue sólida para colisão (caso do cacto). Não se aplica a portas/folhas:
+ * elas têm renderizadores próprios e preservam suas regras de atenuação.
+ */
+export function isLightTransparentDecoration(block) {
+    return block?.render === 'instanced' && block.opaque === false;
+}
+
 /** Mantém a oclusão parcial das folhas, portas e camas. */
 export function voxelOcclusionWeight(block) {
     const render=block?.render;
-    if (!block || render==='liquid' || render==='torch' || isAirLikeVegetation(block)) return 0;
+    if (!block || render==='liquid' || render==='torch' || isAirLikeVegetation(block)
+        || isLightTransparentDecoration(block)) return 0;
     return render==='cutout'||render==='door'||render==='bed'?0.35:1;
 }

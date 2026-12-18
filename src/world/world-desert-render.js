@@ -1,6 +1,7 @@
 // Geometrias e material dos cactos/arbustos do deserto. A lógica que escolhe
 // onde nascem permanece em world-desert.js, puro e serializável no Worker.
 import { TILE } from '../../world-catalog.js';
+import { createCactusContactShadowAssets } from '../../world-contact-shadows.js';
 import { buildCaveBoxesGeometry, createCaveFeatureMaterial } from './world-cave-features-render.js';
 
 const geometryCache = new WeakMap();
@@ -60,6 +61,9 @@ function cactusBoxes(height) {
             min: [CACTUS_STEM_MIN[0], segment, CACTUS_STEM_MIN[2]],
             max: [CACTUS_STEM_MAX[0], segment + 1, CACTUS_STEM_MAX[2]],
             tiles: CACTUS_TILES,
+            // Só o segmento terminal desenha o topo; tampas entre voxels
+            // sobrepostos viravam emendas escuras em colunas empilhadas.
+            omitTop: segment < h - 1,
         });
         addCactusThorns(boxes, segment);
     }
@@ -135,5 +139,6 @@ export function createDesertFeatureAssets(THREE, atlas) {
         materials: {
             vegetation: createCaveFeatureMaterial(THREE, atlas),
         },
+        contactShadow: createCactusContactShadowAssets(THREE),
     };
 }

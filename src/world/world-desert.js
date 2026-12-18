@@ -85,6 +85,11 @@ export function supportsCactus(type, ID) {
     return type === ID.SAND || type === ID.SANDSTONE || type === ID.CACTUS;
 }
 
+/** Sombra de contato só existe sobre chão real, sólido e diferente do cacto. */
+export function supportsCactusContactShadow(type, BLOCKS, ID) {
+    return type !== 0 && type !== ID.CACTUS && Boolean(BLOCKS[type]) && BLOCKS[type].solid !== false;
+}
+
 /** IDs de flora instanciada do bioma, usada para contabilizar e reconstruir lotes. */
 export function isDesertFeatureBlock(type, ID) {
     return type === ID.CACTUS || type === ID.DRY_BUSH;

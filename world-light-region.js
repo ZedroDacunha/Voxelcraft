@@ -1,3 +1,5 @@
+import { isLightTransparentDecoration } from './src/world/world-lighting.js';
+
 /**
  * Região usada ao reconstruir iluminação de um chunk.
  *
@@ -324,7 +326,8 @@ export function propagateBlockLightSpectrum(region, colorOut, options = {}) {
                 const block = options.blocks?.[type];
                 const isLeaf = type === options.leavesId;
                 const isWater = options.waterIds ? !!options.waterIds[type] : false;
-                if (type !== 0 && block?.solid !== false && !isLeaf && !isWater) continue;
+                if (type !== 0 && block?.solid !== false && !isLeaf && !isWater
+                    && !isLightTransparentDecoration(block)) continue;
                 const incoming = level - (isLeaf || isWater ? 2 : 1);
                 if (incoming < 2) continue;
                 // A cor chega proporcional ao nível com que chega — a mesma

@@ -136,6 +136,7 @@ export function buildCaveBoxesGeometry(THREE, boxes) {
             // Peças pequenas embutidas (ex.: espinhos) não precisam da face de
             // contato com o tronco; desenhá-la só cria uma placa invisível.
             if (face.dir[1] === -1 && (escondidaPorBaixo || part.omitBottom)) continue;
+            if (face.dir[1] === 1 && part.omitTop) continue;
             if (faceEmbutida(boxes, index, face)) continue;
             const tile = tileForBlockFace(part.tiles, face.kind, face.dir) ?? part.tiles.side;
             const { u0, v0, uWidth, vHeight } = atlasUV(tile, ATLAS_UV_PAD_PX);

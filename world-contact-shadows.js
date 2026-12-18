@@ -14,6 +14,10 @@
 /** Levantamento do blob acima do chão: evita z-fighting com a face do bloco. */
 export const CONTACT_SHADOW_OFFSET = 0.02;
 
+/** A projeção no chão acompanha a pegada 14×16×14: 14 px em X/Z. */
+export const CACTUS_CONTACT_SHADOW_SIZE = 14 / 16;
+export const CACTUS_CONTACT_SHADOW_OPACITY = 0.14;
+
 /**
  * Textura radial do blob: opaca no centro, suave até sumir na borda.
  * Um círculo de canvas (o jogo já faz o mesmo com a chama da tocha); o
@@ -41,6 +45,73 @@ function createShadowTexture(THREE) {
     if ('colorSpace' in texture && THREE.SRGBColorSpace) texture.colorSpace = THREE.SRGBColorSpace;
     texture.needsUpdate = true;
     return texture;
+}
+
+/** Textura radial própria do cacto, sem DOM e criada uma única vez por mundo. */
+function createCactusShadowTexture(THREE) {
+    const size = 64;
+    const data = new Uint8Array(size * size * 4);
+    const center = size / 2;
+    const radius = size * 0.47;
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+        const dx = (x + 0.5 - center) / radius;
+        const dy = (y + 0.5 - center) / radius;
+        const distance = Math.sqrt(dx * dx + dy * dy);
+        let alpha = 0;
+        if (distance <= 0.55) {
+            const t = distance / 0.55;
+            alpha = 1 - 0.45 * t * t * (3 - 2 * t);
+        } else if (distance < 1) {
+            const t = (distance - 0.55) / 0.45;
+            alpha = 0.55 * (1 - t * t * (3 - 2 * t));
+        }
+        const i = (x + y * size) * 4;
+        data[i + 3] = Math.round(alpha * 255);
+    }
+    const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearFilter;
+    texture.generateMipmaps = false;
+    if ('colorSpace' in texture && THREE.SRGBColorSpace) texture.colorSpace = THREE.SRGBColorSpace;
+    texture.needsUpdate = true;
+    return texture;
+}
+
+/**
+ * Recursos compartilhados da sombra do cacto. A força de cada instância vai no
+ * canal R do `instanceColor`; o shader a aplica ao alfa radial, então zero luz
+ * significa alfa zero (nenhuma mancha no breu), sem material por cacto.
+ */
+export function createCactusContactShadowAssets(THREE) {
+    const texture = createCactusShadowTexture(THREE);
+    const geometry = new THREE.PlaneGeometry(1, 1);
+    geometry.rotateX(-Math.PI / 2);
+    const material = new THREE.MeshBasicMaterial({
+        map: texture,
+        transparent: true,
+        depthWrite: false,
+        color: 0x000000,
+        opacity: CACTUS_CONTACT_SHADOW_OPACITY,
+        side: THREE.DoubleSide,
+    });
+    const compile = material.onBeforeCompile;
+    const key = material.customProgramCacheKey();
+    material.customProgramCacheKey = () => key + '-cactus-contact-light-v1';
+    material.onBeforeCompile = function (shader, renderer) {
+        compile.call(this, shader, renderer);
+        shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying float vCactusShadowLight;')
+            .replace('#include <color_vertex>', `#include <color_vertex>
+                #ifdef USE_INSTANCING_COLOR
+                    vCactusShadowLight = clamp(instanceColor.r, 0.0, 1.0);
+                #else
+                    vCactusShadowLight = 1.0;
+                #endif`);
+        shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', '#include <common>\nvarying float vCactusShadowLight;')
+            .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vCactusShadowLight;');
+    };
+    return { geometry, material, texture };
 }
 
 /**
