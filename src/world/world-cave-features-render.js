@@ -14,7 +14,7 @@
 // Os espeleotemas vão além: a luz deles é a **média de canto ponderada** das
 // células que ocupam, a mesma transferência do mesher (ver
 // `world-cave-speleothems-render.js`), para a junção com a pedra não aparecer.
-import { ATLAS_UV_PAD_PX, atlasUV, LIGHT_SPECTRA } from '../../world-catalog.js';
+import { ATLAS_UV_PAD_PX, TILE_PX, atlasUV, LIGHT_SPECTRA } from '../../world-catalog.js';
 import { FACES } from '../../world-faces.js';
 import { tileForBlockFace } from '../../world-block-orientation.js';
 import { WARM_LIGHT_GLSL } from '../../world-lighting-effects.js';
@@ -71,6 +71,23 @@ function eixosUV(face) {
     return eixos;
 }
 
+/** UV no centro de um texel do tile (usado nas pontas pixeladas dos espinhos). */
+function atlasPixelUv(tile, x, y) {
+    const rect = atlasUV(tile);
+    const px = Math.max(0, Math.min(TILE_PX - 1, Math.floor(Number(x) || 0)));
+    const py = Math.max(0, Math.min(TILE_PX - 1, Math.floor(Number(y) || 0)));
+    return [
+        rect.u0 + (px + 0.5) / TILE_PX * rect.uWidth,
+        rect.v0 + (1 - (py + 0.5) / TILE_PX) * rect.vHeight,
+    ];
+}
+
+function faceDirectionName(dir) {
+    if (dir[0]) return dir[0] > 0 ? '+X' : '-X';
+    if (dir[1]) return dir[1] > 0 ? '+Y' : '-Y';
+    return dir[2] > 0 ? '+Z' : '-Z';
+}
+
 /**
  * A face está **inteira dentro** de outra caixa do mesmo modelo?
  *
@@ -116,10 +133,16 @@ export function buildCaveBoxesGeometry(THREE, boxes) {
         // faces no mesmo plano piscam (z-fighting) em cada formação do mundo.
         const escondidaPorBaixo = part.min[1] === 0 || cobertaPorBaixo(boxes, index);
         for (const face of FACES) {
-            if (face.dir[1] === -1 && escondidaPorBaixo) continue;
+            // Peças pequenas embutidas (ex.: espinhos) não precisam da face de
+            // contato com o tronco; desenhá-la só cria uma placa invisível.
+            if (face.dir[1] === -1 && (escondidaPorBaixo || part.omitBottom)) continue;
             if (faceEmbutida(boxes, index, face)) continue;
             const tile = tileForBlockFace(part.tiles, face.kind, face.dir) ?? part.tiles.side;
             const { u0, v0, uWidth, vHeight } = atlasUV(tile, ATLAS_UV_PAD_PX);
+            const pixel = part.uvPixels?.[faceDirectionName(face.dir)] ?? part.uvPixel;
+            const pixelUv = Array.isArray(pixel) && pixel.length >= 2
+                ? atlasPixelUv(tile, pixel[0], pixel[1])
+                : null;
             // Projeção planar: o tile cobre um volume do modelo inteiro (o chapéu,
             // a haste), não a caixa — assim os níveis de uma cúpula compartilham
             // uma textura contínua. Sem volume, o tile cobre a própria caixa.
@@ -143,7 +166,8 @@ export function buildCaveBoxesGeometry(THREE, boxes) {
                     cu = dentro(eixos.u);
                     cv = dentro(eixos.v);
                 }
-                uvs.push(u0 + cu * uWidth, v0 + cv * vHeight);
+                if (pixelUv) uvs.push(pixelUv[0], pixelUv[1]);
+                else uvs.push(u0 + cu * uWidth, v0 + cv * vHeight);
                 // Branco: quem tinge é o instanceColor (luz) no shader.
                 colors.push(1, 1, 1);
                 // Marca de **fonte própria**: 1 no chapéu (ele emite), 0 na haste

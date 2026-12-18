@@ -13,6 +13,15 @@ const CACTUS_TILES = Object.freeze({
     }),
 });
 const BUSH_TILES = Object.freeze({ top: TILE.DRY_BUSH, side: TILE.DRY_BUSH, bottom: TILE.DRY_BUSH });
+// O atlas já desenha os espinhos em pixel art. Cada face usa um texel claro do
+// seu próprio tile direcional, sem introduzir outra paleta ou alterar o PNG.
+const CACTUS_THORN_UV_PIXELS = Object.freeze({
+    '+X': Object.freeze([6, 2]), '-X': Object.freeze([25, 2]),
+    '+Z': Object.freeze([6, 2]), '-Z': Object.freeze([25, 2]),
+    '+Y': Object.freeze([15, 2]), '-Y': Object.freeze([15, 2]),
+});
+const CACTUS_STEM_MIN = Object.freeze([0.29, 0, 0.29]);
+const CACTUS_STEM_MAX = Object.freeze([0.71, 1, 0.71]);
 
 function cacheFor(THREE) {
     let cache = geometryCache.get(THREE);
@@ -20,9 +29,40 @@ function cacheFor(THREE) {
     return cache;
 }
 
+function addCactusThorns(boxes, segment) {
+    // Dois espinhos curtos por lado e por segmento. A posição alterna a cada
+    // bloco para a silhueta não formar quatro costuras verticais perfeitas.
+    const along = segment % 2 ? [0.55, 0.36] : [0.36, 0.55];
+    const vertical = segment % 2 ? [0.66, 0.21] : [0.21, 0.66];
+    const thickness = 0.045;
+    const length = 0.13;
+    const inset = 0.03;
+    for (let i = 0; i < 2; i++) {
+        const a = along[i], y = segment + vertical[i];
+        const b = a + thickness, top = y + thickness;
+        const base = Object.freeze({ tiles: CACTUS_TILES, uvPixels: CACTUS_THORN_UV_PIXELS, omitBottom: true });
+        boxes.push(
+            { ...base, min: [a, y, CACTUS_STEM_MAX[2] - inset], max: [b, top, CACTUS_STEM_MAX[2] + length] },
+            { ...base, min: [a, y, CACTUS_STEM_MIN[2] - length], max: [b, top, CACTUS_STEM_MIN[2] + inset] },
+            { ...base, min: [CACTUS_STEM_MAX[0] - inset, y, a], max: [CACTUS_STEM_MAX[0] + length, top, b] },
+            { ...base, min: [CACTUS_STEM_MIN[0] - length, y, a], max: [CACTUS_STEM_MIN[0] + inset, top, b] },
+        );
+    }
+}
+
 function cactusBoxes(height) {
     const h = Math.max(1, Math.min(32, Math.floor(Number(height) || 1)));
-    const boxes = [{ min: [0.29, 0, 0.29], max: [0.71, h, 0.71], tiles: CACTUS_TILES }];
+    const boxes = [];
+    // Um segmento por voxel: cada altura repete o tile em vez de esticá-lo ao
+    // longo de toda a coluna. As faces internas são descartadas pelo builder.
+    for (let segment = 0; segment < h; segment++) {
+        boxes.push({
+            min: [CACTUS_STEM_MIN[0], segment, CACTUS_STEM_MIN[2]],
+            max: [CACTUS_STEM_MAX[0], segment + 1, CACTUS_STEM_MAX[2]],
+            tiles: CACTUS_TILES,
+        });
+        addCactusThorns(boxes, segment);
+    }
     // Braços só aparecem nos saguaros altos. Eles entram no tronco para não
     // deixar costura escura e nascem em alturas diferentes por porte.
     if (h >= 3) {
@@ -56,7 +96,7 @@ function dryBushBoxes() {
     ];
 }
 
-/** Geometria com UVs do atlas; feature é `cactus` ou `dry-bush`. */
+/** Geometria compartilhada com UVs do atlas; feature é `cactus` ou `dry-bush`. */
 export function createDesertFeatureGeometry({ THREE, feature = 'cactus', height = 3 } = {}) {
     if (!THREE?.BufferGeometry) throw new TypeError('createDesertFeatureGeometry precisa de THREE.');
     const key = feature === 'dry-bush' ? 'dry-bush' : `cactus:${Math.max(1, Math.floor(Number(height) || 1))}`;
@@ -65,6 +105,19 @@ export function createDesertFeatureGeometry({ THREE, feature = 'cactus', height 
     const geometry = buildCaveBoxesGeometry(THREE,
         feature === 'dry-bush' ? dryBushBoxes() : cactusBoxes(height));
     cache.set(key, geometry);
+    return geometry;
+}
+
+/**
+ * Cópia escalada para itens, mão e prévias. A geometria-base pertence ao lote
+ * instanciado do mundo e nunca pode ser escalada in-place por um consumidor.
+ */
+export function createDesertFeatureDisplayGeometry({
+    THREE, feature = 'cactus', height = 1, scale = 1,
+} = {}) {
+    const geometry = createDesertFeatureGeometry({ THREE, feature, height }).clone();
+    const [sx, sy, sz] = Array.isArray(scale) ? scale : [scale, scale, scale];
+    geometry.scale(sx, sy, sz);
     return geometry;
 }
 
