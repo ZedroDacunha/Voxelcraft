@@ -160,7 +160,7 @@ import { BlockFacingStore, DEFAULT_BLOCK_FACING, facingTowardPlayer, tileForBloc
 import { TALL_GRASS_VARIANTS, createTallGrassGeometry, createTallGrassMaterial, tallGrassTextureUrl, configureTallGrassLighting } from '../../world-tall-grass.js';
 import { gammaForBrightness, installBrightnessToneMapping } from '../../world-brightness.js';
 import { canPlantGlowMushroom, isGlowMushroom } from '../world/world-cave-features.js';
-import { createDesertFeatureGeometry } from '../world/world-desert-render.js';
+import { createDesertFeatureDisplayGeometry } from '../world/world-desert-render.js';
 
 
 
@@ -307,8 +307,9 @@ function createArmItemPreview(item) {
     let usesVertexColors = true;
     if (isBlock) {
         if (block.desertFeature) {
-            geometry = createDesertFeatureGeometry({ THREE, feature: block.desertFeature, height: 3 })
-                .scale(0.32, 0.32, 0.32);
+            geometry = createDesertFeatureDisplayGeometry({
+                THREE, feature: block.desertFeature, height: 1, scale: 0.22,
+            });
             sourceMat = world.desertFeatureAssets?.materials?.vegetation ?? world.material;
             usesVertexColors = true;
         } else if (block.render === 'instanced' && typeof createTallGrassGeometry === 'function') {

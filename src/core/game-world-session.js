@@ -1054,20 +1054,18 @@ class World {
                                 this.decorations.registerType(batch, geometry,
                                     this.desertFeatureAssets.materials.vegetation, { maxCapacity: 256 });
                             }
-                            const lightCells = [];
-                            let sky = 0, block = 0;
-                            for (let dy = 0; dy < height; dy++) {
-                                const cell = idx(lx, y + dy, lz);
-                                lightCells.push(cell);
-                                sky = Math.max(sky, chunk.skyLight?.[cell] ?? 0);
-                                block = Math.max(block, chunk.blockLight?.[cell] ?? 0);
-                            }
-                            const light = packInstanceLight(sky, block, this.decorationLightScratch ??= [0, 0, 1]);
+                            // O cacto é sólido: suas próprias células não recebem
+                            // a luz que incide nas faces. Guarde a coluna e leia as
+                            // quatro células de ar ao redor de cada segmento.
+                            const cactusLight = { x: wx, y, z: wz, height };
+                            const lightProbeChunks = new Set();
+                            const light = this.cactusSurfaceLight(chunk, cactusLight, lightProbeChunks,
+                                this.decorationLightScratch ??= [0, 0, 1]);
                             const rotation = hash2(wx, wz, this.seed + 27221) * Math.PI * 2;
                             const scale = height > geometryHeight ? [1, height / geometryHeight, 1] : 1;
                             const id = this.decorations.addInstance(batch, [wx + 0.5, y, wz + 0.5],
                                 [0, rotation, 0], scale, light);
-                            instanceIds.push({ type: batch, id, lightCells });
+                            instanceIds.push({ type: batch, id, cactusLight, lightProbeChunks });
                         }
                         continue;
                     }
@@ -1294,41 +1292,90 @@ class World {
     }
 
     /**
-     * Reilumina as decorações de um chunk **no lugar**.
+     * Luz do cacto pelas células expostas, nunca pelas células sólidas que ele
+     * ocupa. Cada nível usa o máximo das quatro faces laterais; a face de cima
+     * entra no segmento superior. A média vertical evita que uma fonte num único
+     * nível ilumine por igual uma coluna inteira.
      *
-     * Entra em ação sempre que a luz da região muda (tocha colocada ou quebrada,
-     * cogumelo plantado, chunk reiluminado pelo céu): cada instância relê
-     * `skyLight`/`blockLight` das células que ocupa e recebe a cor nova. Não
-     * remove nem recria nada — são três floats por instância, e o custo some
-     * quando o chunk não tem decoração.
+     * `dependencies` guarda chunks vizinhos consultados. Se a luz na outra face
+     * da divisa mudar, `refreshDecorationLight` encontra e atualiza esta instância.
+     */
+    cactusSurfaceLight(chunk, cactus, dependencies, out = this.decorationLightScratch ??= [0, 0, 1]) {
+        dependencies?.clear();
+        const directions = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
+        const height = Math.max(1, Math.floor(Number(cactus.height) || 1));
+        let skySum = 0, blockSum = 0, layerSky = 0, layerBlock = 0;
+        const sample = (x, y, z) => {
+            if (y < 0 || y >= WORLD_HEIGHT) return;
+            const cx = floorDiv(x, CHUNK_SIZE), cz = floorDiv(z, CHUNK_SIZE);
+            if (cx !== chunk.cx || cz !== chunk.cz) dependencies?.add(chunkKey(cx, cz));
+            const owner = cx === chunk.cx && cz === chunk.cz ? chunk : this.getChunk(cx, cz);
+            if (!owner) return;
+            const cell = idx(x - cx * CHUNK_SIZE, y, z - cz * CHUNK_SIZE);
+            layerSky = Math.max(layerSky, owner.skyLight?.[cell] ?? 0);
+            layerBlock = Math.max(layerBlock, owner.blockLight?.[cell] ?? 0);
+        };
+        for (let dy = 0; dy < height; dy++) {
+            layerSky = 0;
+            layerBlock = 0;
+            for (const [dx, dz] of directions) {
+                sample(cactus.x + dx, cactus.y + dy, cactus.z + dz);
+            }
+            if (dy === height - 1) sample(cactus.x, cactus.y + height, cactus.z);
+            skySum += layerSky;
+            blockSum += layerBlock;
+        }
+        return packInstanceLight(skySum / height, blockSum / height, out);
+    }
+
+    /**
+     * Reilumina as decorações de um chunk **no lugar** sempre que céu ou luz de
+     * bloco mudam. Não remove nem recria instâncias: só atualiza três floats.
      *
-     * Capim e cogumelo ocupam uma célula: o nível dela basta. Espeleotema ocupa
-     * até duas e tem volume, então refaz a média de canto ponderada — senão uma
-     * tocha acesa a três blocos atualizaria a pedra vizinha e deixaria a formação
-     * com a luz antiga, que é como nasce um degrau de brilho na junção.
+     * Capim e cogumelo leem a célula que ocupam; o cacto, que é sólido, lê as
+     * faces de ar ao redor; espeleotemas refazem a média de canto ponderada. Se
+     * uma sonda do cacto cruza a divisa, a decoração do chunk vizinho também é
+     * atualizada quando a luz muda deste lado.
      */
     refreshDecorationLight(chunk) {
         if (!this.decorations) return 0;
-        const entries = this.decorationsByChunk.get(chunkKey(chunk.cx, chunk.cz));
-        if (!entries?.length) return 0;
+        const key = chunkKey(chunk.cx, chunk.cz);
+        const entries = this.decorationsByChunk.get(key);
         const scratch = this.decorationLightScratch ??= [0, 0, 1];
         let updated = 0;
-        for (const entry of entries) {
-            if (entry.lightLevels?.length) {
-                this.speleothemLightFor(chunk, entry.wx, entry.wz, entry.lightLevels, entry.lightWeights, scratch);
+        const refreshEntry = (owner, entry) => {
+            if (entry.cactusLight) {
+                this.cactusSurfaceLight(owner, entry.cactusLight, entry.lightProbeChunks, scratch);
+            } else if (entry.lightLevels?.length) {
+                this.speleothemLightFor(owner, entry.wx, entry.wz,
+                    entry.lightLevels, entry.lightWeights, scratch);
             } else {
                 const cells = entry.lightCells;
-                if (!cells?.length) continue;
+                if (!cells?.length) return;
                 let sky = 0, block = 0;
                 for (const index of cells) {
-                    const cellSky = chunk.skyLight?.[index] ?? 0;
-                    const cellBlock = chunk.blockLight?.[index] ?? 0;
+                    const cellSky = owner.skyLight?.[index] ?? 0;
+                    const cellBlock = owner.blockLight?.[index] ?? 0;
                     if (cellSky > sky) sky = cellSky;
                     if (cellBlock > block) block = cellBlock;
                 }
                 packInstanceLight(sky, block, scratch);
             }
             if (this.decorations.updateInstanceColor(entry.type, entry.id, scratch)) updated++;
+        };
+        for (const entry of entries ?? []) refreshEntry(chunk, entry);
+
+        // O caso é raro (cactos na borda), mas não dependa de a propagação
+        // escrever dentro do voxel sólido: o lado iluminado pode estar no chunk
+        // adjacente, sem qualquer diferença nas células do chunk dono do cacto.
+        for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+            if (!dx && !dz) continue;
+            const owner = this.getChunk(chunk.cx + dx, chunk.cz + dz);
+            if (!owner) continue;
+            const neighbors = this.decorationsByChunk.get(chunkKey(owner.cx, owner.cz));
+            for (const entry of neighbors ?? []) {
+                if (entry.lightProbeChunks?.has(key)) refreshEntry(owner, entry);
+            }
         }
         return updated;
     }
@@ -1437,6 +1484,9 @@ class World {
                     if (neighbor) {
                         this.lightDirty.add(neighbor);
                         this.markChunkDirty(neighbor);
+                        // A sonda de um cacto pode ter lido luz diretamente do
+                        // chunk que acabou de sair, sem alteração no voxel sólido.
+                        this.refreshDecorationLight(neighbor);
                     }
                 }
             }

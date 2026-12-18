@@ -29,7 +29,7 @@ import { bedRespawnPoint } from '../../world-sleep.js';
 import { openDatabase as dbOpen, storeRequest as dbRun } from '../../world-storage.js';
 import { createSwordModel } from '../../world-sword-model.js';
 import { createTallGrassGeometry } from '../../world-tall-grass.js';
-import { createDesertFeatureGeometry } from '../world/world-desert-render.js';
+import { createDesertFeatureDisplayGeometry } from '../world/world-desert-render.js';
 import { canHarvest } from '../../world-tool-rules.js';
 import { findFreeTouchRect, overlappingTouchPieces } from '../../world-touch-collision.js';
 import { isTouchDevice } from '../../world-touch-controls.js';
@@ -334,7 +334,7 @@ function getItemGeometry(itemId) {
     const geo = itemRenderMode(item) === 'sprite'
         ? buildSpriteGeo(spritePixels(item.sprite.kind, item.sprite.mat), ITEM_SIZE * 1.6 / 16, ITEM_SIZE * 0.25)
         : block?.desertFeature
-            ? createDesertFeatureGeometry({ THREE, feature: block.desertFeature, height: 3 }).scale(0.4, 0.4, 0.4)
+            ? createDesertFeatureDisplayGeometry({ THREE, feature: block.desertFeature, height: 1, scale: 0.42 })
             : block?.render === 'instanced'
                 ? createTallGrassGeometry({ THREE }).scale(0.4, 0.4, 0.4)
                 : buildCubeGeo(block.tiles, ITEM_SIZE);
@@ -553,7 +553,7 @@ function refreshHeldItem() {
         const block = BLOCKS[item.block];
         if (!heldGeoCache[key]) {
             heldGeoCache[key] = block?.desertFeature
-                ? createDesertFeatureGeometry({ THREE, feature: block.desertFeature, height: 3 }).scale(0.4, 0.4, 0.4)
+                ? createDesertFeatureDisplayGeometry({ THREE, feature: block.desertFeature, height: 1, scale: 0.54 })
                 : block?.render === 'instanced'
                     ? createTallGrassGeometry({ THREE }).scale(0.4, 0.4, 0.4)
                     : buildCubeGeo(block.tiles, 0.3);
