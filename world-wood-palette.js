@@ -1,5 +1,5 @@
-// Paleta comum das tábuas e das ferramentas de madeira. Os tons acompanham a
-// referência de madeira castanha: veio escuro, corpo quente e luz discreta.
+// Paleta comum dos cabos de madeira nas ferramentas; os tons acompanham a rampa
+// castanha das tábuas, sem servir de substituto para o atlas de textura.
 const rgb = (r, g, b) => Object.freeze([r, g, b]);
 
 export const PLANKS_PALETTE = Object.freeze({

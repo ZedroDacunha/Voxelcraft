@@ -59,7 +59,7 @@ function decodeRgbPng(buffer) {
 
 test('o arenito roteia as seis faces do atlas original sem renumerar o bloco', () => {
     assert.equal(ID.SANDSTONE, 155);
-    assert.equal(ATLAS_ROWS, 11);
+    assert.equal(ATLAS_ROWS, 12);
     assert.deepEqual(BLOCKS[ID.SANDSTONE].tiles, {
         top: TILE.SANDSTONE_TOP,
         side: TILE.SANDSTONE,

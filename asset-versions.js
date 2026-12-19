@@ -6,6 +6,8 @@
 export const ASSET_VERSIONS = {
     'assets/cactus-atlas-v1.png': '80919c18c4',
     'assets/cobble-atlas-v1.png': '090c09c6e3',
+    'assets/oak-chest-atlas-v1.png': 'a887a227d7',
+    'assets/oak-planks-atlas-v1.png': '6e26883335',
     'assets/sandstone-atlas-v1.png': '2d46afdf09',
     'assets/stone-atlas-v1.png': '37fc2c57c6',
     'assets/tall-grass-medium-v2.png': '545b32e5e8',
