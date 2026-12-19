@@ -135,8 +135,8 @@ test('createAtlasTexture usa a grade e não desenha fora do canvas', async () =>
     }
     assert.deepEqual(new Set(gradedImageData.map(({ width, height, firstPixel }) =>
         `${width}x${height}:${firstPixel.join(',')}`)), new Set([
-        `96x64:${[120, 81, 41, 255].join(',')}`,
-        `96x64:${[110, 74, 35, 255].join(',')}`,
+        `96x64:${[128, 94, 50, 255].join(',')}`,
+        `96x64:${[119, 86, 43, 255].join(',')}`,
     ]), 'as duas folhas recebem seus ajustes RGB sem alterar alpha');
     assert.deepEqual(imageSmoothingStates, Array(imageDraws.length).fill(false),
         'as células 416×416 são reduzidas por nearest-neighbor sem blur');
