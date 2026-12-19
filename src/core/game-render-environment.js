@@ -26,13 +26,14 @@ import { updateEnvironmentUniforms } from '../world/world-mesher-render.js';
 import { applyFirstPersonEatPose, applyThirdPersonEatPose, createAppleCrumbSystem, sampleEatAnimation } from '../player/player-eat-animation.js';
 import { createFirstPersonArms } from '../player/player-first-person-arms.js';
 import { applyThirdPersonHeldArmPose } from '../player/player-held-item.js';
+import { applyCrouchPose } from '../player/player-crouch-pose.js';
 import { applyGroundPose, groundPose } from '../player/player-locomotion.js';
 import { resetPlayerPose } from '../player/player-skeleton.js';
 import { swimFirstPersonPose, swimPose } from '../player/player-swim-animation.js';
 import { applyFirstPersonSwordPose, applyThirdPersonSwordPose, swordPose } from '../player/player-sword-animation.js';
 import { nextCameraView } from '../player/player-third-person.js';
 import { ID as BLOCK_ID, ITEMS } from '../world/world-catalog.js';
-import { H_STAND, PLAYER_RADIUS } from '../world/world-constants.js';
+import { PLAYER_RADIUS } from '../world/world-constants.js';
 import { samplePlayerLightingAt, smoothPlayerLighting } from '../world/world-lighting.js';
 import { applyTouchLayout, playMiningHits, setCaveFactorReader, soundEngine, setLOOK_SENSITIVITY } from './game-hud-input.js';
 import { gait, locomotion, locomotionRig, swimState } from './game-world-session.js';
@@ -523,6 +524,7 @@ function toggleThirdPerson() {
 
 function updatePlayerBody(firstPerson) {
     resetPlayerPose(playerSkeleton);
+    playerModel.root.scale.set(1, 1, 1);
     firstPersonBody.setFirstPerson(firstPerson);
     const yaw = look.yaw + Math.PI;
     const gaitNow = gaitPose(gait);
@@ -531,7 +533,6 @@ function updatePlayerBody(firstPerson) {
     // Rotação visual em torno do meio do corpo; posição física continua intacta.
     playerModel.root.position.set(player.pos.x + pose.offsetX, player.pos.y + pose.offsetY, player.pos.z + pose.offsetZ);
     playerModel.root.rotation.set(pose.tilt, yaw, 0, 'YXZ');
-    playerModel.root.scale.y = player.height / H_STAND;
     playerModel.leftLeg.rotation.x = pose.leftLeg;
     playerModel.rightLeg.rotation.x = pose.rightLeg;
     playerModel.leftArm.rotation.x = pose.leftArm;
@@ -539,6 +540,7 @@ function updatePlayerBody(firstPerson) {
     playerModel.rightArm.rotation.x = pose.rightArm - 0.65 * pickaxe.lift + 0.4 * pickaxe.strike;
     applyGroundPose(playerModel, locomotionRig, ground, 1 - swimState.blend);
     if (firstPerson) {
+        applyCrouchPose(playerSkeleton, player.height, swimState.blend);
         firstPersonBody.align(player.pos, yaw, 1 - swimState.blend);
         playerArmor.sync();
         return;
@@ -552,6 +554,7 @@ function updatePlayerBody(firstPerson) {
     setAppleBiteStage(tpHeldMesh, currentEatPose.stage);
     setMuttonBiteStage(tpHeldMesh, currentEatPose.stage);
     applyThirdPersonEatPose(playerModel, locomotionRig, tpHeldMesh, currentEatPose, 1 - swimState.blend);
+    applyCrouchPose(playerSkeleton, player.height, swimState.blend);
     if (pendingAppleCrumbBites.length > 0 && thirdPersonCrumbs && tpHeldMesh) {
         playerModel.root.updateMatrixWorld(true);
         const mouthObj = playerModel.head.getObjectByName('mouth') || playerModel.head;

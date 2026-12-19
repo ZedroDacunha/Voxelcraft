@@ -5,6 +5,9 @@ import * as THREE from '../vendor/three/three.module.js';
 import { ID } from '../world-catalog.js';
 import { PLAYER_MODEL_HEIGHT, createPlayerModel } from '../src/player/player-model.js';
 import { rigLocomotion } from '../src/player/player-locomotion.js';
+import { applyCrouchPose } from '../src/player/player-crouch-pose.js';
+import { createPlayerSkeleton, resetPlayerPose } from '../src/player/player-skeleton.js';
+import { H_CROUCH } from '../src/world/world-constants.js';
 import { createPlayerHeldItem } from '../src/player/player-held-item.js';
 import { createPlayerArmor } from '../src/player/player-armor.js';
 import { createFirstPersonBody } from '../src/player/player-first-person-body.js';
@@ -26,6 +29,7 @@ const UNIT = PLAYER_MODEL_HEIGHT / 32;
 function createFixture(slotZ = 0.72) {
     const model = createPlayerModel(THREE);
     const locomotionRig = rigLocomotion(THREE, model);
+    const skeleton = createPlayerSkeleton(model, locomotionRig);
     const heldItem = createPlayerHeldItem(THREE, model.rightArm);
     // Replica o reanexo real de `rigLocomotion` quando `heldItem` já existe.
     locomotionRig.elbows[1].attach(heldItem.anchor);
@@ -62,6 +66,7 @@ function createFixture(slotZ = 0.72) {
     return {
         model,
         locomotionRig,
+        skeleton,
         heldItem,
         armor,
         firstPersonBody,
@@ -226,8 +231,10 @@ test('em 1ª pessoa mostra só o braço direito real (e ombreira ativa), oculta 
     assert.ok(activeRight, 'deve existir ombreira direita no peitoral de ferro equipado');
     assert.equal(f.model.rightArm.visible, false);
 
-    // Simula jogador agachado com scale.y != 1 antes do gesto em 1ª pessoa.
-    f.model.root.scale.set(1, 0.833, 1);
+    // Agacha pelo esqueleto lógico; a raiz e os membros permanecem unitários.
+    resetPlayerPose(f.skeleton);
+    f.model.root.scale.set(1, 1, 1);
+    applyCrouchPose(f.skeleton, H_CROUCH, 0);
     f.arm.enqueueChange({ action: 'fill', toSlot: 4, itemId: 12, count: 1 });
     f.arm.update(0.08, { thirdViewActive: false, showFirstPersonBody: false });
 
@@ -253,8 +260,8 @@ test('em 1ª pessoa mostra só o braço direito real (e ombreira ativa), oculta 
     assert.equal(f.model.root.visible, false);
     assert.equal(f.model.rightArm.visible, false);
     assert.equal(f.heldItem.anchor.visible, true);
-    assert.equal(f.model.torso.rotation.x, 0);
-    assert.ok(Math.abs(f.model.root.scale.y - 0.833) < 1e-6);
+    assert.ok(Math.abs(f.model.torso.rotation.x - 0.30) < 1e-6, 'pose de agachamento é restaurada após o gesto');
+    assert.equal(f.model.root.scale.y, 1, 'a raiz permanece sem escala vertical');
 
     f.arm.dispose();
     f.armor.dispose();
@@ -263,15 +270,19 @@ test('em 1ª pessoa mostra só o braço direito real (e ombreira ativa), oculta 
 
 test('em 3ª pessoa com agachamento resolve IK rígido em espaço local sem deformar escala do braço', () => {
     const f = createFixture(0.65);
-    f.model.root.scale.set(1, 0.833, 1);
+    resetPlayerPose(f.skeleton);
+    f.model.root.scale.set(1, 1, 1);
+    applyCrouchPose(f.skeleton, H_CROUCH, 0);
     f.model.root.visible = true;
     f.heldItem.anchor.visible = true;
     f.arm.enqueueChange({ action: 'fill', toSlot: 2, itemId: 5, count: 1 });
     f.arm.update(0.1, { thirdViewActive: true });
     assertRigidArm(f.arm, f.model, f.locomotionRig.elbows[1], '3p-crouch');
+    assert.equal(f.model.root.scale.y, 1);
     assert.equal(f.heldItem.anchor.visible, false);
     f.arm.clear(true);
     assert.equal(f.heldItem.anchor.visible, true);
+    assert.equal(f.model.root.scale.y, 1);
     f.arm.dispose();
     f.armor.dispose();
     f.model.dispose();
@@ -530,7 +541,9 @@ test('anti-clipping vertical nos slots 0..8, rigidez em agachamento e cancelamen
     const f = createFixture(0.68);
     const handWorld = new THREE.Vector3();
     for (let slot = 0; slot < 9; slot++) {
-        f.model.root.scale.y = 1.5 / 1.8;
+        resetPlayerPose(f.skeleton);
+        f.model.root.scale.set(1, 1, 1);
+        applyCrouchPose(f.skeleton, H_CROUCH, 0);
         f.arm.enqueueChange({ action: 'fill', toSlot: slot, itemId: ID.PLANKS, count: 1 });
         for (let i = 0; i < 30; i++) {
             f.arm.update(0.016, { thirdViewActive: false, showFirstPersonBody: false });
@@ -558,7 +571,7 @@ test('anti-clipping vertical nos slots 0..8, rigidez em agachamento e cancelamen
     assert.equal(f.arm.isActive(), false);
     assert.equal(sleeve.material, origMat, 'close restaura material original');
     assert.equal(f.heldItem.anchor.visible, true, 'close restaura item equipado');
-    assert.equal(f.model.torso.rotation.x, 0);
+    assert.ok(Math.abs(f.model.torso.rotation.x - 0.30) < 1e-6, 'pose de agachamento restaurada ao fechar o gesto');
     assert.equal(f.model.rightArm.scale.x, 1);
 
     f.arm.dispose();

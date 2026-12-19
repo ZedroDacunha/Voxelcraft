@@ -2,8 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
 import { createPlayerModel, PLAYER_MODEL_HEIGHT } from '../src/player/player-model.js';
+import { rigLocomotion } from '../src/player/player-locomotion.js';
 import { createPlayerArmor } from '../src/player/player-armor.js';
 import { createFirstPersonBody } from '../src/player/player-first-person-body.js';
+import { createPlayerSkeleton, resetPlayerPose } from '../src/player/player-skeleton.js';
+import { applyCrouchPose } from '../src/player/player-crouch-pose.js';
+import { EYE_CROUCH, EYE_STAND, H_CROUCH, H_STAND } from '../src/world/world-constants.js';
 import { ID } from '../world-catalog.js';
 
 test('trocar a câmera preserva o equipamento e desenha a ferramenta só na mão certa', () => {
@@ -34,16 +38,20 @@ test('trocar a câmera preserva o equipamento e desenha a ferramenta só na mão
     model.dispose();
 });
 
-test('olhando para baixo a câmera enxerga tronco e ambas as pernas, de pé e agachado', () => {
+test('olhando para baixo a câmera enxerga tronco e pernas sem clipping, de pé e agachado com escala unitária', () => {
     const model = createPlayerModel(THREE);
+    const rig = rigLocomotion(THREE, model);
+    const skeleton = createPlayerSkeleton(model, rig);
     const view = createFirstPersonBody(model);
     view.setFirstPerson(true);
     const ray = new THREE.Raycaster();
     const origin = new THREE.Vector3(12, 5, -27);
-    for (const [height, eye, yaw] of [[1.8, 1.62, 0], [1.5, 1.27, 1.4]]) {
+    for (const [height, eye, yaw] of [[H_STAND, EYE_STAND, 0], [H_CROUCH, EYE_CROUCH, 1.4]]) {
+        resetPlayerPose(skeleton);
         model.root.position.copy(origin);
         model.root.rotation.set(0, yaw, 0, 'YXZ');
-        model.root.scale.y = height / PLAYER_MODEL_HEIGHT;
+        model.root.scale.set(1, 1, 1);
+        applyCrouchPose(skeleton, height, 0);
         view.align(origin, yaw);
         model.root.updateMatrixWorld(true);
         const camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.05, 300);
@@ -54,7 +62,7 @@ test('olhando para baixo a câmera enxerga tronco e ambas as pernas, de pé e ag
         const meshes = [];
         model.root.traverseVisible(o => { if (o.isMesh) meshes.push(o); });
         ray.setFromCamera(new THREE.Vector2(0, 0), camera);
-        assert.equal(ray.intersectObjects(meshes, false).length, 0);
+        assert.equal(ray.intersectObjects(meshes, false).length, 0, 'o corpo não invade o centro da câmera');
         const seen = new Set();
         for (let x = -0.5; x <= 0.5; x += 0.05) {
             for (let y = -0.98; y < 0; y += 0.03) {
@@ -66,6 +74,9 @@ test('olhando para baixo a câmera enxerga tronco e ambas as pernas, de pé e ag
             }
         }
         for (const part of [model.torso, model.leftLeg, model.rightLeg]) assert.ok(seen.has(part), part.name);
+        assert.deepEqual(model.root.scale.toArray(), [1, 1, 1]);
+        for (const joint of [model.torso, model.head, model.leftArm, model.rightArm, model.leftLeg, model.rightLeg])
+            assert.deepEqual(joint.scale.toArray(), [1, 1, 1], `${joint.name} preserva escala`);
     }
     model.dispose();
 });
