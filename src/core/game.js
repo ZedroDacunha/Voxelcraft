@@ -112,6 +112,7 @@ import { zombieFullBlockSupport } from '../../world-zombie-spawn.js';
 import { PLAYER_MODEL_HEIGHT } from '../player/player-model.js';
 import { advanceSwim, swimFirstPersonPose } from '../player/player-swim-animation.js';
 import { rigLocomotion } from '../player/player-locomotion.js';
+import { createPlayerSkeleton } from '../player/player-skeleton.js';
 import { createPlayerHeldItem } from '../player/player-held-item.js';
 
 import { THIRD_PERSON_BODY_MIN_DISTANCE } from '../player/player-third-person.js';
@@ -183,7 +184,7 @@ import {
     FORCED_PIXEL_RATIO, HELD_TOOL_KINDS, camera, swimCamera, thirdCamera, playerModel, playerArmor, playerHeldItem,
     scene, renderer, controls, world, creatureSystem, sheepSystem, fallingLeaves, tallGrassMaterial,
     tallGrassMaterials, textureTools, look, setWorldSky, setWaterSystem, setScene, setCamera, setSwimCamera, setThirdCamera,
-    setPlayerModel, setPlayerArmor, setPlayerHeldItem, setFirstPersonBody, setRenderer, setTallGrassMaterials,
+    setPlayerModel, setPlayerSkeleton, setPlayerArmor, setPlayerHeldItem, setFirstPersonBody, setRenderer, setTallGrassMaterials,
     setTallGrassMaterial, setWorld, setFallingLeaves, setCreatureSystem, setSheepSystem, setControls,
     setSaveIndicator, selectedSlot, hemiLight, sunLight, playerLighting, worldSky, TERRAIN_CONFIG, WaterSystem,
     zombiePopulation, setZombiePopulation, setContactShadows, setLeftHeld, mouseLeftHeld, setMouseLeftHeld,
@@ -1367,6 +1368,8 @@ async function init() {
     playerLighting.prepareModel(playerModel.root);
     setPlayerHeldItem(createPlayerHeldItem(THREE, playerModel.rightArm));
     setLocomotionRig(rigLocomotion(THREE, playerModel));
+    const playerSkeleton = createPlayerSkeleton(playerModel, locomotionRig);
+    setPlayerSkeleton(playerSkeleton);
     setFirstPersonBody(createFirstPersonBody(playerModel));
     playerModel.root.visible = false;
     scene.add(playerModel.root);
