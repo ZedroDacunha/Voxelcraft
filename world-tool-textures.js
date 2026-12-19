@@ -1,4 +1,5 @@
 import { SWORD_MATERIALS } from './world-sword-model.js';
+import { PLANKS_PALETTE } from './world-wood-palette.js';
 
 // Arte das FERRAMENTAS: picareta, machado e pá.
 //
@@ -105,10 +106,10 @@ export const PA_GRADE = Object.freeze([
  * ferramenta na mão não combinava com o chão de madeira.
  */
 export const CABO_PALETA = Object.freeze({
-    a: Object.freeze([86, 62, 34]),
-    b: Object.freeze([123, 91, 51]),
-    c: Object.freeze([151, 116, 67]),
-    d: Object.freeze([202, 166, 106]),
+    a: PLANKS_PALETTE.seam,
+    b: PLANKS_PALETTE.vein,
+    c: PLANKS_PALETTE.base,
+    d: PLANKS_PALETTE.light,
 });
 
 /**
@@ -121,14 +122,14 @@ export const CABO_PALETA = Object.freeze({
  * a sombra do material, nunca preto puro.
  */
 export const PICARETA_PALETAS = Object.freeze({
-    // A madeira imita as **tábuas do jogo** (TILE.PLANKS): o mesmo castanho
-    // claro e quente da tábua, do veio escuro ao topo iluminado.
+    // A madeira acompanha a rampa nova das tábuas: veio escuro, corpo quente
+    // e luz contida, todos na mesma família de cor.
     wood: Object.freeze({
-        O: Object.freeze([86, 62, 34]),
-        1: Object.freeze([123, 91, 51]),
-        2: Object.freeze([151, 116, 67]),
-        3: Object.freeze([175, 140, 88]),
-        4: Object.freeze([202, 166, 106]),
+        O: PLANKS_PALETTE.contour,
+        1: PLANKS_PALETTE.vein,
+        2: PLANKS_PALETTE.base,
+        3: PLANKS_PALETTE.mid,
+        4: PLANKS_PALETTE.light,
     }),
     stone: Object.freeze({
         O: Object.freeze([58, 56, 52]),
