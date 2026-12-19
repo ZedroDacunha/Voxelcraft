@@ -97,6 +97,20 @@ test('o worker monta a lista do que guardar a partir do index.html', () => {
     assert.match(worker, /catch \(error\) \{\n\s+\/\/ Sem a página/, 'página ilegível não derruba a instalação');
 });
 
+test('o esqueleto do jogador entra no importmap e na descoberta offline do worker', () => {
+    const start = html.indexOf('<script type="importmap">') + '<script type="importmap">'.length;
+    const end = html.indexOf('</script>', start);
+    const imports = JSON.parse(html.slice(start, end)).imports;
+    const url = imports['./src/player/player-skeleton.js'];
+    assert.match(url, /^\.\/src\/player\/player-skeleton\.js\?v=[a-f0-9]{10}$/,
+        'o módulo novo tem URL versionada no importmap da página');
+    assert.ok(exists('src/player/player-skeleton.js'), 'o módulo existe no pacote');
+    assert.ok(worker.includes('for (const url of Object.values(imports)) add(url);'),
+        'o worker inclui cada import do importmap na lista offline');
+    assert.ok(worker.includes('pageFilesFromHtml(await page.clone().text())'),
+        'a instalação lê essa lista diretamente da página');
+});
+
 test('as imagens do jogo (capim e folhas STONE/COBBLE/SANDSTONE/CACTUS) estão na lista offline do worker', () => {
     const start = worker.indexOf('const IMAGES = [');
     const end = worker.indexOf('];', start);

@@ -27,6 +27,7 @@ import { applyFirstPersonEatPose, applyThirdPersonEatPose, createAppleCrumbSyste
 import { createFirstPersonArms } from '../player/player-first-person-arms.js';
 import { applyThirdPersonHeldArmPose } from '../player/player-held-item.js';
 import { applyGroundPose, groundPose } from '../player/player-locomotion.js';
+import { resetPlayerPose } from '../player/player-skeleton.js';
 import { swimFirstPersonPose, swimPose } from '../player/player-swim-animation.js';
 import { applyFirstPersonSwordPose, applyThirdPersonSwordPose, swordPose } from '../player/player-sword-animation.js';
 import { nextCameraView } from '../player/player-third-person.js';
@@ -38,7 +39,7 @@ import { gait, locomotion, locomotionRig, swimState } from './game-world-session
 import {
     blockCrack, cameraView, clearTouchAim, currentHit, dead, deviceDpr, deviceScreenWidth, eat, emitMiningChips,
     gfx, handAmbient, handAnim, handCamera, handPivot, handScene, heldAnchor, heldFlameMesh, heldId, heldMesh,
-    heldTorch, heldTorchLight, heldTorchTP, inventory, pendingAppleCrumbBites, player, playerLighting, playing,
+    heldTorch, heldTorchLight, heldTorchTP, inventory, pendingAppleCrumbBites, player, playerLighting, playerSkeleton, playing,
     readObjectLight, refreshHeldItem, resolutionFullscreen, resolutionMode, selectedSlot, showToast, swordSwing,
     touchLook, worldClock, setHandScene, setHandCamera, setHandAmbient, setHeldTorchLight, setHandPivot,
     setHeldAnchor, setDeviceDpr, setDeviceScreenWidth, setResolutionFullscreen, setResolutionMode, setCameraView, FORCED_PIXEL_RATIO, GAME_SETTINGS, HELD_TOOL_KINDS, audio, camera, creatureSystem, firstPersonBody, look, playerArmor, playerHeldItem, playerModel, renderer, scene, tallGrassMaterials, thirdCamera, worldSky, HAND_BASE, world, leftHeld, worldClouds, THREE } from './game-state.js';
@@ -521,6 +522,7 @@ function toggleThirdPerson() {
 }
 
 function updatePlayerBody(firstPerson) {
+    resetPlayerPose(playerSkeleton);
     firstPersonBody.setFirstPerson(firstPerson);
     const yaw = look.yaw + Math.PI;
     const gaitNow = gaitPose(gait);
@@ -535,12 +537,10 @@ function updatePlayerBody(firstPerson) {
     playerModel.leftArm.rotation.x = pose.leftArm;
     const pickaxe = pickaxeMiningPose(ITEMS[heldId]?.tool?.type, handAnim);
     playerModel.rightArm.rotation.x = pose.rightArm - 0.65 * pickaxe.lift + 0.4 * pickaxe.strike;
-    playerModel.torso.rotation.x = 0;
-    playerModel.head.rotation.y = 0;
     applyGroundPose(playerModel, locomotionRig, ground, 1 - swimState.blend);
     if (firstPerson) {
-        playerArmor.sync();
         firstPersonBody.align(player.pos, yaw, 1 - swimState.blend);
+        playerArmor.sync();
         return;
     }
     const tpHeldMesh = playerHeldItem.anchor.children[0] ?? null;
