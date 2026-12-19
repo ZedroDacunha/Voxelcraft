@@ -3,6 +3,12 @@
 import { TILE } from '../../world-catalog.js';
 import { createCactusContactShadowAssets } from '../../world-contact-shadows.js';
 import { buildCaveBoxesGeometry, createCaveFeatureMaterial } from './world-cave-features-render.js';
+import {
+    appendCactusSpinesToGeometry,
+    CACTUS_COLUMN_MAX,
+    CACTUS_COLUMN_MIN,
+    configureCactusSpineFade,
+} from './world-cactus-spines.js';
 
 const geometryCache = new WeakMap();
 
@@ -14,15 +20,6 @@ const CACTUS_TILES = Object.freeze({
     }),
 });
 const BUSH_TILES = Object.freeze({ top: TILE.DRY_BUSH, side: TILE.DRY_BUSH, bottom: TILE.DRY_BUSH });
-// O atlas já desenha os espinhos em pixel art. Cada face usa um texel claro do
-// seu próprio tile direcional, sem introduzir outra paleta ou alterar o PNG.
-const CACTUS_THORN_UV_PIXELS = Object.freeze({
-    '+X': Object.freeze([6, 2]), '-X': Object.freeze([25, 2]),
-    '+Z': Object.freeze([6, 2]), '-Z': Object.freeze([25, 2]),
-    '+Y': Object.freeze([15, 2]), '-Y': Object.freeze([15, 2]),
-});
-const CACTUS_STEM_MIN = Object.freeze([0.29, 0, 0.29]);
-const CACTUS_STEM_MAX = Object.freeze([0.71, 1, 0.71]);
 
 function cacheFor(THREE) {
     let cache = geometryCache.get(THREE);
@@ -30,27 +27,7 @@ function cacheFor(THREE) {
     return cache;
 }
 
-function addCactusThorns(boxes, segment) {
-    // Dois espinhos curtos por lado e por segmento. A posição alterna a cada
-    // bloco para a silhueta não formar quatro costuras verticais perfeitas.
-    const along = segment % 2 ? [0.55, 0.36] : [0.36, 0.55];
-    const vertical = segment % 2 ? [0.66, 0.21] : [0.21, 0.66];
-    const thickness = 0.045;
-    const length = 0.13;
-    const inset = 0.03;
-    for (let i = 0; i < 2; i++) {
-        const a = along[i], y = segment + vertical[i];
-        const b = a + thickness, top = y + thickness;
-        const base = Object.freeze({ tiles: CACTUS_TILES, uvPixels: CACTUS_THORN_UV_PIXELS, omitBottom: true });
-        boxes.push(
-            { ...base, min: [a, y, CACTUS_STEM_MAX[2] - inset], max: [b, top, CACTUS_STEM_MAX[2] + length] },
-            { ...base, min: [a, y, CACTUS_STEM_MIN[2] - length], max: [b, top, CACTUS_STEM_MIN[2] + inset] },
-            { ...base, min: [CACTUS_STEM_MAX[0] - inset, y, a], max: [CACTUS_STEM_MAX[0] + length, top, b] },
-            { ...base, min: [CACTUS_STEM_MIN[0] - length, y, a], max: [CACTUS_STEM_MIN[0] + inset, top, b] },
-        );
-    }
-}
-
+// Caixas apenas para tronco/braços; as espinhas saem da malha mesclada abaixo.
 function cactusBoxes(height) {
     const h = Math.max(1, Math.min(32, Math.floor(Number(height) || 1)));
     const boxes = [];
@@ -58,14 +35,13 @@ function cactusBoxes(height) {
     // longo de toda a coluna. As faces internas são descartadas pelo builder.
     for (let segment = 0; segment < h; segment++) {
         boxes.push({
-            min: [CACTUS_STEM_MIN[0], segment, CACTUS_STEM_MIN[2]],
-            max: [CACTUS_STEM_MAX[0], segment + 1, CACTUS_STEM_MAX[2]],
+            min: [CACTUS_COLUMN_MIN[0], segment, CACTUS_COLUMN_MIN[2]],
+            max: [CACTUS_COLUMN_MAX[0], segment + 1, CACTUS_COLUMN_MAX[2]],
             tiles: CACTUS_TILES,
             // Só o segmento terminal desenha o topo; tampas entre voxels
             // sobrepostos viravam emendas escuras em colunas empilhadas.
             omitTop: segment < h - 1,
         });
-        addCactusThorns(boxes, segment);
     }
     // Braços só aparecem nos saguaros altos. Eles entram no tronco para não
     // deixar costura escura e nascem em alturas diferentes por porte.
@@ -106,8 +82,16 @@ export function createDesertFeatureGeometry({ THREE, feature = 'cactus', height 
     const key = feature === 'dry-bush' ? 'dry-bush' : `cactus:${Math.max(1, Math.floor(Number(height) || 1))}`;
     const cache = cacheFor(THREE);
     if (cache.has(key)) return cache.get(key);
-    const geometry = buildCaveBoxesGeometry(THREE,
-        feature === 'dry-bush' ? dryBushBoxes() : cactusBoxes(height));
+    const isDryBush = feature === 'dry-bush';
+    const geometry = buildCaveBoxesGeometry(THREE, isDryBush ? dryBushBoxes() : cactusBoxes(height));
+    if (isDryBush) {
+        // O material vegetal é compartilhado com o shader de fade dos espinhos;
+        // arbustos recebem cobertura zero para não desaparecerem à distância.
+        geometry.setAttribute('cactusSpineFade', new THREE.Float32BufferAttribute(
+            new Float32Array(geometry.getAttribute('position').count), 1));
+    } else {
+        appendCactusSpinesToGeometry(THREE, geometry, height);
+    }
     cache.set(key, geometry);
     return geometry;
 }
@@ -131,14 +115,14 @@ export function createDesertFeatureAssets(THREE, atlas) {
     for (let height = 1; height <= 6; height++) {
         cactus.set(height, createDesertFeatureGeometry({ THREE, feature: 'cactus', height }));
     }
+    const vegetation = createCaveFeatureMaterial(THREE, atlas);
+    configureCactusSpineFade(vegetation);
     return {
         geometries: {
             cactus,
             dryBush: createDesertFeatureGeometry({ THREE, feature: 'dry-bush' }),
         },
-        materials: {
-            vegetation: createCaveFeatureMaterial(THREE, atlas),
-        },
+        materials: { vegetation },
         contactShadow: createCactusContactShadowAssets(THREE),
     };
 }

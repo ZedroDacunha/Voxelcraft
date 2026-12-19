@@ -25,7 +25,7 @@
 // versões antigas do cache.
 
 const CACHE_PREFIX = 'voxel-sandbox';
-const CACHE_VERSION = 'v84';
+const CACHE_VERSION = 'v85';
 const CACHE_NAME = `${CACHE_PREFIX}-${CACHE_VERSION}`;
 const OFFLINE_DOCUMENT = './index.html';
 const TOOLS_PATH = new URL('./tools/', self.location).pathname;
@@ -123,10 +123,13 @@ const MINIMUM_SHELL = [
     './tools/pedregulho-textura-preview.html',
     './tools/rachaduras-preview.html',
     './tools/deserto-preview.html',
-    // O deserto compartilha regras puras com o Worker e geometria instanciada
-    // com a sessão do jogo; ambas precisam chegar na casca offline.
+    './tools/cacto-espinhos-preview.html',
+    // O deserto compartilha regras puras com o Worker, geometria instanciada e
+    // mapeamento UV das areolas com a sessão do jogo e o preview offline.
     './src/world/world-desert.js',
     './src/world/world-desert-render.js',
+    './src/world/world-cactus-spines.js',
+    './world-cactus-textures.js',
     './world-terrain.js',
     './world-save-codec.js',
     './world-save-lock.js',
