@@ -21,6 +21,7 @@ import {
     loadCactusAtlasImage, cactusFacePixel,
 } from './world-cactus-textures.js';
 import { hash2, mulberry32 } from './world-math.js';
+import { PLANKS_PALETTE } from './world-wood-palette.js';
 import { copperArmorSprite } from './world-copper-armor-icons.js';
 import { ironArmorSprite } from './world-iron-armor-icons.js';
 import { goldArmorSprite } from './world-gold-armor-icons.js';
@@ -1181,6 +1182,18 @@ export function updateFurnaceAtlasFrames(atlas, coalFrame = 5, woodFrame = 5) {
     return updated;
 }
 
+const PLANKS_COURSE_HEIGHT = 4;
+const PLANKS_COURSE_JOINTS = Object.freeze([
+    Object.freeze([10, 21]),
+    Object.freeze([3, 13, 24]),
+    Object.freeze([10, 21, 29]),
+    Object.freeze([3, 13, 24]),
+    Object.freeze([10, 21]),
+    Object.freeze([3, 13, 24]),
+    Object.freeze([10, 21, 29]),
+    Object.freeze([3, 13, 24]),
+]);
+
 export function createTilePixelSource() {
     // Colchão por cor de lã. A branca é um creme, não branco puro: com o branco
     // cheio o travesseiro (que é branco em todas) desaparecia dentro dela. As
@@ -1238,24 +1251,65 @@ export function createTilePixelSource() {
             case TILE.LEAVES_BOTTOM:
                 return leafBottomPixel(x, y);
             case TILE.PLANKS: {
-                const board = Math.floor(y / 8);
-                const row = y % 8;
-                const offset = (board % 2) * 8;
-                if (row === 0) return [123 + j(2), 91 + j(2), 51 + j(2)];
-                if (row === 1) return [177 + j(2), 142 + j(2), 86 + j(2)];
-                if (row === 7) return [151 + j(2), 116 + j(2), 67 + j(2)];
+                const course = Math.floor(y / PLANKS_COURSE_HEIGHT);
+                const row = y % PLANKS_COURSE_HEIGHT;
+                const joints = PLANKS_COURSE_JOINTS[course];
+                let segmentStart = 0;
+                let segmentEnd = TILE_PX;
+                let segmentIndex = 0;
+                for (let i = 0; i < joints.length; i++) {
+                    if (x > joints[i]) {
+                        segmentStart = joints[i];
+                        segmentIndex = i + 1;
+                    } else {
+                        segmentEnd = joints[i];
+                        break;
+                    }
+                }
 
-                const joint = (x + offset) % 16;
-                if (joint === 0 && row >= 2 && row <= 6) return [126 + j(2), 94 + j(2), 55 + j(2)];
-                if (joint === 1 && row >= 2 && row <= 6) return [202 + j(2), 166 + j(2), 106 + j(2)];
+                const atJoint = joints.includes(x);
+                if (atJoint) return PLANKS_PALETTE.seam.map(channel => channel + j(1));
+                if (row === 0) return PLANKS_PALETTE.seam.map(channel => channel + j(1));
+                if (joints.includes(x - 1)) return PLANKS_PALETTE.mid.map(channel => channel + j(2));
 
-                const grain = hash2(Math.floor((x + offset) / 4), Math.floor(row / 2), 1171 + board * 83);
-                const streak = hash2(Math.floor((x + offset) / 10), row, 2489 + board * 109);
-                const base = board % 2 ? [183, 147, 91] : [191, 155, 99];
-                let variation = (grain - 0.5) * 8 + (streak > 0.88 ? 4 : streak < 0.12 ? -4 : 0);
-                if (row === 2) variation += 4;
-                if (row === 6) variation -= 3;
-                return base.map(channel => channel + variation + j(2));
+                const segmentWidth = segmentEnd - segmentStart;
+                const localX = x - segmentStart;
+                const endMark = hash2(segmentStart, course, 4201 + segmentIndex * 37);
+                if (segmentWidth >= 6 && endMark > 0.46) {
+                    const markX = endMark < 0.73 ? segmentStart + 1 : segmentEnd - 2;
+                    const markY = hash2(segmentStart, course, 4229 + segmentIndex * 41) > 0.5 ? 1 : 2;
+                    if (x === markX && row === markY) return PLANKS_PALETTE.knot.map(channel => channel + j(1));
+                }
+
+                if (row === 1) {
+                    const edgeGrain = hash2(Math.floor(localX / 3), course, 4253 + segmentIndex * 43);
+                    const edge = edgeGrain < 0.18 ? PLANKS_PALETTE.base
+                        : edgeGrain > 0.88 ? PLANKS_PALETTE.light
+                            : PLANKS_PALETTE.mid;
+                    return edge.map(channel => channel + j(2));
+                }
+
+                // Um ou dois veios curtos atravessam cada tábua; os grupos de três
+                // pixels deixam a fibra horizontal, como na referência, sem virar
+                // ruído uniforme. Algumas tábuas recebem um nó escuro e discreto.
+                const knotRoll = hash2(segmentStart, course, 4283 + segmentIndex * 47);
+                if (segmentWidth >= 7 && knotRoll > 0.88) {
+                    const knotX = segmentStart + 3 + Math.floor(
+                        hash2(segmentStart, course, 4297 + segmentIndex * 53) * (segmentWidth - 5));
+                    if (Math.abs(x - knotX) <= 1) {
+                        const knotColor = x === knotX && row === 2 ? PLANKS_PALETTE.knot : PLANKS_PALETTE.knotRim;
+                        return knotColor.map(channel => channel + j(1));
+                    }
+                }
+
+                const fiber = hash2(Math.floor(localX / 3), row, 4327 + course * 59 + segmentIndex * 61);
+                const wood = fiber < 0.11 ? PLANKS_PALETTE.vein
+                    : fiber < 0.33 ? PLANKS_PALETTE.fiber
+                        : fiber > 0.93 ? PLANKS_PALETTE.mid
+                            : PLANKS_PALETTE.base;
+                const boardTone = (hash2(segmentStart, course, 4339) - 0.5) * 4;
+                const lowerShade = row === 3 ? -2 : 0;
+                return wood.map(channel => channel + boardTone + lowerShade + j(1));
             }
             case TILE.CRAFT_TOP:
                 return craftingTopPixel(x, y);

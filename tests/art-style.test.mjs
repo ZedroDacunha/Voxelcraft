@@ -21,6 +21,7 @@ import {
     createAxeSpritePixels,
     createShovelSpritePixels,
 } from '../world-tool-textures.js';
+import { PLANKS_PALETTE } from '../world-wood-palette.js';
 import { silhueta, cheios, simbolosDe, lum, hex, SILHUETA_CLASSICA, linhasDiferentes } from './tool-art.mjs';
 
 const MATERIAIS = ['wood', 'stone', 'copper', 'iron', 'gold', 'diamond'];
@@ -69,7 +70,7 @@ test('as ferramentas não têm acento', () => {
 test('as cores da família são exatamente estas', () => {
     // Se alguém mexer nas constantes, o teste avisa: são a identidade das peças.
     assert.deepEqual(Object.fromEntries(Object.entries(CABO_PALETA).map(([k, v]) => [k, hex(v)])),
-        { a: '563e22', b: '7b5b33', c: '977443', d: 'caa66a' }, 'tons do cabo');
+        { a: '503017', b: '603a1c', c: '764b28', d: '96653c' }, 'tons do cabo, alinhados à tábua');
 });
 
 test('o contorno é tingido — nunca preto puro, e muda com o material', () => {
@@ -131,8 +132,13 @@ test('nos metais o desvio de cor é o mais visível', () => {
 });
 
 test('a picareta de madeira usa as cores da tábua do jogo', () => {
-    // As tábuas (TILE.PLANKS, em world-textures.js) vão do veio escuro ao topo claro.
-    const tabua = { veio: [123, 91, 51], sombra: [151, 116, 67], meio: [183, 147, 91], claro: [202, 166, 106] };
+    // A ferramenta segue a rampa castanha definida para TILE.PLANKS.
+    const tabua = {
+        veio: PLANKS_PALETTE.vein,
+        sombra: PLANKS_PALETTE.base,
+        meio: PLANKS_PALETTE.mid,
+        claro: PLANKS_PALETTE.light,
+    };
     const wood = PICARETA_PALETAS.wood;
     const perto = (a, b, tolerancia = 10) => a.every((v, i) => Math.abs(v - b[i]) <= tolerancia);
     assert.ok(perto(wood['1'], tabua.veio), 'tom 1 é o veio da tábua');
@@ -145,7 +151,7 @@ test('a picareta de madeira usa as cores da tábua do jogo', () => {
 test('o cabo é feito das tábuas do jogo', () => {
     // Decisão de 07/11/2026: o cabo deixa de ter madeira própria e passa a usar
     // os tons do tile PLANKS — a ferramenta na mão é do mesmo material do chão.
-    const veio = [123, 91, 51], sombra = [151, 116, 67], claro = [202, 166, 106];
+    const veio = PLANKS_PALETTE.vein, sombra = PLANKS_PALETTE.base, claro = PLANKS_PALETTE.light;
     assert.deepEqual([...CABO_PALETA.b], veio, 'tom b é o veio da tábua');
     assert.deepEqual([...CABO_PALETA.c], sombra, 'tom c é a sombra da tábua');
     assert.deepEqual([...CABO_PALETA.d], claro, 'tom d é o claro da tábua');

@@ -81,9 +81,9 @@ grade está errada — e o teste pega.
    forma, não um pixel assinatura.
 4. **Cabo comum.** `a`…`d` são os mesmos nas três ferramentas: as peças parecem
    saídas da mesma oficina.
-5. **Cabo de madeira = as tábuas do jogo.** `CABO_PALETA` é literalmente o tile
-   `PLANKS`: `[123,91,51]` no veio (`b`), `[151,116,67]` na sombra (`c`),
-   `[202,166,106]` no claro (`d`) e `[86,62,34]` na sombra do cabo (`a`). A
+5. **Cabo de madeira = as tábuas do jogo.** `CABO_PALETA` compartilha a rampa
+   castanha de `PLANKS`: `[96,58,28]` no veio (`b`), `[118,75,40]` no corpo
+   (`c`), `[150,101,60]` na luz (`d`) e `[80,48,23]` na junta (`a`). A
    ferramenta na mão precisa parecer feita do mesmo material do chão — e, nas
    ferramentas de madeira, cabeça e cabo são quase a mesma peça.
    Um teste trava os quatro tons.
@@ -371,7 +371,7 @@ material com pintinhas.
 | --- | --- | --- |
 | **tronco** | veio claro `#b08252`, fibras `#9b7451`, sombra `#3d2617`, marcas naturais | **veios fibrosos com profundidade**: fibras longitudinais, sombra entre as fibras, marcas de tronco |
 | **topo do tronco** | anéis de crescimento claros sobre a madeira | anéis do tronco, sombra suave |
-| **tábuas** (PLANKS) | veio `#7b5b33`, sombra `#977443`, claro `#caa66a`, sombra do encaixe | tábuas com **encaixes com micro-sombra**, veio longitudinal e sombra entre as tábuas |
+| **tábuas** (PLANKS) | madeira castanha `#764b28`, veio `#603a1c`, luz `#96653c`, junta `#503017` | cursos horizontais curtos e desencontrados, fibra longitudinal em marcas pequenas, nós discretos e micro-sombra nas juntas |
 | **porta** | madeira escura, veio e encaixe | fibras, encaixe da porta, sombra |
 | **lã / cama** | creme (não branco puro), cinza, preto-ardósia | tecido com grão suave, bordas e sombra; branco puro faz a peça desaparecer |
 | **forno / mesa de craft** | madeira escura + metal/grade | madeira com fibras, moldura e detalhes metálicos |
