@@ -65,7 +65,9 @@ export function createPlayerModel(THREE, colors = {}, { outfit: withOutfit = tru
         box(leg, 'boot', 'boots', [4, 3, 4], [0, -10.5, 0]);
         return leg;
     });
-    const model = {root, head, torso, leftArm: arms[0], rightArm: arms[1], leftLeg: legs[0], rightLeg: legs[1]};
+    // `head` já fica no eixo invisível da base do crânio: ele também é o pivô
+    // de pescoço. O alias não cria outro Object3D nem altera a hierarquia.
+    const model = {root, head, neck: head, torso, leftArm: arms[0], rightArm: arms[1], leftLeg: legs[0], rightLeg: legs[1]};
     const outfit = withOutfit ? createPlayerOutfit(THREE, model, unit, palette) : null;
     return {
         ...model, outfit,

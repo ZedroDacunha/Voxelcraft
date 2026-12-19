@@ -9,6 +9,7 @@ test('corpo do jogador tem seis partes articuladas e medidas em blocos', () => {
     const bounds = new THREE.Box3().setFromObject(model.root);
     assert.ok(Math.abs(bounds.min.y) < 1e-6);
     assert.ok(Math.abs(bounds.max.y - (PLAYER_MODEL_HEIGHT + 2 * PLAYER_MODEL_HEIGHT / 32)) < 1e-6);
+    assert.strictEqual(model.neck, model.head, 'o nome cervical reutiliza o pivô da cabeça');
     assert.equal(model.leftArm.position.y, 24 * PLAYER_MODEL_HEIGHT / 32);
     assert.equal(model.leftLeg.position.y, 12 * PLAYER_MODEL_HEIGHT / 32);
     assert.ok(model.head.getObjectByName('pupil').position.z > 0);

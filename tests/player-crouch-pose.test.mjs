@@ -18,6 +18,23 @@ const near = (actual, expected, epsilon = 1e-9, message = '') => {
         `${message ? `${message}: ` : ''}${actual} !== ${expected} (±${epsilon})`);
 };
 
+function minimumSkinnedY(root) {
+    let minimum = Infinity;
+    const point = new THREE.Vector3();
+    root.updateWorldMatrix(true, true);
+    root.traverse(mesh => {
+        if (!mesh.isSkinnedMesh) return;
+        mesh.skeleton.update();
+        const position = mesh.geometry.getAttribute('position');
+        for (let i = 0; i < position.count; i++) {
+            mesh.getVertexPosition(i, point);
+            point.applyMatrix4(mesh.matrixWorld);
+            minimum = Math.min(minimum, point.y);
+        }
+    });
+    return minimum;
+}
+
 function fixture(options) {
     const model = createPlayerModel(THREE, {}, options);
     const rig = rigLocomotion(THREE, model);
@@ -68,9 +85,12 @@ test('updatePlayerBody integra a pose depois da passada/animações e sincroniza
     const firstPersonAt = body.indexOf('if (firstPerson)');
     const firstBranch = body.slice(firstPersonAt, body.indexOf('const tpHeldMesh'));
     assert.ok(body.indexOf('applyGroundPose') < firstPersonAt, 'a passada é composta antes do agachamento');
-    assert.match(firstBranch, /applyCrouchPose\(playerSkeleton, player\.height, swimState\.blend\)[\s\S]*?firstPersonBody\.align[\s\S]*?playerArmor\.sync\(\)/);
+    assert.match(firstBranch, /applySmoothedBodyPose\(\)[\s\S]*?firstPersonBody\.align[\s\S]*?playerArmor\.sync\(\)/);
     const thirdBranch = body.slice(body.indexOf('const tpHeldMesh'));
-    assert.match(thirdBranch, /applyThirdPersonEatPose[\s\S]*?applyCrouchPose\(playerSkeleton, player\.height, swimState\.blend\)[\s\S]*?pendingAppleCrumbBites[\s\S]*?playerArmor\.sync\(\)/);
+    assert.match(thirdBranch, /applyThirdPersonEatPose[\s\S]*?applySmoothedBodyPose\(\)[\s\S]*?pendingAppleCrumbBites[\s\S]*?playerArmor\.sync\(\)/);
+    assert.match(source, /applyCrouchPoseWeight\(playerSkeleton, playerPoseSmoothing\.crouch, supportWeight\)/);
+    assert.match(source, /playerPoseSmoothingPose\(playerPoseSmoothing, smoothedPlayerPose\)/);
+    assert.match(source, /compensatePlayerFeet\(playerSkeleton, supportWeight\)/);
 });
 
 test('pose aditiva baixa e inclina o tronco sem alterar o olhar, a passada ou escalas', () => {
@@ -142,15 +162,12 @@ test('cabeça e ombros acompanham a ponta inclinada do tronco; pernas inteiras m
     const gaze = new THREE.Vector3(0, 0, 1).applyQuaternion(model.head.quaternion);
     near(gaze.y, 0, 1e-9, 'cabeça acompanha sem inclinar a direção do olhar');
 
-    near(model.leftLeg.position.y, 12 * UNIT, 1e-9, 'quadril não desce e não enterra o pé');
-    near(model.rightLeg.position.y, 12 * UNIT, 1e-9);
     assert.ok(model.torso.position.y < model.leftLeg.position.y,
         'o tronco se sobrepõe à linha dos quadris, sem abrir uma fenda anatômica');
-    const leftLegBounds = new THREE.Box3().setFromObject(model.leftLeg);
-    const rightLegBounds = new THREE.Box3().setFromObject(model.rightLeg);
-    for (const [name, bounds] of [['pé esquerdo', leftLegBounds], ['pé direito', rightLegBounds]]) {
-        assert.ok(bounds.min.y > -0.03 && bounds.min.y < 0.03,
-            `${name} fica junto ao chão (min.y=${bounds.min.y})`);
+    for (const [name, leg] of [['pé esquerdo', model.leftLeg], ['pé direito', model.rightLeg]]) {
+        const minimumY = minimumSkinnedY(leg);
+        assert.ok(minimumY > -0.03 && minimumY < 0.03,
+            `${name} fica junto ao chão (min.y=${minimumY})`);
     }
     assert.deepEqual(model.root.children.map(node => node.name), rootChildrenBefore,
         'a composição não reparenta nem cria juntas no modelo');
@@ -160,21 +177,25 @@ test('cabeça e ombros acompanham a ponta inclinada do tronco; pernas inteiras m
     model.dispose();
 });
 
-test('passada agachada permanece aditiva e a pose não exige juntas de joelho', () => {
+test('passada e agachamento articulam joelhos reais sem duplicar pivôs', () => {
     const { model, rig, skeleton } = fixture({ outfit: false });
-    assert.equal(skeleton.joints.leftKnee, null);
-    assert.equal(skeleton.joints.rightKnee, null);
+    assert.strictEqual(skeleton.joints.leftKnee, rig.knees[0]);
+    assert.strictEqual(skeleton.joints.rightKnee, rig.knees[1]);
     resetPlayerPose(skeleton);
     model.root.scale.set(1, 1, 1);
     const gait = groundPose({ foot: 0, run: 0.25 }, 0.72, 0.34);
     applyGroundPose(model, rig, gait, 1);
     const gaitLeftLeg = model.leftLeg.rotation.x;
     const gaitRightLeg = model.rightLeg.rotation.x;
+    const gaitLeftKnee = rig.knees[0].rotation.x;
+    const gaitRightKnee = rig.knees[1].rotation.x;
     const gaitLeftArm = model.leftArm.rotation.x;
     const gaitRightArm = model.rightArm.rotation.x;
     applyCrouchPose(skeleton, H_CROUCH, 0);
     near(model.leftLeg.rotation.x, gaitLeftLeg + CROUCH_HIP_PITCH);
     near(model.rightLeg.rotation.x, gaitRightLeg + CROUCH_HIP_PITCH);
+    near(rig.knees[0].rotation.x, gaitLeftKnee + CROUCH_KNEE_FLEX);
+    near(rig.knees[1].rotation.x, gaitRightKnee + CROUCH_KNEE_FLEX);
     near(model.leftArm.rotation.x, gaitLeftArm + CROUCH_TORSO_LEAN);
     near(model.rightArm.rotation.x, gaitRightArm + CROUCH_TORSO_LEAN);
     near(model.root.scale.y, 1);
