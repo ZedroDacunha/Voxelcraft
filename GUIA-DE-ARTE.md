@@ -371,11 +371,18 @@ material com pintinhas.
 | --- | --- | --- |
 | **tronco** | veio claro `#b08252`, fibras `#9b7451`, sombra `#3d2617`, marcas naturais | **veios fibrosos com profundidade**: fibras longitudinais, sombra entre as fibras, marcas de tronco |
 | **topo do tronco** | anéis de crescimento claros sobre a madeira | anéis do tronco, sombra suave |
-| **tábuas** (PLANKS) | madeira castanha `#764b28`, veio `#603a1c`, luz `#96653c`, junta `#503017` | cursos horizontais curtos e desencontrados, fibra longitudinal em marcas pequenas, nós discretos e micro-sombra nas juntas |
+| **tábuas** (PLANKS) | atlas original `assets/oak-planks-atlas-v1.png`; madeira castanha harmonizada com `#764b28` | seis células direcionais do atlas, reduzidas por nearest-neighbor; juntas, veios, nós e demais detalhes são os do arquivo, sem redesenho procedural |
+| **baú de carvalho** | atlas original `assets/oak-chest-atlas-v1.png`; tons calibrados à mesma rampa das tábuas | faces, painéis e ferragens vêm do atlas; a variação do estado aberto reutiliza uma célula da própria imagem, sem inventar uma cavidade ou novos detalhes |
 | **porta** | madeira escura, veio e encaixe | fibras, encaixe da porta, sombra |
 | **lã / cama** | creme (não branco puro), cinza, preto-ardósia | tecido com grão suave, bordas e sombra; branco puro faz a peça desaparecer |
 | **forno / mesa de craft** | madeira escura + metal/grade | madeira com fibras, moldura e detalhes metálicos |
 | **vidro / água** | transparência limpa | transparência sem ruído de cor; a leitura vem da transparência, não de um veio |
+
+Os dois PNGs do carvalho permanecem como enviados. A única alteração visual é
+uma correção RGB por fonte para aproximar ambas da rampa `#764b28`: tábuas
+`[1,00; 1,01; 1,02]` e baú `[0,92; 0,92; 0,88]` (R, G, B). Os padrões, juntas,
+veios e ferragens não são gerados nem redesenhados pelo código. Cada célula de
+416×416 é amostrada em 32×32 sem interpolação.
 
 **Construção mantém a coerência de material:** a ferramenta na mão é da mesma
 tábua do chão (§3, regra 5); um bloco de construção construído de madeira tem a

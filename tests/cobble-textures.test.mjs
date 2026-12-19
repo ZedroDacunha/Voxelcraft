@@ -59,7 +59,7 @@ function decodeRgbPng(buffer) {
 
 test('catálogo do Pedregulho roteia seis direções sem sair do atlas', () => {
     assert.equal(TILE_PX, 32);
-    assert.equal(ATLAS_ROWS, 11);
+    assert.equal(ATLAS_ROWS, 12);
     assert.deepEqual(BLOCKS[ID.COBBLE].tiles, {
         top: TILE.COBBLE_TOP,
         side: TILE.COBBLE,

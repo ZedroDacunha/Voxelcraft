@@ -79,7 +79,13 @@ export const TILE = { GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, WOOD: 4, C
                SANDSTONE_SIDE_X_POS: 76, SANDSTONE_SIDE_Z_NEG: 77,
                SANDSTONE_SIDE_X_NEG: 78, SANDSTONE_BOTTOM: 79,
                CACTUS_SIDE_X_POS: 80, CACTUS_SIDE_Z_NEG: 81,
-               CACTUS_SIDE_X_NEG: 82, CACTUS_BOTTOM: 83 };
+               CACTUS_SIDE_X_NEG: 82, CACTUS_BOTTOM: 83,
+               // Os atlas enviados de tábuas e baú de carvalho têm 3×2 células;
+               // estes slots adicionais guardam as faces direcionais sem
+               // renumerar os tiles históricos já usados pelo mundo.
+               PLANKS_SIDE_X_POS: 84, PLANKS_TOP: 85, PLANKS_SIDE_Z_NEG: 86,
+               PLANKS_SIDE_X_NEG: 87, PLANKS_BOTTOM: 88,
+               CHEST_BACK: 89, CHEST_SIDE_X_NEG: 90, CHEST_BOTTOM: 91 };
 /** Nomes legados dos tiles do cogumelo (a Etapa 2 trocou turquesa/âmbar por rubi/cobalto). */
 export const LEGACY_TILE_ALIASES = Object.freeze({
     GLOW_MUSHROOM_CAP: 47, GLOW_MUSHROOM_CAP_AMBER: 48,
@@ -223,14 +229,33 @@ export const BLOCKS = {
             },
         },
     },
-    [ID.PLANKS]: { name: 'Tábuas',     hardness: 2.0, drop: ID.PLANKS, tool: 'axe',    tiles: allFaces(TILE.PLANKS) },
+    [ID.PLANKS]: {
+        name: 'Tábuas', hardness: 2.0, drop: ID.PLANKS, tool: 'axe',
+        tiles: {
+            top: TILE.PLANKS_TOP, side: TILE.PLANKS, bottom: TILE.PLANKS_BOTTOM,
+            iconRight: TILE.PLANKS_SIDE_X_POS,
+            directional: {
+                '+Z': TILE.PLANKS, '+X': TILE.PLANKS_SIDE_X_POS, '+Y': TILE.PLANKS_TOP,
+                '-Z': TILE.PLANKS_SIDE_Z_NEG, '-X': TILE.PLANKS_SIDE_X_NEG, '-Y': TILE.PLANKS_BOTTOM,
+            },
+        },
+    },
     [ID.LEAVES]: { name: 'Folhas',     hardness: 0.2, drop: ID.APPLE, dropChance: 0.06, tool: null, render: 'cutout', tiles: { top: TILE.LEAVES_TOP, side: TILE.LEAVES, bottom: TILE.LEAVES_BOTTOM } },
     [ID.CRAFTING_TABLE]: { name: 'Bancada',    hardness: 2.5, drop: ID.CRAFTING_TABLE, tool: 'axe', station: 'crafting',
          tiles: { top: TILE.CRAFT_TOP, side: TILE.CRAFT_SIDE, front: TILE.CRAFT_FRONT, bottom: TILE.CRAFT_BOTTOM } },
     [ID.FURNACE]: { name: 'Forno',      hardness: 3.5, drop: ID.FURNACE, tool: 'pickaxe', requiresTool: true, minTier: 1, station: 'furnace',
          tiles: { top: TILE.FURNACE_TOP, side: TILE.FURNACE_SIDE, front: TILE.FURNACE_FRONT, bottom: TILE.FURNACE_BOTTOM } },
-    [ID.CHEST]: { name: 'Baú',     hardness: 2.5, drop: ID.CHEST, tool: 'axe', station: 'chest',
-          tiles: { top: TILE.CHEST_TOP, side: TILE.CHEST_SIDE, front: TILE.CHEST_FRONT, bottom: TILE.CHEST_TOP } },
+    [ID.CHEST]: {
+        name: 'Baú', hardness: 2.5, drop: ID.CHEST, tool: 'axe', station: 'chest',
+        tiles: {
+            top: TILE.CHEST_TOP, side: TILE.CHEST_SIDE, front: TILE.CHEST_FRONT,
+            bottom: TILE.CHEST_BOTTOM, iconRight: TILE.CHEST_FRONT,
+            directional: {
+                '+Z': TILE.CHEST_FRONT, '+X': TILE.CHEST_SIDE, '+Y': TILE.CHEST_TOP,
+                '-Z': TILE.CHEST_BACK, '-X': TILE.CHEST_SIDE_X_NEG, '-Y': TILE.CHEST_BOTTOM,
+            },
+        },
+    },
     [ID.WOOD_DOOR_BOTTOM]: {
         name: 'Porta de carvalho', hardness: 3, drop: ID.WOOD_DOOR, tool: 'axe', collectible: false,
         render: 'door', solid: true, door: { half: 'bottom', open: false, tile: TILE.WOOD_DOOR_LOWER },
@@ -576,8 +601,8 @@ ITEMS[ID.DIAMOND_BOOTS] = { name: 'Botas de diamante', maxStack: 1, maxDurabilit
 ITEMS[ID.TORCH].sprite = { kind: 'torch', mat: 'wood' };
 
 // O atlas é uma grade fixa, não uma fileira única: com 16 colunas a largura
-// fica em 512 px e a altura cresce em linhas de 32 px (os 165 slots atuais usam
-// 11 linhas = 352 px). Assim a textura nunca chega perto do limite garantido de
+// fica em 512 px e a altura cresce em linhas de 32 px (os 181 slots atuais usam
+// 12 linhas = 384 px). Assim a textura nunca chega perto do limite garantido de
 // 2048 px em WebGL e novos tiles só ocupam a próxima célula livre.
 export const ATLAS_COLUMNS = 16;
 const ATLAS_TILE_COUNT = [

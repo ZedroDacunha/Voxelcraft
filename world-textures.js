@@ -20,8 +20,13 @@ import {
     CACTUS_ATLAS_FACE_CELLS, CACTUS_ATLAS_SOURCE_SIZE, CACTUS_TILE_TO_FACE,
     loadCactusAtlasImage, cactusFacePixel,
 } from './world-cactus-textures.js';
+import {
+    OAK_PLANKS_ATLAS_FACE_CELLS, OAK_PLANKS_COLOR_GRADE,
+    OAK_CHEST_ATLAS_CELLS, OAK_CHEST_ATLAS_FACE_CELLS, OAK_CHEST_COLOR_GRADE,
+    loadOakPlanksAtlasImage, loadOakChestAtlasImage, oakPlanksTilePixel, oakChestTilePixel,
+    harmonizeOakWoodImageData,
+} from './world-oak-wood-textures.js';
 import { hash2, mulberry32 } from './world-math.js';
-import { PLANKS_PALETTE } from './world-wood-palette.js';
 import { copperArmorSprite } from './world-copper-armor-icons.js';
 import { ironArmorSprite } from './world-iron-armor-icons.js';
 import { goldArmorSprite } from './world-gold-armor-icons.js';
@@ -1182,18 +1187,6 @@ export function updateFurnaceAtlasFrames(atlas, coalFrame = 5, woodFrame = 5) {
     return updated;
 }
 
-const PLANKS_COURSE_HEIGHT = 4;
-const PLANKS_COURSE_JOINTS = Object.freeze([
-    Object.freeze([10, 21]),
-    Object.freeze([3, 13, 24]),
-    Object.freeze([10, 21, 29]),
-    Object.freeze([3, 13, 24]),
-    Object.freeze([10, 21]),
-    Object.freeze([3, 13, 24]),
-    Object.freeze([10, 21, 29]),
-    Object.freeze([3, 13, 24]),
-]);
-
 export function createTilePixelSource() {
     // Colchão por cor de lã. A branca é um creme, não branco puro: com o branco
     // cheio o travesseiro (que é branco em todas) desaparecia dentro dela. As
@@ -1220,6 +1213,10 @@ export function createTilePixelSource() {
         };
         const cobbleFace = COBBLE_TILE_TO_FACE[tile];
         if (cobbleFace) return cobbleFacePixel(cobbleFace, x, y);
+        const plankPixel = oakPlanksTilePixel(tile, x, y);
+        if (plankPixel) return plankPixel;
+        const chestPixel = oakChestTilePixel(tile, x, y);
+        if (chestPixel) return chestPixel;
         if (isMineralOreTile(tile)) return createMineralOrePixel(tile, x, y, stonePixel);
         switch (tile) {
             case TILE.GRASS_TOP:
@@ -1250,67 +1247,6 @@ export function createTilePixelSource() {
                 return leafTopPixel(x, y);
             case TILE.LEAVES_BOTTOM:
                 return leafBottomPixel(x, y);
-            case TILE.PLANKS: {
-                const course = Math.floor(y / PLANKS_COURSE_HEIGHT);
-                const row = y % PLANKS_COURSE_HEIGHT;
-                const joints = PLANKS_COURSE_JOINTS[course];
-                let segmentStart = 0;
-                let segmentEnd = TILE_PX;
-                let segmentIndex = 0;
-                for (let i = 0; i < joints.length; i++) {
-                    if (x > joints[i]) {
-                        segmentStart = joints[i];
-                        segmentIndex = i + 1;
-                    } else {
-                        segmentEnd = joints[i];
-                        break;
-                    }
-                }
-
-                const atJoint = joints.includes(x);
-                if (atJoint) return PLANKS_PALETTE.seam.map(channel => channel + j(1));
-                if (row === 0) return PLANKS_PALETTE.seam.map(channel => channel + j(1));
-                if (joints.includes(x - 1)) return PLANKS_PALETTE.mid.map(channel => channel + j(2));
-
-                const segmentWidth = segmentEnd - segmentStart;
-                const localX = x - segmentStart;
-                const endMark = hash2(segmentStart, course, 4201 + segmentIndex * 37);
-                if (segmentWidth >= 6 && endMark > 0.46) {
-                    const markX = endMark < 0.73 ? segmentStart + 1 : segmentEnd - 2;
-                    const markY = hash2(segmentStart, course, 4229 + segmentIndex * 41) > 0.5 ? 1 : 2;
-                    if (x === markX && row === markY) return PLANKS_PALETTE.knot.map(channel => channel + j(1));
-                }
-
-                if (row === 1) {
-                    const edgeGrain = hash2(Math.floor(localX / 3), course, 4253 + segmentIndex * 43);
-                    const edge = edgeGrain < 0.18 ? PLANKS_PALETTE.base
-                        : edgeGrain > 0.88 ? PLANKS_PALETTE.light
-                            : PLANKS_PALETTE.mid;
-                    return edge.map(channel => channel + j(2));
-                }
-
-                // Um ou dois veios curtos atravessam cada tábua; os grupos de três
-                // pixels deixam a fibra horizontal, como na referência, sem virar
-                // ruído uniforme. Algumas tábuas recebem um nó escuro e discreto.
-                const knotRoll = hash2(segmentStart, course, 4283 + segmentIndex * 47);
-                if (segmentWidth >= 7 && knotRoll > 0.88) {
-                    const knotX = segmentStart + 3 + Math.floor(
-                        hash2(segmentStart, course, 4297 + segmentIndex * 53) * (segmentWidth - 5));
-                    if (Math.abs(x - knotX) <= 1) {
-                        const knotColor = x === knotX && row === 2 ? PLANKS_PALETTE.knot : PLANKS_PALETTE.knotRim;
-                        return knotColor.map(channel => channel + j(1));
-                    }
-                }
-
-                const fiber = hash2(Math.floor(localX / 3), row, 4327 + course * 59 + segmentIndex * 61);
-                const wood = fiber < 0.11 ? PLANKS_PALETTE.vein
-                    : fiber < 0.33 ? PLANKS_PALETTE.fiber
-                        : fiber > 0.93 ? PLANKS_PALETTE.mid
-                            : PLANKS_PALETTE.base;
-                const boardTone = (hash2(segmentStart, course, 4339) - 0.5) * 4;
-                const lowerShade = row === 3 ? -2 : 0;
-                return wood.map(channel => channel + boardTone + lowerShade + j(1));
-            }
             case TILE.CRAFT_TOP:
                 return craftingTopPixel(x, y);
             case TILE.CRAFT_SIDE:
@@ -1333,60 +1269,6 @@ export function createTilePixelSource() {
                 return FURNACE_SIDE_ART(x, y);
             case TILE.FURNACE_BOTTOM:
                 return FURNACE_BOTTOM_ART(x, y);
-            case TILE.CHEST_TOP: {
-                if (x < 2 || x > 29 || y < 2 || y > 29) return [43 + j(3), 31 + j(2), 20 + j(2)];
-                if (x < 4 || x > 27 || y < 4 || y > 27) return [89 + j(4), 57 + j(3), 29 + j(2)];
-                if (y === 6 || y === 7 || y === 24 || y === 25) return [105 + j(3), 68 + j(2), 34 + j(2)];
-                const grain = hash2(Math.floor(x / 3), Math.floor(y / 2), 761 + alt * 53);
-                const topWood = grain > 0.8 ? [206, 145, 61] : grain < 0.18 ? [153, 99, 42] : [181, 119, 48];
-                return topWood.map(channel => channel + j(4));
-            }
-            case TILE.CHEST_SIDE: {
-                if (x < 2 || x > 29 || y < 2 || y > 29) return [40 + j(3), 30 + j(2), 20 + j(2)];
-                if (y < 5 || y > 27 || x === 3 || x === 28) return [75 + j(4), 49 + j(3), 27 + j(2)];
-                if (y >= 9 && y <= 11) return [48 + j(3), 37 + j(2), 25 + j(2)];
-                const board = Math.floor((x + 3) / 8);
-                const seam = (x + 3) % 8 < 2;
-                const variation = hash2(Math.floor(x / 3), Math.floor(y / 4), 1961 + alt * 71);
-                const sideWood = seam ? [124, 78, 37] : variation > 0.82 ? [203, 142, 59] : [177, 112, 44];
-                if (board === 2 && y > 13 && y < 20 && x % 7 === 0) return [132 + j(3), 82 + j(2), 39 + j(2)];
-                return sideWood.map(channel => channel + j(4));
-            }
-            case TILE.CHEST_FRONT: {
-                if (x < 2 || x > 29 || y < 2 || y > 29) return [34 + j(2), 27 + j(2), 19 + j(2)];
-                if (y < 5 || y > 27 || x < 4 || x > 27) return [70 + j(3), 47 + j(2), 27 + j(2)];
-                if (y >= 8 && y <= 10) return [39 + j(2), 31 + j(2), 22 + j(2)];
-                const grain = hash2(Math.floor(x / 3), Math.floor(y / 4), 2903 + alt * 97);
-                let wood = grain > 0.82 ? [204, 143, 59] : grain < 0.16 ? [151, 97, 40] : [178, 113, 44];
-                if (x === 8 || x === 23) wood = [128, 81, 38];
-                if (y >= 11 && y <= 12 && x >= 13 && x <= 18) return [35 + j(2), 28 + j(2), 20 + j(2)];
-                if (x >= 13 && x <= 18 && y >= 11 && y <= 20) {
-                    const latchEdge = x === 13 || x === 18 || y === 11 || y === 20;
-                    if (y >= 15 && y <= 19 && x >= 14 && x <= 17) return latchEdge ? [91, 89, 80] : [143, 148, 144];
-                    return latchEdge ? [61, 59, 52] : [187, 190, 177];
-                }
-                if (x === 14 && y === 13) return [224, 224, 207];
-                return wood.map(channel => channel + j(3));
-            }
-            case TILE.CHEST_FRONT_OPEN: {
-                if (x < 2 || x > 29 || y < 2 || y > 29) return [34 + j(2), 27 + j(2), 19 + j(2)];
-                if (x < 4 || x > 27 || y > 27) return [70 + j(3), 47 + j(2), 27 + j(2)];
-                if (y <= 4) {
-                    if (y === 2 || y === 4) return [103 + j(3), 66 + j(2), 31 + j(2)];
-                    if (x >= 14 && x <= 17 && y === 3) return [188, 190, 178];
-                    return [185 + j(4), 122 + j(3), 48 + j(2)];
-                }
-                if (y <= 11) {
-                    if (y === 5 || y === 11 || x === 4 || x === 27) return [62 + j(2), 41 + j(2), 24 + j(2)];
-                    if (x >= 14 && x <= 17 && y <= 8) return [156 + j(3), 158 + j(3), 148 + j(3)];
-                    return [25 + j(3), 20 + j(2), 16 + j(2)];
-                }
-                if (y === 12 || y === 13) return [49 + j(2), 34 + j(2), 22 + j(2)];
-                const grain = hash2(Math.floor(x / 3), Math.floor(y / 4), 2903 + alt * 97);
-                let wood = grain > 0.82 ? [204, 143, 59] : grain < 0.16 ? [151, 97, 40] : [178, 113, 44];
-                if (x === 8 || x === 23) wood = [128, 81, 38];
-                return wood.map(channel => channel + j(3));
-            }
             case TILE.FURNACE_TOP:
                 return FURNACE_TOP_ART(x, y);
             // Mesma lã da ovelha, filtrada para os 32 texels do atlas.
@@ -2041,6 +1923,8 @@ export function createTextureTools(THREE) {
             ...COBBLE_ATLAS_FACE_CELLS.map(cell => cell.tile),
             ...SANDSTONE_ATLAS_FACE_CELLS.map(cell => cell.tile),
             ...CACTUS_ATLAS_FACE_CELLS.map(cell => cell.tile),
+            ...OAK_PLANKS_ATLAS_FACE_CELLS.map(cell => cell.tile),
+            ...OAK_CHEST_ATLAS_CELLS.map(cell => cell.tile),
         ]);
         const pixel = createTilePixelSource();
         for (const tile of Object.values(TILE)) {
@@ -2078,10 +1962,47 @@ export function createTextureTools(THREE) {
         tex.generateMipmaps = false;
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-        // The deterministic pixel sources above are the synchronous Node/headless
-        // fallback. In browsers each untouched 1248×832 source is canonical: its
-        // six 416×416 regions are reduced into 32×32 atlas slots, nearest-neighbor.
-        // The same source samples feed block icons and the matching chip palettes.
+
+        // Reduz cada folha de carvalho em um canvas 3×2, aplica sua calibração
+        // RGB (sem redesenhar padrões) e copia as células para os tiles.
+        // Se canvas/ImageData não estiver disponível, o fallback síncrono acima
+        // já contém exatamente essas amostras e a mesma correção.
+        function bakeOakWoodAtlas(image, faceCells, atlasCells, colorGrade) {
+            if (!image || typeof globalThis.document?.createElement !== 'function') return;
+            const sampledCanvas = globalThis.document.createElement('canvas');
+            sampledCanvas.width = 3 * TILE_PX;
+            sampledCanvas.height = 2 * TILE_PX;
+            const sampledContext = sampledCanvas.getContext('2d', { willReadFrequently: true });
+            if (!sampledContext?.drawImage || !sampledContext?.getImageData || !sampledContext?.putImageData) return;
+            sampledContext.imageSmoothingEnabled = false;
+            for (const cell of faceCells) {
+                sampledContext.drawImage(image,
+                    cell.sourceX, cell.sourceY, cell.sourceCell, cell.sourceCell,
+                    cell.x, cell.y, TILE_PX, TILE_PX);
+            }
+            const imageData = sampledContext.getImageData(0, 0, sampledCanvas.width, sampledCanvas.height);
+            if (imageData?.data?.length !== sampledCanvas.width * sampledCanvas.height * 4) return;
+            harmonizeOakWoodImageData(imageData.data, colorGrade);
+            sampledContext.putImageData(imageData, 0, 0);
+
+            ctx.imageSmoothingEnabled = false;
+            for (const cell of atlasCells) {
+                const rect = atlasTileRect(cell.tile);
+                ctx.drawImage(sampledCanvas,
+                    cell.x, cell.y, TILE_PX, TILE_PX,
+                    rect.x, rect.y, TILE_PX, TILE_PX);
+            }
+            tex.needsUpdate = true;
+        }
+        void loadOakPlanksAtlasImage().then(image => bakeOakWoodAtlas(
+            image, OAK_PLANKS_ATLAS_FACE_CELLS, OAK_PLANKS_ATLAS_FACE_CELLS, OAK_PLANKS_COLOR_GRADE,
+        )).catch(() => {});
+        void loadOakChestAtlasImage().then(image => bakeOakWoodAtlas(
+            image, OAK_CHEST_ATLAS_FACE_CELLS, OAK_CHEST_ATLAS_CELLS, OAK_CHEST_COLOR_GRADE,
+        )).catch(() => {});
+
+        // The other deterministic pixel sources are the synchronous Node/headless
+        // fallback. Their browser atlases keep using the uploaded 416×416 crops.
         void loadStoneAtlasImage().then(image => {
             if (!image || typeof canvas.getContext !== 'function') return;
             const atlasContext = canvas.getContext('2d');
