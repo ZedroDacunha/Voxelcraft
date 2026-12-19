@@ -27,7 +27,7 @@ import { TerrainGenerator } from '../../world-terrain.js';
 import { createWaterAudioState, waterSoundFor } from '../../world-water-sounds.js';
 import { Inventory } from '../inventory/inventory-model.js';
 import { canJumpFrom, createJumpState, updateJumpWindow } from '../player/player-jump.js';
-import { advanceLocomotion, createLocomotion, groundCameraPose } from '../player/player-locomotion.js';
+import { advanceLocomotion, createLocomotion, groundCameraPose, smoothPlayerEyeHeight } from '../player/player-locomotion.js';
 import { createPlayerModel } from '../player/player-model.js';
 import { collidesInWorld, movePlayerAxis, unstickInWorld } from '../player/player-physics.js';
 import { createSwimState } from '../player/player-swim-animation.js';
@@ -1806,7 +1806,7 @@ function updatePhysics(dt) {
     const passos = updateGait(dt, inWater);
 
     const targetEye = isCrouching ? EYE_CROUCH : EYE_STAND;
-    player.eye += (targetEye - player.eye) * Math.min(1, 15 * dt);
+    player.eye = smoothPlayerEyeHeight(player.eye, targetEye, dt);
     const gaitNow = gaitPose(gait, worldGaitPoseScratch);
     const pose = cameraView === 'first' && !inWater
         ? groundCameraPose(locomotion, gaitNow.phase, gaitNow.amplitude)

@@ -10,6 +10,7 @@ import {
     createPlayerPoseSmoothing,
     playerPoseSmoothingPose,
     rigLocomotion,
+    smoothPlayerEyeHeight,
 } from '../src/player/player-locomotion.js';
 import { createPlayerSkeleton, resetPlayerPose } from '../src/player/player-skeleton.js';
 
@@ -51,6 +52,22 @@ test('transições de agachamento, olhar e repouso não dependem da taxa de quad
     assert.ok(at30.lookPitch < 0.8 && at30.lookPitch > 0.5, 'o olhar também atravessa uma transição suave');
 });
 
+test('a altura visual dos olhos acompanha o agachamento com amortecimento exponencial independente do FPS', () => {
+    const start = 1.62;
+    const target = 1.32;
+    const simulate = fps => {
+        let eye = start;
+        for (let frame = 0; frame < fps * 0.2; frame++) eye = smoothPlayerEyeHeight(eye, target, 1 / fps);
+        return eye;
+    };
+    const at30 = simulate(30);
+    const at120 = simulate(120);
+    nearly(at30, at120, 1e-12, 'altura dos olhos');
+    assert.ok(at30 < start && at30 > target, 'o olho continua a transição sem saltar direto à altura de agachamento');
+    assert.ok(smoothPlayerEyeHeight(start, target, 1 / 60) < start);
+    assert.ok(smoothPlayerEyeHeight(target, start, 1 / 60) > target);
+});
+
 test('queda e aterrissagem produzem uma flexão curta e amortecida sem tocar na física', () => {
     const state = createPlayerPoseSmoothing();
     const grounded = {
@@ -78,7 +95,7 @@ test('queda e aterrissagem produzem uma flexão curta e amortecida sem tocar na 
     assert.ok(landingPose.leftKnee.rx > fallKneeFlex, 'o joelho absorve o impacto');
     assert.equal(state.fallSpeed, 0, 'a velocidade vertical usada no blend é descartada após o contato');
     advancePlayerPoseSmoothing(state, 0.25, grounded);
-    assert.ok(state.landing < 0.14 && state.landing > 0, 'a flexão de aterrissagem desaparece sem salto');
+    assert.ok(state.landing < 0.16 && state.landing > 0, 'a flexão de aterrissagem desaparece sem salto');
 });
 
 test('joelho deforma a metade inferior da perna e deixa a coxa estável em repouso', () => {

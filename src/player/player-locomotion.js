@@ -4,11 +4,11 @@ const TWO_PI = Math.PI * 2;
 
 // Parâmetros visuais: transições exponenciais, independentes da taxa de quadros.
 export const PLAYER_POSE_RATES = Object.freeze({
-    crouch: 11,
-    airborne: 12,
-    falling: 9,
-    landing: 8,
-    look: 10,
+    crouch: 8.5,
+    airborne: 10,
+    falling: 8,
+    landing: 7.5,
+    look: 8.5,
     idle: 2.4,
     run: 9,
 });
@@ -25,6 +25,16 @@ function safeFrameTime(dt) {
 
 function damp(current, target, rate, dt) {
     return current + (target - current) * (1 - Math.exp(-rate * dt));
+}
+
+/**
+ * Suaviza a altura visual dos olhos com o mesmo tempo de resposta das juntas
+ * de agachamento, sem tocar na altura física usada pela colisão.
+ */
+export function smoothPlayerEyeHeight(current, target, dt) {
+    const currentValue = Number.isFinite(current) ? current : (Number.isFinite(target) ? target : 0);
+    const targetValue = Number.isFinite(target) ? target : currentValue;
+    return damp(currentValue, targetValue, PLAYER_POSE_RATES.crouch, safeFrameTime(dt));
 }
 
 // A fase avança meia volta por contato no chão. O relógio é o dos passos.
