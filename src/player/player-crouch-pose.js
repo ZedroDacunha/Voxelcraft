@@ -2,7 +2,7 @@
 // definindo a altura real; este módulo só compõe deltas no esqueleto lógico.
 import { H_CROUCH, H_STAND } from '../world/world-constants.js';
 import { PLAYER_MODEL_HEIGHT } from './player-model.js';
-import { applyPlayerPose } from './player-skeleton.js';
+import { applyPlayerPose, compensatePlayerFeet } from './player-skeleton.js';
 
 export const CROUCH_TORSO_LEAN = 0.30;
 export const CROUCH_TORSO_DROP = 0.27;
@@ -37,25 +37,29 @@ export function crouchPoseWeight(height, swimBlend = 0) {
     return physicalWeight * (1 - clamp01(swimBlend));
 }
 
-/** Aplica a pose aditivamente; resetPlayerPose deve preceder a passada. */
-export function applyCrouchPose(skeleton, height, swimBlend = 0) {
-    const weight = crouchPoseWeight(height, swimBlend);
-    if (weight <= 0) return 0;
+/** Aplica um peso visual já suavizado; não toca na altura ou escala físicas. */
+export function applyCrouchPoseWeight(skeleton, weight, supportWeight = 1) {
+    const amount = clamp01(weight);
+    if (amount <= 0) return 0;
 
-    // A cabeça fica na ponta do tronco inclinado, mas mantém a própria
-    // orientação: como são irmãos na hierarquia, não precisa de contrarrotação.
-    // Ajustar o delta base antes de aplicar o peso mantém cabeça/ombros ligados
-    // ao topo do tronco também durante o fade do nado, sem alocar vetores.
-    const angle = CROUCH_TORSO_LEAN * weight;
-    const followY = -CROUCH_TORSO_DROP * weight + TORSO_LINK_HEIGHT * (Math.cos(angle) - 1);
+    // A cabeça usa o pivô de pescoço já existente. A compensação mantém
+    // pescoço/ombros ligados ao topo do tronco sem adicionar blocos visíveis.
+    const angle = CROUCH_TORSO_LEAN * amount;
+    const followY = -CROUCH_TORSO_DROP * amount + TORSO_LINK_HEIGHT * (Math.cos(angle) - 1);
     const followZ = TORSO_LINK_HEIGHT * Math.sin(angle);
-    crouchPose.head.py = followY / weight;
-    crouchPose.head.pz = followZ / weight;
+    crouchPose.head.py = followY / amount;
+    crouchPose.head.pz = followZ / amount;
     crouchPose.leftShoulder.py = crouchPose.head.py;
     crouchPose.leftShoulder.pz = crouchPose.head.pz;
     crouchPose.rightShoulder.py = crouchPose.head.py;
     crouchPose.rightShoulder.pz = crouchPose.head.pz;
 
-    applyPlayerPose(skeleton, crouchPose, weight, ADDITIVE_POSE_OPTIONS);
-    return weight;
+    applyPlayerPose(skeleton, crouchPose, amount, ADDITIVE_POSE_OPTIONS);
+    compensatePlayerFeet(skeleton, supportWeight);
+    return amount;
+}
+
+/** Peso imediato por altura física, preservado para chamadores/testes legados. */
+export function applyCrouchPose(skeleton, height, swimBlend = 0) {
+    return applyCrouchPoseWeight(skeleton, crouchPoseWeight(height, swimBlend), 1 - clamp01(swimBlend));
 }

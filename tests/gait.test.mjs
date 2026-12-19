@@ -204,7 +204,7 @@ test('game.js lê a passada para o balanço, o braço e o som', () => {
     assert.match(source, /camera\.position\.y \+= pose\.bobY/);
     assert.match(source, /lookEuler\.set\(look\.pitch, look\.yaw, GAME_SETTINGS\.cameraBob !== 'off' \? cameraGaitRoll : 0, 'YXZ'\)/);
     // Braço e som na mesma fase.
-    assert.match(source, /const gaitNow = gaitPose\(gait\)/);
+    assert.match(source, /const gaitNow = gaitPose\(gait(?:, gaitPoseScratch)?\)/);
     assert.match(source, /gaitNow\.handX \* 0\.012 \* ba/);
     assert.match(source, /gaitNow\.handY \* 0\.010 \* ba/);
     assert.match(source, /const passos = updateGait\(dt, inWater\)/);

@@ -26,9 +26,9 @@ import { updateEnvironmentUniforms } from '../world/world-mesher-render.js';
 import { applyFirstPersonEatPose, applyThirdPersonEatPose, createAppleCrumbSystem, sampleEatAnimation } from '../player/player-eat-animation.js';
 import { createFirstPersonArms } from '../player/player-first-person-arms.js';
 import { applyThirdPersonHeldArmPose } from '../player/player-held-item.js';
-import { applyCrouchPose } from '../player/player-crouch-pose.js';
-import { applyGroundPose, groundPose } from '../player/player-locomotion.js';
-import { resetPlayerPose } from '../player/player-skeleton.js';
+import { applyCrouchPoseWeight, crouchPoseWeight } from '../player/player-crouch-pose.js';
+import { advancePlayerPoseSmoothing, applyGroundPose, createPlayerPoseSmoothing, groundPose, playerPoseSmoothingPose } from '../player/player-locomotion.js';
+import { applyPlayerPose, compensatePlayerFeet, resetPlayerPose } from '../player/player-skeleton.js';
 import { swimFirstPersonPose, swimPose } from '../player/player-swim-animation.js';
 import { applyFirstPersonSwordPose, applyThirdPersonSwordPose, swordPose } from '../player/player-sword-animation.js';
 import { nextCameraView } from '../player/player-third-person.js';
@@ -38,7 +38,7 @@ import { samplePlayerLightingAt, smoothPlayerLighting } from '../world/world-lig
 import { applyTouchLayout, playMiningHits, setCaveFactorReader, soundEngine, setLOOK_SENSITIVITY } from './game-hud-input.js';
 import { gait, locomotion, locomotionRig, swimState } from './game-world-session.js';
 import {
-    blockCrack, cameraView, clearTouchAim, currentHit, dead, deviceDpr, deviceScreenWidth, eat, emitMiningChips,
+    blockCrack, cameraView, clearTouchAim, currentHit, creativeFlight, dead, deviceDpr, deviceScreenWidth, eat, emitMiningChips,
     gfx, handAmbient, handAnim, handCamera, handPivot, handScene, heldAnchor, heldFlameMesh, heldId, heldMesh,
     heldTorch, heldTorchLight, heldTorchTP, inventory, pendingAppleCrumbBites, player, playerLighting, playerSkeleton, playing,
     readObjectLight, refreshHeldItem, resolutionFullscreen, resolutionMode, selectedSlot, showToast, swordSwing,
@@ -48,6 +48,38 @@ import {
 const playerLight={sky:0,block:0,hue:null,hueStrength:0}, playerLightTarget={sky:0,block:0,hue:null,hueStrength:0}, playerLightScratch={sky:0,block:0,hue:[1,1,1],hueStrength:0};
 
 let firstPersonArms;
+
+const playerPoseSmoothing = createPlayerPoseSmoothing();
+const playerPoseInput = {
+    onGround: false, airborne: true, swimBlend: 0, verticalVelocity: 0,
+    lookPitch: 0, crouchWeight: 0, gaitAmplitude: 0,
+};
+const smoothedPlayerPose = {
+    torso: { py: 0, rx: 0 },
+    head: { py: 0, rx: 0 },
+    leftShoulder: { py: 0, rz: 0 },
+    rightShoulder: { py: 0, rz: 0 },
+    leftElbow: { rx: 0 },
+    rightElbow: { rx: 0 },
+    leftHip: { rx: 0 },
+    rightHip: { rx: 0 },
+    leftKnee: { rx: 0 },
+    rightKnee: { rx: 0 },
+};
+const ADDITIVE_POSE_OPTIONS = Object.freeze({ mode: 'add' });
+const gaitPoseScratch = { phase: 0, amplitude: 0, bobY: 0, sway: 0, roll: 0, handX: 0, handY: 0 };
+const groundPoseScratch = {
+    leg: 0, arm: 0, liftLeft: 0, liftRight: 0, kneeLeft: 0, kneeRight: 0,
+    elbowLeft: 0, elbowRight: 0, lean: 0, twist: 0, roll: 0, height: 0,
+};
+const swimPoseScratch = {
+    tilt: 0, offsetX: 0, offsetY: 0, offsetZ: 0,
+    leftLeg: 0, rightLeg: 0, leftArm: 0, rightArm: 0,
+};
+const firstPersonSwimScratch = { handX: 0, handY: 0, handZ: 0, handPitch: 0, cameraY: 0, walkWeight: 1 };
+const pickaxePoseScratch = { lift: 0, strike: 0 };
+const swordPoseScratch = { prepare: 0, cut: 0, wrist: 0, direction: 1 };
+const swimPoseOptions = { yaw: 0, height: 1.8, walkSwing: 0, punch: 0 };
 
 let heldSwordPose = null;
 
@@ -62,6 +94,26 @@ const _fpCrumbOrigin = new THREE.Vector3();
 const _tpMouthWorld = new THREE.Vector3();
 
 const _tpAppleWorld = new THREE.Vector3();
+
+function advancePlayerVisualPose(dt) {
+    const flying = Boolean(creativeFlight?.flying);
+    playerPoseInput.onGround = Boolean(player.onGround);
+    playerPoseInput.airborne = !player.onGround && !flying;
+    playerPoseInput.swimBlend = swimState.blend;
+    playerPoseInput.verticalVelocity = flying ? 0 : (player.vel?.y ?? 0);
+    playerPoseInput.lookPitch = look.pitch;
+    playerPoseInput.crouchWeight = crouchPoseWeight(player.height, swimState.blend);
+    playerPoseInput.gaitAmplitude = gait.amplitude;
+    return advancePlayerPoseSmoothing(playerPoseSmoothing, dt, playerPoseInput);
+}
+
+function applySmoothedBodyPose() {
+    const supportWeight = player.onGround ? 1 - swimState.blend : 0;
+    applyCrouchPoseWeight(playerSkeleton, playerPoseSmoothing.crouch, supportWeight);
+    playerPoseSmoothingPose(playerPoseSmoothing, smoothedPlayerPose);
+    applyPlayerPose(playerSkeleton, smoothedPlayerPose, 1, ADDITIVE_POSE_OPTIONS);
+    compensatePlayerFeet(playerSkeleton, supportWeight);
+}
 
 function createHand() {
     setHandScene(new THREE.Scene());
@@ -118,8 +170,8 @@ function updateHand(dt) {
     if (heldTorchTP) {
         updateHeldTorch(heldTorchTP, performance.now(), dt, !(world?.water?.headInWater));
     }
-    heldSwordPose = hasSword ? swordPose(swordSwing, now) : null;
-    const pickaxe = pickaxeMiningPose(item?.tool?.type, handAnim);
+    heldSwordPose = hasSword ? swordPose(swordSwing, now, swordPoseScratch) : null;
+    const pickaxe = pickaxeMiningPose(item?.tool?.type, handAnim, pickaxePoseScratch);
     const heldToolKind = ITEMS[heldId]?.sprite?.kind;
     if (HELD_TOOL_KINDS.has(heldToolKind)) {
         applyFirstPersonToolPose(heldAnchor);
@@ -132,10 +184,10 @@ function updateHand(dt) {
     // O braço lê a **mesma fase** do som e da câmera: no passo ele desce junto
     // com o corpo e vai e vem de lado no mesmo compasso. Antes era um cronômetro
     // à parte, que podia sair fora de fase do barulho dos pés.
-    const gaitNow = gaitPose(gait);
-    const swim = swimFirstPersonPose(swimState);
+    const gaitNow = gaitPose(gait, gaitPoseScratch);
+    const swim = swimFirstPersonPose(swimState, firstPersonSwimScratch);
     // Os braços seguem a passada mesmo com o balanço da câmera desligado.
-    const ground = groundPose(locomotion, gaitNow.phase, gaitNow.amplitude);
+    const ground = groundPose(locomotion, gaitNow.phase, gaitNow.amplitude, groundPoseScratch);
     const busy = Math.max(currentEatPose.lift, swing, heldSwordPose?.cut ?? 0, heldSwordPose?.prepare ?? 0);
     const rightWeight = (heldMesh ? 0.70 : 1) * (1 - 0.75 * busy);
     const swordAttacking = hasSword && swordSwing.itemId === heldId && now - swordSwing.startedAt < ATTACK_COOLDOWN;
@@ -527,20 +579,23 @@ function updatePlayerBody(firstPerson) {
     playerModel.root.scale.set(1, 1, 1);
     firstPersonBody.setFirstPerson(firstPerson);
     const yaw = look.yaw + Math.PI;
-    const gaitNow = gaitPose(gait);
-    const ground = groundPose(locomotion, gaitNow.phase, gaitNow.amplitude);
-    const pose = swimPose(swimState, { yaw, height: player.height, punch: heldSwordPose ? 0 : handSwingAmount(handAnim).swing });
+    const gaitNow = gaitPose(gait, gaitPoseScratch);
+    const ground = groundPose(locomotion, gaitNow.phase, gaitNow.amplitude, groundPoseScratch);
+    swimPoseOptions.yaw = yaw;
+    swimPoseOptions.height = player.height;
+    swimPoseOptions.punch = heldSwordPose ? 0 : handSwingAmount(handAnim).swing;
+    const pose = swimPose(swimState, swimPoseOptions, swimPoseScratch);
     // Rotação visual em torno do meio do corpo; posição física continua intacta.
     playerModel.root.position.set(player.pos.x + pose.offsetX, player.pos.y + pose.offsetY, player.pos.z + pose.offsetZ);
     playerModel.root.rotation.set(pose.tilt, yaw, 0, 'YXZ');
     playerModel.leftLeg.rotation.x = pose.leftLeg;
     playerModel.rightLeg.rotation.x = pose.rightLeg;
     playerModel.leftArm.rotation.x = pose.leftArm;
-    const pickaxe = pickaxeMiningPose(ITEMS[heldId]?.tool?.type, handAnim);
+    const pickaxe = pickaxeMiningPose(ITEMS[heldId]?.tool?.type, handAnim, pickaxePoseScratch);
     playerModel.rightArm.rotation.x = pose.rightArm - 0.65 * pickaxe.lift + 0.4 * pickaxe.strike;
     applyGroundPose(playerModel, locomotionRig, ground, 1 - swimState.blend);
     if (firstPerson) {
-        applyCrouchPose(playerSkeleton, player.height, swimState.blend);
+        applySmoothedBodyPose();
         firstPersonBody.align(player.pos, yaw, 1 - swimState.blend);
         playerArmor.sync();
         return;
@@ -554,7 +609,7 @@ function updatePlayerBody(firstPerson) {
     setAppleBiteStage(tpHeldMesh, currentEatPose.stage);
     setMuttonBiteStage(tpHeldMesh, currentEatPose.stage);
     applyThirdPersonEatPose(playerModel, locomotionRig, tpHeldMesh, currentEatPose, 1 - swimState.blend);
-    applyCrouchPose(playerSkeleton, player.height, swimState.blend);
+    applySmoothedBodyPose();
     if (pendingAppleCrumbBites.length > 0 && thirdPersonCrumbs && tpHeldMesh) {
         playerModel.root.updateMatrixWorld(true);
         const mouthObj = playerModel.head.getObjectByName('mouth') || playerModel.head;
@@ -591,5 +646,5 @@ export function setThirdPersonCrumbs(valor) { thirdPersonCrumbs = valor; }
 export function setWindDirection(valor) { windDirection = valor; }
 
 export {
-    QUALITY_FROM_SETTING, adaptFrame, appliedRenderDistance, appliedRenderTarget, applyGameSettings, applyRenderResolution, caveSoundLevel, createHand, currentEatPose, cycleQuality, deviceRenderLimit, firstPersonArms, firstPersonCrumbs, fxaa, heldSwordPose, leavesFrame, mobFramePlayer, mofimFrame, playerLight, playerLightScratch, playerLightTarget, prevTime, refreshDprLimit, requestResolutionFullscreen, resolutionFullscreenPending, resolutionMessage, sheepFrame, sheepSkyLight, spawnZombies, swimFrame, syncFXAA, thirdPersonCrumbs, toggleThirdPerson, updateCaveAmbience, updateGrassWind, updateHand, updateHeldTorchLight, updatePlayerBody, updatePlayerVoxelLight, updateWaterfall, updateWorldClock, waterfallApplied, waterfallScanAt, waterfallState, waterfallTarget, windDirection, windState, zombieFrame,
+    QUALITY_FROM_SETTING, adaptFrame, advancePlayerVisualPose, appliedRenderDistance, appliedRenderTarget, applyGameSettings, applyRenderResolution, caveSoundLevel, createHand, currentEatPose, cycleQuality, deviceRenderLimit, firstPersonArms, firstPersonCrumbs, fxaa, heldSwordPose, leavesFrame, mobFramePlayer, mofimFrame, playerLight, playerLightScratch, playerLightTarget, prevTime, refreshDprLimit, requestResolutionFullscreen, resolutionFullscreenPending, resolutionMessage, sheepFrame, sheepSkyLight, spawnZombies, swimFrame, syncFXAA, thirdPersonCrumbs, toggleThirdPerson, updateCaveAmbience, updateGrassWind, updateHand, updateHeldTorchLight, updatePlayerBody, updatePlayerVoxelLight, updateWaterfall, updateWorldClock, waterfallApplied, waterfallScanAt, waterfallState, waterfallTarget, windDirection, windState, zombieFrame,
 };

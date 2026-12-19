@@ -16,39 +16,44 @@ export function advanceSwim(state, { dt = 0, feetInWater = false, headInWater = 
 }
 
 /** Rotação do corpo em torno do centro e membros em braçadas alternadas. */
-export function swimPose(state, { yaw = 0, height = 1.8, walkSwing = 0, punch = 0 } = {}) {
+export function swimPose(state, { yaw = 0, height = 1.8, walkSwing = 0, punch = 0 } = {}, out = {}) {
     const blend = Math.max(0, Math.min(1, state.blend));
     const tilt = blend * Math.PI / 2;
     const midpoint = height / 2;
     const shift = -midpoint * Math.sin(tilt);
     const stroke = Math.sin(state.phase);
-    const mix = (a, b) => a + (b - a) * blend;
-    return {
-        tilt,
-        offsetX: Math.sin(yaw) * shift,
-        offsetY: midpoint * (1 - Math.cos(tilt)),
-        offsetZ: Math.cos(yaw) * shift,
-        leftLeg: mix(walkSwing, stroke * 0.48),
-        rightLeg: mix(-walkSwing, -stroke * 0.48),
-        leftArm: mix(-walkSwing, -2.25 + stroke * 0.55),
-        rightArm: mix(walkSwing, -2.25 - stroke * 0.55) - punch,
-    };
+    out.tilt = tilt;
+    out.offsetX = Math.sin(yaw) * shift;
+    out.offsetY = midpoint * (1 - Math.cos(tilt));
+    out.offsetZ = Math.cos(yaw) * shift;
+    out.leftLeg = walkSwing + (stroke * 0.48 - walkSwing) * blend;
+    out.rightLeg = -walkSwing + (-stroke * 0.48 + walkSwing) * blend;
+    out.leftArm = -walkSwing + (-2.25 + stroke * 0.55 + walkSwing) * blend;
+    out.rightArm = walkSwing + (-2.25 - stroke * 0.55 - walkSwing) * blend - punch;
+    return out;
 }
 
 /** Braço e câmera visuais: mesma fase do braço direito em terceira pessoa.
  * Sem alterar direção, mira, posição física ou câmera usada pelas interações.
  */
-export function swimFirstPersonPose(state) {
+export function swimFirstPersonPose(state, out = {}) {
     const blend = Math.max(0, Math.min(1, Number(state?.blend) || 0));
-    if (blend === 0) return { handX: 0, handY: 0, handZ: 0, handPitch: 0, cameraY: 0, walkWeight: 1 };
+    if (blend === 0) {
+        out.handX = 0;
+        out.handY = 0;
+        out.handZ = 0;
+        out.handPitch = 0;
+        out.cameraY = 0;
+        out.walkWeight = 1;
+        return out;
+    }
     const phase = Number.isFinite(state?.phase) ? state.phase : 0;
     const stroke = Math.sin(phase) * blend;
-    return {
-        handX: -0.035 * stroke,
-        handY: -0.025 * Math.cos(phase) * blend,
-        handZ: -0.035 * stroke,
-        handPitch: -0.14 * stroke,
-        cameraY: 0.015 * Math.cos(phase * 2) * blend,
-        walkWeight: 1 - blend,
-    };
+    out.handX = -0.035 * stroke;
+    out.handY = -0.025 * Math.cos(phase) * blend;
+    out.handZ = -0.035 * stroke;
+    out.handPitch = -0.14 * stroke;
+    out.cameraY = 0.015 * Math.cos(phase * 2) * blend;
+    out.walkWeight = 1 - blend;
+    return out;
 }

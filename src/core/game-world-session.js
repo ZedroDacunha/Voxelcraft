@@ -1630,6 +1630,7 @@ class World {
 }
 
 const gait = createGait();
+const worldGaitPoseScratch = { phase: 0, amplitude: 0, bobY: 0, sway: 0, roll: 0, handX: 0, handY: 0 };
 
 const locomotion = createLocomotion();
 
@@ -1806,7 +1807,7 @@ function updatePhysics(dt) {
 
     const targetEye = isCrouching ? EYE_CROUCH : EYE_STAND;
     player.eye += (targetEye - player.eye) * Math.min(1, 15 * dt);
-    const gaitNow = gaitPose(gait);
+    const gaitNow = gaitPose(gait, worldGaitPoseScratch);
     const pose = cameraView === 'first' && !inWater
         ? groundCameraPose(locomotion, gaitNow.phase, gaitNow.amplitude)
         : gaitNow;

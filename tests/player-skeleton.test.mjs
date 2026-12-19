@@ -17,7 +17,7 @@ function vector(value) {
     return [value.x, value.y, value.z];
 }
 
-test('o esqueleto referencia os pivôs reais e tolera cotovelos e joelhos opcionais ausentes', () => {
+test('o esqueleto referencia as juntas reais, reaproveita pescoço/cabeça e tolera pivôs opcionais ausentes', () => {
     const model = createPlayerModel(THREE, {}, { outfit: false });
     const rig = rigLocomotion(THREE, model);
     const skeleton = createPlayerSkeleton(model, rig);
@@ -31,14 +31,21 @@ test('o esqueleto referencia os pivôs reais e tolera cotovelos e joelhos opcion
     assert.strictEqual(skeleton.joints.root, model.root);
     assert.strictEqual(skeleton.joints.torso, model.torso);
     assert.strictEqual(skeleton.joints.head, model.head);
+    assert.strictEqual(model.neck, model.head, 'pescoço é um alias do pivô de cabeça existente');
+    assert.strictEqual(skeleton.joints.neck, model.head);
+    assert.strictEqual(skeleton.rest.neck, skeleton.rest.head, 'o alias não duplica a pose de repouso');
     assert.strictEqual(skeleton.joints.leftShoulder, model.leftArm);
     assert.strictEqual(skeleton.joints.rightShoulder, model.rightArm);
     assert.strictEqual(skeleton.joints.leftElbow, rig.elbows[0]);
     assert.strictEqual(skeleton.joints.rightElbow, rig.elbows[1]);
     assert.strictEqual(skeleton.joints.leftHip, model.leftLeg);
     assert.strictEqual(skeleton.joints.rightHip, model.rightLeg);
-    assert.equal(skeleton.joints.leftKnee, null);
-    assert.equal(skeleton.joints.rightKnee, null);
+    assert.strictEqual(skeleton.joints.leftKnee, rig.knees[0]);
+    assert.strictEqual(skeleton.joints.rightKnee, rig.knees[1]);
+    assert.equal(skeleton.skin[0].bones[1], rig.knees[0]);
+    assert.equal(skeleton.skin[1].bones[1], rig.knees[1]);
+    assert.ok(model.leftLeg.getObjectByName('trousers').isSkinnedMesh);
+    assert.ok(model.rightLeg.getObjectByName('trousers').isSkinnedMesh);
     assert.equal(skeleton.rest.root, undefined, 'a raiz não faz parte da pose de repouso');
 
     const optional = createPlayerSkeleton(model, { elbows: null, knees: null });

@@ -16,13 +16,14 @@ export function beginSwordSwing(state, itemId, now) {
     state.startedAt = now;
 }
 
-export function swordPose(state, now) {
+export function swordPose(state, now, out = {}) {
     const phase = state.itemId === null ? 1 : Math.min(1, Math.max(0, (now - state.startedAt) / ATTACK_COOLDOWN));
-    const prepare = smoothstep(0, .20, phase) * (1 - smoothstep(.20, .48, phase));
-    const cut = smoothstep(.16, .54, phase) * (1 - smoothstep(.58, 1, phase));
+    out.prepare = smoothstep(0, .20, phase) * (1 - smoothstep(.20, .48, phase));
+    out.cut = smoothstep(.16, .54, phase) * (1 - smoothstep(.58, 1, phase));
     // O punho termina o arco depois do ombro e volta mais devagar à guarda.
-    const wrist = smoothstep(.24, .63, phase) * (1 - smoothstep(.68, 1, phase));
-    return { prepare, cut, wrist, direction: state.direction };
+    out.wrist = smoothstep(.24, .63, phase) * (1 - smoothstep(.68, 1, phase));
+    out.direction = state.direction;
+    return out;
 }
 
 // O jogo já aplicou a pose da ferramenta. Cada deslocamento volta a zero no fim do corte.

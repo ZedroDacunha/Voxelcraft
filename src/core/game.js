@@ -194,7 +194,7 @@ import {
 } from './game-state.js';
 import { setBreath, setBuildCubeGeo, setBuildHeldBedGeo, setBuildSpriteGeo, setDead, setHealth, setHemiLight, setStormLightning, setHunger, setIsSprinting, setJumpHeld, setMoveBackward, setMoveForward, setMoveLeft, setMoveRight, setPlayerLighting, setResolutionFullscreen, setSaturation, setSelectedSlot, setSunLight, setSwimStrokeLocked, setTouchPositions, setWantToCrouch, setWorldSaveReady } from './game-state.js';
 import {
-    adaptFrame, applyGameSettings, applyRenderResolution, createHand, currentEatPose, cycleQuality, firstPersonArms, leavesFrame, mobFramePlayer, mofimFrame, refreshDprLimit, sheepFrame, spawnZombies, swimFrame, syncFXAA, toggleThirdPerson, updateCaveAmbience, updateGrassWind, updateHand, updateHeldTorchLight, updatePlayerBody, updatePlayerVoxelLight, updateWaterfall, updateWorldClock, windState, zombieFrame,
+    adaptFrame, advancePlayerVisualPose, applyGameSettings, applyRenderResolution, createHand, currentEatPose, cycleQuality, firstPersonArms, leavesFrame, mobFramePlayer, mofimFrame, refreshDprLimit, sheepFrame, spawnZombies, swimFrame, syncFXAA, toggleThirdPerson, updateCaveAmbience, updateGrassWind, updateHand, updateHeldTorchLight, updatePlayerBody, updatePlayerVoxelLight, updateWaterfall, updateWorldClock, windState, zombieFrame,
 } from './game-render-environment.js';
 import { setFxaa, setPrevTime, setThirdPersonCrumbs, setWindDirection, fxaa, prevTime, thirdPersonCrumbs, windDirection } from './game-render-environment.js';
 import {
@@ -2402,6 +2402,7 @@ function animate() {
         swimFrame.onGround=player.onGround;swimFrame.gaitAmplitude=gait.amplitude;
         advanceSwim(swimState,swimFrame);
     }
+    advancePlayerVisualPose(dt);
     if (worldRunning) world.water.update(world, dt, now);
     // Luz do impacto do raio: envelope curto (0,22 s), avançado no mesmo dt.
     if (world.impactLight) advanceImpactLight(world.impactLight, dt);

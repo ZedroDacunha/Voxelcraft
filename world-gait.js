@@ -72,7 +72,8 @@ export function advanceGait(gait, {
     const moved = Number(distance);
     const andando = Number.isFinite(moved) && moved > 0;
     const target = andando ? gaitAmplitudeFor({ onGround, inWater, sprinting, crouching }) : 0;
-    const passo = Math.min(1, GAIT_FADE * Math.max(0, Number(dt) || 0));
+    const time = Number.isFinite(dt) ? Math.max(0, dt) : 0;
+    const passo = 1 - Math.exp(-GAIT_FADE * time);
     gait.amplitude += (target - gait.amplitude) * passo;
     if (Math.abs(gait.amplitude) < 1e-4) gait.amplitude = 0;
     if (!andando) return 0;
@@ -95,23 +96,22 @@ export function advanceGait(gait, {
  * O vai e vem lateral e a microinclinação cruzam o zero ali — é o instante em
  * que o corpo está reto, com o peso no pé que acabou de tocar.
  */
-export function gaitPose(gait) {
+export function gaitPose(gait, out = {}) {
     const phase = gaitPhase(gait);
     const amplitude = Math.max(0, Number(gait?.amplitude) || 0);
     // 1 no passo (fase 0) e 0 no alto (meia passada): o pé bate no chão no fundo
     // do balanço, e o cosseno não tem degrau na emenda da volta.
     const dip = 0.5 + 0.5 * Math.cos(phase);
     const sway = Math.sin(phase);
-    return {
-        phase,
-        amplitude,
-        bobY: -GAIT_BOB_Y * amplitude * dip,
-        sway: GAIT_BOB_X * amplitude * sway,
-        roll: GAIT_ROLL * amplitude * sway,
-        // O braço lê a mesma fase: desce junto com o corpo no passo.
-        handX: sway,
-        handY: -dip,
-    };
+    out.phase = phase;
+    out.amplitude = amplitude;
+    out.bobY = -GAIT_BOB_Y * amplitude * dip;
+    out.sway = GAIT_BOB_X * amplitude * sway;
+    out.roll = GAIT_ROLL * amplitude * sway;
+    // O braço lê a mesma fase: desce junto com o corpo no passo.
+    out.handX = sway;
+    out.handY = -dip;
+    return out;
 }
 
 /** Tranco visual separado da mira e da caminhada. */
