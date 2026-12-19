@@ -38,7 +38,7 @@ test('o atlas de tábuas enviado é mantido intacto e reduzido sem redesenhar pi
     assert.deepEqual(OAK_PLANKS_ATLAS_SOURCE_SIZE, {
         width: 1248, height: 832, columns: 3, rows: 2, cell: 416, scale: 13, sampleOffset: 6,
     });
-    assert.deepEqual(OAK_PLANKS_COLOR_GRADE, [1, 1.01, 1.02]);
+    assert.deepEqual(OAK_PLANKS_COLOR_GRADE, [1.07, 1.17, 1.24]);
 
     const png = readFileSync(new URL(`../${OAK_PLANKS_ATLAS_ASSET.replace(/^\.\//, '')}`, import.meta.url));
     assert.equal(createHash('sha256').update(png).digest('hex'),

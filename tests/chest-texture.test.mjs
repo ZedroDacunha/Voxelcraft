@@ -36,16 +36,34 @@ function sourceSample(source, cell, x, y) {
     return [...source.rgb.subarray(offset, offset + 3)];
 }
 
+function isWarmWood([r, g, b]) {
+    return r > 70 && r < 180 && g > 35 && g < 125 && b > 12 && b < 80
+        && r > g * 1.12 && g > b * 1.2;
+}
+
 function woodMean(source, cells, grade) {
     const sum = [0, 0, 0];
     let count = 0;
     for (const cell of cells) for (let y = 0; y < TILE_PX; y++) for (let x = 0; x < TILE_PX; x++) {
         const raw = sourceSample(source, cell, x, y);
-        if (!(raw[0] > 70 && raw[0] < 180 && raw[1] > 35 && raw[1] < 125
-            && raw[2] > 12 && raw[2] < 80 && raw[0] > raw[1] * 1.12 && raw[1] > raw[2] * 1.2)) continue;
+        if (!isWarmWood(raw)) continue;
         const color = harmonizeOakWoodColor(raw, grade);
         for (let channel = 0; channel < 3; channel++) sum[channel] += color[channel];
         count++;
+    }
+    return sum.map(channel => channel / count);
+}
+
+function craftingTableWoodMean() {
+    const sum = [0, 0, 0];
+    let count = 0;
+    for (const tile of [TILE.CRAFT_TOP, TILE.CRAFT_SIDE, TILE.CRAFT_FRONT, TILE.CRAFT_BOTTOM]) {
+        for (let y = 0; y < TILE_PX; y++) for (let x = 0; x < TILE_PX; x++) {
+            const color = pixel(tile, x, y);
+            if (!isWarmWood(color)) continue;
+            for (let channel = 0; channel < 3; channel++) sum[channel] += color[channel];
+            count++;
+        }
     }
     return sum.map(channel => channel / count);
 }
@@ -55,7 +73,7 @@ test('o atlas do baú enviado é preservado e só recebe uma correção de cor',
     assert.deepEqual(OAK_CHEST_ATLAS_SOURCE_SIZE, {
         width: 1248, height: 832, columns: 3, rows: 2, cell: 416, scale: 13, sampleOffset: 6,
     });
-    assert.deepEqual(OAK_CHEST_COLOR_GRADE, [0.92, 0.92, 0.88]);
+    assert.deepEqual(OAK_CHEST_COLOR_GRADE, [0.99, 1.07, 1.08]);
 
     const png = readFileSync(new URL(`../${OAK_CHEST_ATLAS_ASSET.replace(/^\.\//, '')}`, import.meta.url));
     assert.equal(createHash('sha256').update(png).digest('hex'),
@@ -109,7 +127,7 @@ test('o atlas do baú enviado é preservado e só recebe uma correção de cor',
     assert.ok(uniqueColors.size > 300, `os painéis e detalhes originais permanecem variados (${uniqueColors.size} cores)`);
 });
 
-test('tábuas e baú convergem para a mesma cor média de madeira', () => {
+test('tábuas e baú convergem para o tom de madeira da bancada de trabalho', () => {
     const planksPng = readFileSync(new URL(`../${OAK_PLANKS_ATLAS_ASSET.replace(/^\.\//, '')}`, import.meta.url));
     const planksSource = decodeRgbPng(planksPng);
     const planksMean = woodMean(planksSource, OAK_PLANKS_ATLAS_FACE_CELLS, OAK_PLANKS_COLOR_GRADE);
@@ -117,9 +135,12 @@ test('tábuas e baú convergem para a mesma cor média de madeira', () => {
         decodeRgbPng(readFileSync(new URL(`../${OAK_CHEST_ATLAS_ASSET.replace(/^\.\//, '')}`, import.meta.url))),
         OAK_CHEST_ATLAS_FACE_CELLS, OAK_CHEST_COLOR_GRADE,
     );
+    const craftingMean = craftingTableWoodMean();
     for (let channel = 0; channel < 3; channel++) {
         assert.ok(Math.abs(planksMean[channel] - chestMean[channel]) < 1.5,
             `canal RGB ${channel}: tábuas ${planksMean[channel].toFixed(2)} vs baú ${chestMean[channel].toFixed(2)}`);
+        assert.ok(Math.abs(planksMean[channel] - craftingMean[channel]) < 2.0,
+            `canal RGB ${channel}: madeira ${planksMean[channel].toFixed(2)} vs bancada ${craftingMean[channel].toFixed(2)}`);
     }
 });
 
