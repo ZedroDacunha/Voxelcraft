@@ -66,8 +66,12 @@ class FakeAttribute {
 }
 class FakeGeometry {
     attributes = {};
+    userData = {};
     setAttribute(name, value) { this.attributes[name] = value; }
+    getAttribute(name) { return this.attributes[name]; }
     setIndex(values) { this.index = { array: Uint32Array.from(values), count: values.length }; }
+    getIndex() { return this.index; }
+    computeBoundingBox() {}
     computeBoundingSphere() {}
 }
 const THREE = Object.freeze({ BufferGeometry: FakeGeometry, Float32BufferAttribute: FakeAttribute });
@@ -76,7 +80,8 @@ function assertDirectionalUvs(geometry, expectedTiles) {
     const normals = geometry.attributes.normal.array;
     const uvs = geometry.attributes.uv.array;
     const seen = new Set();
-    for (let first = 0; first < normals.length / 3; first += 4) {
+    const bodyVertexCount = geometry.userData?.cactusSpineStats?.firstVertex ?? normals.length / 3;
+    for (let first = 0; first < bodyVertexCount; first += 4) {
         const direction = [normals[first * 3], normals[first * 3 + 1], normals[first * 3 + 2]];
         const kind = direction[1] > 0 ? 'top' : direction[1] < 0 ? 'bottom' : 'side';
         const tile = tileForBlockFace(BLOCKS[ID.CACTUS].tiles, kind, direction);

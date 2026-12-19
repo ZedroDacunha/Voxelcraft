@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import * as THREE from '../vendor/three/three.module.js';
-import { ATLAS_UV_PAD_PX, atlasUV, BLOCKS, ID, TILE, TILE_PX } from '../world-catalog.js';
+import { ATLAS_UV_PAD_PX, atlasUV, BLOCKS, ID, TILE_PX } from '../world-catalog.js';
 import { chunkKey, idx } from '../world-grid.js';
 import { CHUNK_SIZE, WORLD_HEIGHT } from '../world-save-settings.js';
 import { tileForBlockFace } from '../world-block-orientation.js';
 import { CACTUS_TILE_TO_FACE, cactusFacePixel } from '../world-cactus-textures.js';
 import { createDesertFeatureDisplayGeometry, createDesertFeatureGeometry } from '../src/world/world-desert-render.js';
+import { buildCactusSpineMeshData } from '../src/world/world-cactus-spines.js';
 import { CACTUS_CONTACT_SHADOW_SIZE, CONTACT_SHADOW_OFFSET } from '../world-contact-shadows.js';
 import { createPlayerHeldItem } from '../src/player/player-held-item.js';
 import { worldFixture } from './helpers/world-fixture.mjs';
@@ -20,7 +21,8 @@ function geometryQuads(geometry) {
     const normal = geometry.attributes.normal.array;
     const uv = geometry.attributes.uv.array;
     const quads = [];
-    for (let first = 0; first < position.length / 3; first += 4) {
+    const bodyVertexCount = geometry.userData?.cactusSpineStats?.firstVertex ?? position.length / 3;
+    for (let first = 0; first < bodyVertexCount; first += 4) {
         const points = [], uvs = [];
         let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
         let minZ = Infinity, maxZ = -Infinity;
@@ -84,34 +86,30 @@ test('o cacto colocado repete a textura por segmento e acrescenta espinhos em vo
 
     const single = createDesertFeatureGeometry({ THREE, feature: 'cactus', height: 1 });
     single.computeBoundingBox();
-    assert.ok(single.boundingBox.max.x > 0.30 && single.boundingBox.min.x < -0.30,
-        'os espinhos avançam para fora da haste nos dois lados');
-    assert.ok(single.boundingBox.max.z > 0.30 && single.boundingBox.min.z < -0.30);
-    const protrudingSides = geometryQuads(single).filter(quad => {
-        const [nx, , nz] = quad.normal;
-        const isSide = Math.abs(nx) + Math.abs(nz) === 1;
-        return isSide && (quad.minX < -0.21 - 1e-5 || quad.maxX > 0.21 + 1e-5
-            || quad.minZ < -0.21 - 1e-5 || quad.maxZ > 0.21 + 1e-5);
-    });
-    assert.ok(protrudingSides.length >= 8, 'o modelo tem espinhos visíveis nos quatro lados');
-    const thornPixels = new Map([
-        [TILE.CACTUS, [6, 2]],
-        [TILE.CACTUS_SIDE_X_POS, [6, 2]],
-        [TILE.CACTUS_SIDE_Z_NEG, [25, 2]],
-        [TILE.CACTUS_SIDE_X_NEG, [25, 2]],
-    ]);
-    for (const quad of protrudingSides) {
-        const tile = tileForBlockFace(BLOCKS[ID.CACTUS].tiles, 'side', quad.normal);
-        const [x, y] = thornPixels.get(tile) ?? [];
-        assert.ok(Number.isInteger(x) && Number.isInteger(y), `sem texel de espinho para tile ${tile}`);
-        const color = cactusFacePixel(CACTUS_TILE_TO_FACE[tile], x, y);
+    assert.ok(single.boundingBox.max.x > 0.25 && single.boundingBox.min.x < -0.25,
+        'as agulhas finas avançam além da haste nos dois lados X');
+    assert.ok(single.boundingBox.max.z > 0.25 && single.boundingBox.min.z < -0.25,
+        'as agulhas finas avançam além da haste nos dois lados Z');
+    const spineStats = single.userData.cactusSpineStats;
+    assert.ok(spineStats.needles > 0 && spineStats.anchors > 0);
+    assert.equal(spineStats.triangles, spineStats.needles * 4,
+        'a coluna combina as pirâmides fechadas numa única geometria');
+    const sideNeedles = buildCactusSpineMeshData(1).roots.filter(root => root.face !== '+Y');
+    assert.deepEqual(new Set(sideNeedles.map(needle => needle.face)), new Set(['+Z', '+X', '-Z', '-X']),
+        'há espinhos alinhados nas quatro faces laterais');
+    for (const needle of sideNeedles) {
+        const sourceFace = CACTUS_TILE_TO_FACE[needle.tile];
+        const color = cactusFacePixel(sourceFace, needle.sampleX, needle.sampleY);
         assert.ok(color[0] > 190 && color[1] > 170 && color[2] > 125,
-            `o texel ${tile} (${x}, ${y}) não é bege: ${color}`);
-        const expected = pixelCenterUv(tile, x, y);
-        for (const uv of quad.uvs) {
-            assert.ok(close(uv[0], expected[0]) && close(uv[1], expected[1]),
-                'os espinhos usam o texel bege do atlas, sem nova textura');
-        }
+            `o texel ${needle.tile} (${needle.sampleX}, ${needle.sampleY}) não é bege: ${color}`);
+        const expected = pixelCenterUv(needle.tile, needle.sampleX, needle.sampleY);
+        assert.ok(close(needle.uv[0], expected[0]) && close(needle.uv[1], expected[1]),
+            'as agulhas amostram o texel de origem da própria aréola, sem nova textura');
+        const protrusion = needle.tip.reduce((sum, value, axis) =>
+            sum + (value - needle.root[axis]) * needle.normal[axis], 0);
+        const length = Math.hypot(...needle.tip.map((value, axis) => value - needle.root[axis]));
+        assert.ok(protrusion > 0.03, 'a ponta avança para fora da superfície');
+        assert.ok(length >= 0.042 && length <= 0.088, 'a agulha mantém o comprimento fino combinado');
     }
 });
 
@@ -126,7 +124,10 @@ test('a geometria de mão é compacta, clonada e não redimensiona o cacto do mu
     });
     scaledCopy.computeBoundingBox();
     assert.notEqual(scaledCopy, placed);
-    assert.ok(close(scaledCopy.boundingBox.max.y, 0.54));
+    assert.ok(scaledCopy.boundingBox.max.y > 0.54,
+        'a cópia compacta inclui as pontas dos espinhos 3D do topo');
+    assert.ok(scaledCopy.boundingBox.max.y <= 0.54 + 0.088 * 0.18 + 1e-5,
+        'as pontas continuam dentro do limite de comprimento da agulha');
     placed.computeBoundingBox();
     assert.ok(placed.boundingBox.max.y >= 3 - 1e-6, 'a escala do item alterou a geometria instanciada');
     assert.deepEqual(placed.boundingBox.min.toArray(), worldBounds.min.toArray());
@@ -136,7 +137,10 @@ test('a geometria de mão é compacta, clonada e não redimensiona o cacto do mu
         THREE, feature: 'cactus', height: 1, scale: 0.54,
     });
     heldGeometry.computeBoundingBox();
-    assert.ok(close(heldGeometry.boundingBox.max.y, 0.54), 'o modelo segurado ainda parece um poste');
+    assert.ok(heldGeometry.boundingBox.max.y > 0.54, 'a miniatura de mão mantém as pontas 3D no topo');
+    assert.ok(heldGeometry.boundingBox.max.y <= 0.54 + 0.088 * 0.54 + 1e-5,
+        'a ponta do item segurado respeita o porte compacto');
+    const heldMaxY = heldGeometry.boundingBox.max.y;
     assert.ok(heldGeometry.boundingBox.max.x - heldGeometry.boundingBox.min.x < 0.38,
         'a miniatura de mão ficou larga demais');
 
@@ -149,7 +153,8 @@ test('a geometria de mão é compacta, clonada e não redimensiona o cacto do mu
     assert.notEqual(thirdPersonCopy, original);
     assert.equal(thirdPersonCopy.geometry, heldGeometry, 'primeira e terceira pessoa compartilham o recurso');
     assert.deepEqual(thirdPersonCopy.scale.toArray(), [1, 1, 1]);
-    assert.ok(close(heldGeometry.boundingBox.max.y, 0.54));
+    assert.ok(close(heldGeometry.boundingBox.max.y, heldMaxY),
+        'o clone segurado conserva o mesmo volume compacto com as pontas');
 
     material.dispose();
     heldGeometry.dispose();
@@ -256,4 +261,14 @@ test('o cacto colocado amostra luz externa e se atualiza quando a fonte cruza a 
     assert.equal(world.getChunk(1, 0), undefined);
     assert.deepEqual(instance.color, [0, 0, 1],
         'descarregar o chunk amostrado também remove a luz residual do cacto');
+});
+
+test('a coluna mais alta do deserto respeita o orçamento de triângulos numa única malha', () => {
+    const geometry = createDesertFeatureGeometry({ THREE, feature: 'cactus', height: 4 });
+    const totalTriangles = geometry.index.count / 3;
+    assert.ok(totalTriangles <= 4000, `${totalTriangles} triângulos com tronco e espinhos`);
+    assert.equal(geometry.userData.cactusSpineStats.triangles, buildCactusSpineMeshData(4).triangleCount);
+    assert.equal(geometry.userData.cactusSpineStats.vertexCount, geometry.attributes.position.count
+        - geometry.userData.cactusSpineStats.firstVertex);
+    assert.ok(geometry.getAttribute('cactusSpineFade'));
 });
