@@ -97,14 +97,18 @@ test('o worker monta a lista do que guardar a partir do index.html', () => {
     assert.match(worker, /catch \(error\) \{\n\s+\/\/ Sem a página/, 'página ilegível não derruba a instalação');
 });
 
-test('o esqueleto do jogador entra no importmap e na descoberta offline do worker', () => {
+test('esqueleto e pose de agachamento entram no importmap e na descoberta offline do worker', () => {
     const start = html.indexOf('<script type="importmap">') + '<script type="importmap">'.length;
     const end = html.indexOf('</script>', start);
     const imports = JSON.parse(html.slice(start, end)).imports;
-    const url = imports['./src/player/player-skeleton.js'];
-    assert.match(url, /^\.\/src\/player\/player-skeleton\.js\?v=[a-f0-9]{10}$/,
-        'o módulo novo tem URL versionada no importmap da página');
-    assert.ok(exists('src/player/player-skeleton.js'), 'o módulo existe no pacote');
+    const skeletonUrl = imports['./src/player/player-skeleton.js'];
+    const crouchUrl = imports['./src/player/player-crouch-pose.js'];
+    assert.match(skeletonUrl, /^\.\/src\/player\/player-skeleton\.js\?v=[a-f0-9]{10}$/,
+        'o módulo do esqueleto tem URL versionada no importmap');
+    assert.match(crouchUrl, /^\.\/src\/player\/player-crouch-pose\.js\?v=[a-f0-9]{10}$/,
+        'a pose visual tem URL versionada no importmap');
+    assert.ok(exists('src/player/player-skeleton.js'), 'o módulo do esqueleto existe no pacote');
+    assert.ok(exists('src/player/player-crouch-pose.js'), 'o módulo da pose existe no pacote');
     assert.ok(worker.includes('for (const url of Object.values(imports)) add(url);'),
         'o worker inclui cada import do importmap na lista offline');
     assert.ok(worker.includes('pageFilesFromHtml(await page.clone().text())'),
